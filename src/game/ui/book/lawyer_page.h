@@ -46,6 +46,10 @@ bool lawyer_retained(const core::World& w);
 // GU22: the setMode guard's specialist for a literal left page: the accountant
 // (+14108, gang+0x488) for left 7, the lawyer (+14596) for left 8; true otherwise.
 bool page_specialist_retained(const core::World& w, BookLeft l);
+// That specialist is there and neither held (+0x84 bit 0x80) nor kidnapped (bit 0x80000):
+// the entries 0x601020 / 0x6011B0 grey the Orders toggle (+5218), the kill button (+5202) and the
+// vehicles bookmark (+15069) otherwise. True for every other left page.
+bool page_specialist_free(const core::World& w, BookLeft l);
 
 // The open report (+5324): the strip order.
 enum LawReport : int {
@@ -74,6 +78,9 @@ public:
     // (lane PAY1): the six report tabs' states (0 live, 2 disabled), 0x600940
     // in the strip order 719-724.
     std::array<int, 6> report_states() const;
+    // The four order icons' states (0 live, 2 disabled), 0x600940 L163,
+    // in the strip order 729-732 (Bribe, Employ police, Go straight, Launch campaign).
+    std::array<int, 4> order_states() const;
 
     // Click precedence: the chips, the Reports strip, the
     // pagers, the right-page crime-type strip.
@@ -100,6 +107,9 @@ public:
 private:
     mutable float press_x_ = -1.0f;   // The layout's press x (-1 none)
     void confirm_order() const;
+    // The page without a free lawyer keeps the entry states of 0x6011B0 (the Reports
+    // column; without any lawyer the Most Wanted report, which cannot be closed).
+    void hold_states() const;
     std::function<const assets::Sprite*(std::size_t)> portrait_;
     void open_report(int rep) const;
     const BookContext& bx_;

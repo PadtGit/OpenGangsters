@@ -83,6 +83,7 @@ struct StreetHooks {
     // 0x752820 - open (or raise) the person's watch window; no cue (0x408BC0 is the
     // press swallow, not a sound). `ent` = the entity index.
     std::function<void(std::size_t ent)> open_watch;
+    std::function<void()> cheat_used;                         // I LOVE HANSON was typed
 };
 
 class StreetScreen final : public Screen {

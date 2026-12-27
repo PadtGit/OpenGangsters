@@ -173,6 +173,9 @@ MenuDumpPage parse_menu_dump_page(const std::string& token) {
         d.tab = std::clamp(std::atoi(token.c_str() + 6), 0, ui::CustomSetup::kTabs - 1);
         if (const std::size_t at = token.find(':'); at != std::string::npos) d.scroll = std::atoi(token.c_str() + at + 1);
     }
+    else if (token == "extra") {
+        d.page = MenuPage::Extra;   // The Easter Egg the settings file has as found and not read of
+    }
     else if (token.rfind("bugfixes", 0) == 0) {
         // "bugfixes" / "bugfixesN": from line N on.
         d.page = MenuPage::BugFixes;

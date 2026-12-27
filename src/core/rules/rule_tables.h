@@ -5,13 +5,16 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
+#include "core/rules/characters.h"
 #include "core/rules/custom_rules.h"
 #include "core/rules/mod_tables.h"
 #include "data/scenario/econ_state.h"
 #include "data/xtx/combat_tables.h"
 #include "data/xtx/constants.h"
 #include "data/xtx/gen_tables.h"
+#include "data/xtx/unused_tables.h"
 #include "data/xtx/xtx_tables.h"
 
 namespace goc::core {
@@ -35,10 +38,22 @@ struct CustomTables {
     // The game's edited data files. The four above are made from them where they hold one, with the
     // settings on top; the session takes the rest from here.
     ModTables mod;
+    // What the game's leader, crew and Easter Egg settings take from the original's own files.
+    std::optional<data::HoodRecord> leader;    // one of the forty; a man of the Hall of Fame has no skills
+    std::vector<data::HoodRecord> crew;
+    data::UnusedTables unused;
+    std::vector<HistoricalPerson> historical;
+};
+// The files those come from. A missing one leaves its part out.
+struct CustomSources {
+    const data::HoodsTable* hoods = nullptr;
+    data::UnusedTables unused;
+    std::vector<HistoricalPerson> historical;
 };
 std::shared_ptr<const CustomTables> make_custom_tables(CustomGame game, const data::GameConstants* constants,
                                                        const data::CrimeTable* crime,
                                                        const data::HitDamageTables* combat,
-                                                       const data::CartTable* cart = nullptr);
+                                                       const data::CartTable* cart = nullptr,
+                                                       CustomSources sources = {});
 
 }  // namespace goc::core

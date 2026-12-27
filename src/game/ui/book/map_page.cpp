@@ -950,6 +950,17 @@ bool MapPage::band_step(const PageSpace& ps, float press_x, float press_y,
                c < static_cast<int>(world.grid()->fine_width()) &&
                r < static_cast<int>(world.grid()->fine_height());
     };
+    // Only the anchor has to lie in the window (0x4ED310 / 0x755DA0: left of or above
+    // the client -> +392 / +420 = -1). While the drag lock dword_7B3B7C is up the hit test
+    // 0x735820 keeps the map the window under the mouse, so the rect follows the pointer
+    // out of the map and over the other page; the release 0x4ED4F0 / 0x755FF0 clamps it to the
+    // city alone, blocks that are scrolled out of view included.
+    const auto end_cell = [&](float x, float y, int& c, int& r) {
+        const int cw = static_cast<int>(world.grid()->fine_width());
+        const int ch = static_cast<int>(world.grid()->fine_height());
+        c = std::clamp(pj.cell_x(x - static_cast<float>(wr.x)), 0, cw - 1);
+        r = std::clamp(pj.cell_y(y - static_cast<float>(wr.y)), 0, ch - 1);
+    };
     // Keep the actual press cell. The first held sample can already be
     // several blocks away, and the last movement can arrive with mouse-up.
     if (latched || (released && (clip.area_click_pending || clip.area_band))) {
@@ -961,7 +972,8 @@ bool MapPage::band_step(const PageSpace& ps, float press_x, float press_y,
             } else if (!cell_at(press_x, press_y, c0, r0)) {
                 return false;
             }
-            if (cell_at(mx, my, c1, r1) && (c0 != c1 || r0 != r1)) {
+            end_cell(mx, my, c1, r1);
+            if (c0 != c1 || r0 != r1) {
                 clip.area_band = true;
                 clip.area_click_pending = false;
                 clip.band_plan = clip.map_zoom < ui::kBookMapRoofLevel;
@@ -969,7 +981,8 @@ bool MapPage::band_step(const PageSpace& ps, float press_x, float press_y,
                 clip.band_r0 = r0;
             }
         }
-        if (clip.area_band && cell_at(mx, my, c1, r1)) {
+        if (clip.area_band) {
+            end_cell(mx, my, c1, r1);
             clip.band_c1 = c1;
             clip.band_r1 = r1;
         }

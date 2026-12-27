@@ -11,6 +11,7 @@
 #include "assets/tooltips_dat.h"
 #include "data/xtx/data_file.h"
 #include "data/xtx/token_file.h"
+#include "game/hof.h"
 #include "platform/vfs/vfs.h"
 #include "present/views/gang_art.h"
 #include "present/views/poi_icons.h"
@@ -174,6 +175,14 @@ bool AppAssets::load(const platform::Vfs& vfs) {
                     names_dat->groups().size(), names_dat->nicknames().size());
     else
         std::fprintf(stderr, "[app] Names.dat missing - fallback name pool\n");
+    // The original's game never opens the first two, and the third only for its Hall of Fame. A missing
+    // one leaves its Easter Egg out.
+    const auto old_text = [&vfs](const char* name) { return data::read_data_file(vfs.root(), name).text; };
+    unused.team_names = data::parse_team_names(old_text("Data\\Names\\Team Names.txt"));
+    unused.failed_orders = data::parse_failed_orders(old_text("Data\\OrderFailed.txt"));
+    if (const auto rows = hof_defaults_from_hst(old_text("Data\\DefaultHST.txt")))
+        for (const HofRecord& r : *rows)
+            historical.push_back({r.first, r.nick, r.last, (r.gender & 1) != 0, r.ethnic, r.face_bits & 0x7FFFu});
 
     // Actions.xtx: (animSet, action) -> animId remap driving the movement layer.
     // 0x650EE0 @0x65261D hands 0x48A6B0 "graphics\\actions.txt".

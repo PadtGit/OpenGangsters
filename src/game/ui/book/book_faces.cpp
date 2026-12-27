@@ -106,11 +106,12 @@ assets::Appearance person_appearance(const assets::HeadsCatalog& cat,
 namespace {
 
 // One portrait of `e` from `heads_cat` at `cell`, cached under `key_hi` (the space bits).
-const assets::Sprite* compose_person(BookState& st, const assets::HeadsCatalog& cat, int cell,
+const assets::Sprite* compose_person(BookState& st, const AppAssets& a, const assets::HeadsCatalog& cat, int cell,
                                      std::uint64_t space, const core::Entity& e,
                                      std::uint32_t seed_bias, const core::World* world) {
     if (cat.heads().empty()) return nullptr;
-    const assets::Appearance ap = person_appearance(cat, e, seed_bias, world);
+    assets::Appearance ap = person_appearance(cat, e, seed_bias, world);
+    if (const std::uint32_t known = hall_of_fame_seed(a, e)) ap.seed = known;
     // Retail would index past the HEAD array; the stock banks hold every `& 0x3F` pick.
     if (ap.head >= cat.heads().size()) return nullptr;
     // Key = id + 1 | the space bits (the pinned convention). A class change mid-session (a
@@ -135,14 +136,24 @@ const assets::Sprite* person_portrait(BookState& st, const AppAssets& a,
     const bool hi = st.face_hi && a.heads_cat_hi;
     const auto& cat = hi ? a.heads_cat_hi : a.heads_cat_640;
     if (!cat) return nullptr;
-    return compose_person(st, *cat, hi ? 80 : 64, hi ? 0x80000000u : 0u, e, seed_bias, world);
+    return compose_person(st, a, *cat, hi ? 80 : 64, hi ? 0x80000000u : 0u, e, seed_bias, world);
 }
 
 const assets::Sprite* popup_portrait(BookState& st, const AppAssets& a, const core::Entity& e,
                                      std::uint32_t seed_bias, const core::World* world) {
     // 0x6B4BC0 f.32-39: `ecx = dword_7C0018`, the Interface\640 bank at 64 px on every rung.
     if (!a.heads_cat_640) return nullptr;
-    return compose_person(st, *a.heads_cat_640, 64, std::uint64_t{1} << 33, e, seed_bias, world);
+    return compose_person(st, a, *a.heads_cat_640, 64, std::uint64_t{1} << 33, e, seed_bias, world);
+}
+
+std::uint32_t hall_of_fame_seed(const AppAssets& a, const core::Entity& e) {
+    if (e.name_last.empty()) return 0;
+    for (std::size_t i = 0; i < a.historical.size(); ++i) {
+        const core::HistoricalPerson& h = a.historical[i];
+        if (h.face == (e.face_bits & 0x7FFFu) && h.last == e.name_last && h.first == e.name_first)
+            return hall_of_fame_seed(i);
+    }
+    return 0;
 }
 
 std::uint32_t face_seed_bias(const core::World& w) {

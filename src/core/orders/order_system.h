@@ -490,6 +490,7 @@ struct EndedOrder {
     std::uint16_t dest_col = 0xFFFF, dest_row = 0xFFFF;
     std::uint32_t target_index1 = 0;
     std::int32_t money = 0;
+    bool carried_out = false;   // It neither failed nor was refused
 };
 struct Abduction {
     std::uint32_t captor_index1 = 0;

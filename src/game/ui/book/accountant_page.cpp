@@ -7,6 +7,7 @@
 #include "game/ui/book/payroll_card.h"
 
 #include "game/ui/book/gang_page.h"   // FU1: the specialists' clip
+#include "game/ui/book/lawyer_page.h"  // page_specialist_free
 
 #include <algorithm>
 #include <cstdint>
@@ -67,11 +68,6 @@ constexpr B kBAudNick{120, 190, 146, 243};      // +1132
 constexpr B kBAudLast{120, 205, 146, 261};      // +1152
 constexpr B kBAudPlace{120, 236, 146, 284};     // +1218
 constexpr B kBAudWage{209, 258, 258, 329};      // +1198
-
-// A dual berth as a widget rect at a 640-design size (the drawn berth).
-WidgetRect berth_widget(const PageSpace& ps, const B& b, int w6, int h6) {
-    return {ps.BX(b), ps.BY(b), ps.W(w6), ps.W(h6)};
-}
 
 // The t2 strip item berth (the reports / orders column at (243,44) /
 // (307,51); the 640 t2 offsets {17, 38+..} = kRepItemY6, the 800 set
@@ -291,8 +287,10 @@ void AccountantPage::layout(const PageSpace& ps, WidgetList& wl) const {
     const std::size_t ai = accountant();
     const auto click = [this] { bx_.cues.play(UiCue::Click); };
     if (ai != SIZE_MAX) {
-        // 'e' / 'f' (0x5E84B0 psL104-124): the sack / kill confirms.
-        for (int k = 0; k < 2; ++k)
+        // 'e' / 'f' (0x5E84B0 psL104-124): the sack / kill confirms. A held man's kill
+        // button is state 2 (+5202 := 2, 0x601020 L19): no press.
+        const bool free_man = page_specialist_free(bx_.app.world, BookLeft::Accountant);
+        for (int k = 0; k < (free_man ? 2 : 1); ++k)
             ll_btn(bx_.app.assets, ps, ui::kBCardBtn[k], k == 0 ? 6 : 9)
                 .add(wl, k == 0 ? kAcctSackId : kAcctKillId,
                    [this, k, ai] {
@@ -312,12 +310,16 @@ void AccountantPage::layout(const PageSpace& ps, WidgetList& wl) const {
                            bx_.confirm.on_yes = [this, ai] {
                                bx_.app.cmd.dismiss(
                                    {static_cast<std::uint32_t>(ai)});
+                               // 0x681DE0: setMode(3, 2).
+                               set_pages(bx_.st, bx_.confirm, BookLeft::Gang, BookRight::Map, true);
                                bx_.cues.play(UiCue::Click);
                            };
                        else
                            bx_.confirm.on_yes = [this, ai] {
                                bx_.app.cmd.kill_member(
                                    {static_cast<std::uint32_t>(ai)});
+                               // 0x682050: setMode(3, 2).
+                               set_pages(bx_.st, bx_.confirm, BookLeft::Gang, BookRight::Map, true);
                                bx_.cues.play(UiCue::Message);
                            };
                        bx_.cues.play(UiCue::Click);
@@ -551,7 +553,7 @@ void AccountantPage::draw(const BookPaint& p, float mx, float my) const {
         // its 2 until the next fill.
         const unsigned evade_face = kidnapped || jailed ? 16u : e.evade_tax ? 15u : 14u;
         p.putB(a.mg_ll, 6, ui::kBCardBtn[0]);
-        p.putB(a.mg_ll, 9, ui::kBCardBtn[1]);
+        p.putB(a.mg_ll, kidnapped || jailed ? 11 : 9, ui::kBCardBtn[1]);   // +5202 (0x601020 L19)
         // FU1: 'j' lit (its second frame) while the clip is open (+5206 = 1).
         p.putB(a.mg_ll, bx_.st.pay_clip_spec == 1 ? 19u : 18u, ui::kBCardBtn[2]);
         p.put_hotB(a.mg_al, evade_face, ui::kBCardBtn[3]);   // 0x6A0820 adds the hotspot: 640 hot (-1,0)
@@ -629,7 +631,6 @@ void AccountantPage::draw(const BookPaint& p, float mx, float my) const {
     // Hover captions (the Tooltips.dat rows at record tip - 1).
     const auto& tooltips = a.tooltips;
     int cap = -1;
-    const ui::PageProbe on{ps, mx, my};
     for (int k = 0; k < 4 && cap < 0 && ai != SIZE_MAX; ++k) {
         static constexpr std::size_t kFr[4] = {6, 9, 18, 14};
         if (ll_btn(a, ps, ui::kBCardBtn[k], kFr[k], k == 3).over(mx, my))

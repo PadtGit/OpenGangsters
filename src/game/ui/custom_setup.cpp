@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <system_error>
 
+#include "core/rules/characters.h"
 #include "game/menu_flow.h"
 
 namespace goc::game::ui {
@@ -99,7 +101,8 @@ bool is_text_file(const std::filesystem::path& p) { return small_letters(p.exten
 std::span<const SetupPreset> built_in_presets() { return kPresets; }
 
 const char* CustomSetup::tab_name(int tab) {
-    return tab == kShops ? "Businesses" : tab == kMods ? "Mod Files" : core::rule_page_name(static_cast<RulePage>(tab));
+    return tab == kShops ? "Businesses" : tab == kMods ? "Mod Files"
+           : core::rule_page_name(tab == kEggs ? RulePage::Eggs : static_cast<RulePage>(tab));
 }
 
 std::vector<SetupRow> CustomSetup::rows(int tab) const {
@@ -165,7 +168,7 @@ std::vector<SetupRow> CustomSetup::rows(int tab) const {
         out.push_back(std::move(n));
     }
     for (const RuleDef& d : core::rule_defs()) {
-        if (static_cast<int>(d.page) != tab) continue;
+        if ((d.page == RulePage::Eggs ? kEggs : static_cast<int>(d.page)) != tab) continue;
         const bool attitude = d.id == Rule::Attitude;
         const std::int32_t v = attitude && new_city() ? core::rivals_attitude(rules, false) : rules.get(d.id);
         SetupRow r;
@@ -182,11 +185,13 @@ std::vector<SetupRow> CustomSetup::rows(int tab) const {
         }
         const bool ours = new_city() || !core::rule_needs_new_city(d.id);
         const int goal = goal_of(d.id);
-        r.live = ours && (goal < 0 || rules.get(Rule::Goal) == goal);
+        const bool locked = d.id == Rule::HistoricalRivals && !history_found;
+        const bool missing = (d.id == Rule::TeamNames && !names_file) || (d.id == Rule::FailedOrders && !excuses_file);
+        r.live = ours && !locked && !missing && (goal < 0 || rules.get(Rule::Goal) == goal);
         r.changed = r.live && v != d.stock;
         const bool its_own = !new_city() && !r.changed && map_has_its_own(d.id);
         const bool mods_own = !r.changed && is_in_constants(d.id) && mod_brings("Constants");
-        r.value = !ours || its_own ? "Set by this city" : !r.live ? "Not used"
+        r.value = locked ? "Locked" : missing ? "File missing" : !ours || its_own ? "Set by this city" : !r.live ? "Not used"
                   : mods_own       ? "Set by the mod"   : core::rule_value_text(d, v);
         out.push_back(std::move(r));
     }
@@ -195,6 +200,7 @@ std::vector<SetupRow> CustomSetup::rows(int tab) const {
 
 int CustomSetup::changes(int tab) const {
     int n = 0;
+    if (tab == kEggs) n = (leader != 0 ? 1 : 0) + static_cast<int>(crew.size() - static_cast<std::size_t>(std::ranges::count(crew, 0)));
     for (const SetupRow& r : rows(tab)) n += r.changed ? 1 : 0;
     return n;
 }
@@ -221,6 +227,10 @@ void CustomSetup::turn(const SetupRow& row, int at) {
 }
 
 void CustomSetup::reset(int tab) {
+    if (tab == kEggs) {
+        leader = 0;
+        crew = {};
+    }
     for (const SetupRow& r : rows(tab)) {
         if (r.kind == SetupRow::Kind::City) city.clear();
         else if (r.kind == SetupRow::Kind::Number) number.clear();
@@ -359,7 +369,11 @@ bool CustomSetup::mod_brings(const char* file) const {
 }
 
 std::string CustomSetup::memo() const {
-    std::string s = "city=" + city + "\nnumber=" + number + "\nmod=" + mod + "\n" + rules.text();
+    std::string s = "city=" + city + "\nnumber=" + number + "\nmod=" + mod + "\n";
+    if (leader != 0) s += "leader=" + std::to_string(leader) + "\n";
+    for (const core::CharacterId who : crew)
+        if (who != 0) s += "crew=" + std::to_string(who) + "\n";
+    s += rules.text();
     std::ranges::replace(s, '\n', '|');
     return s;
 }
@@ -368,6 +382,15 @@ void CustomSetup::recall(const std::string& memo) {
     city.clear();
     number.clear();
     mod.clear();
+    leader = 0;
+    crew = {};
+    const auto person = [](const std::string& number) {   // 0 for anything else
+        int n = 0;
+        const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), n);
+        const bool all = ec == std::errc{} && end == number.data() + number.size() && n > 0 && n < 256;
+        const auto who = static_cast<core::CharacterId>(all ? n : 0);
+        return core::is_template(who) || core::is_historical(who) ? who : core::CharacterId{0};
+    };
     std::string rest;
     for (std::size_t at = 0; at < memo.size();) {
         const std::size_t end = std::min(memo.find('|', at), memo.size());
@@ -378,6 +401,11 @@ void CustomSetup::recall(const std::string& memo) {
             city = std::ranges::any_of(maps, [&](const auto& m) { return m.first == stem; }) ? stem : std::string();
         } else if (line.starts_with("mod=")) {
             mod = line.substr(4);   // load_mods drops one that is gone
+        } else if (line.starts_with("leader=")) {
+            leader = person(line.substr(7));
+        } else if (line.starts_with("crew=")) {
+            const core::CharacterId who = person(line.substr(5));
+            if (core::is_template(who) && who != leader && !in_crew(who)) turn_crew(who);
         } else if (line.starts_with("number=")) {
             for (const char c : line.substr(7))
                 if (c >= (number.empty() ? '1' : '0') && c <= '9' && number.size() < 9) number += c;
@@ -386,6 +414,30 @@ void CustomSetup::recall(const std::string& memo) {
         }
     }
     rules = core::CustomRules::parse_loose(rest);
+}
+
+bool CustomSetup::in_crew(core::CharacterId who) const { return who != 0 && std::ranges::find(crew, who) != crew.end(); }
+
+bool CustomSetup::turn_crew(core::CharacterId who) {
+    const auto at = std::ranges::find(crew, who);
+    if (at != crew.end()) {
+        std::move(at + 1, crew.end(), at);
+        crew.back() = 0;
+        return true;
+    }
+    const auto free = std::ranges::find(crew, 0);
+    if (free == crew.end()) return false;
+    *free = who;
+    return true;
+}
+
+void CustomSetup::keep_found(const std::function<bool(core::CharacterId)>& may_lead,
+                             const std::function<bool(core::CharacterId)>& may_join, bool history) {
+    history_found = history;
+    if (!history) rules.reset(Rule::HistoricalRivals);
+    if (leader != 0 && !may_lead(leader)) leader = 0;
+    for (std::size_t i = crew.size(); i-- > 0;)
+        if (crew[i] != 0 && (crew[i] == leader || !may_join(crew[i]))) turn_crew(crew[i]);
 }
 
 std::string CustomSetup::pick() const {

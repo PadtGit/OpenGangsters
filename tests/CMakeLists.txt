@@ -132,6 +132,7 @@ add_executable(goc_tests
     test_lane_x1.cpp
     test_lane_w51l23.cpp
     test_lane_x5.cpp
+    test_lane_rep16.cpp
     test_lane_x6.cpp
     test_lane_w3.cpp
     test_lane_u8.cpp
@@ -475,6 +476,7 @@ add_executable(goc_tests
     test_custom_extremes.cpp
     test_custom_mods.cpp
     test_custom_map.cpp
+    test_easter_eggs.cpp
     test_many_gangs.cpp
     sha256.cpp)
 # A quick build for work on a few tests: -DGOC_ONLY_TESTS="test_custom_game.cpp;test_rng.cpp" leaves the

@@ -179,6 +179,14 @@ void set_pages(BookState& st, BookConfirm& confirm, BookLeft l, BookRight r,
         st.show_skills = st.skills_mode;
         if (!st.skills_mode) st.team_sel = SIZE_MAX;
     }
+    // 0x6011B0, the lawyer page's entry: the Reports column, no order picked and no report
+    // open; the Most Wanted report with the page that shows it (no lawyer; a restore).
+    if (l == BookLeft::Lawyer && was_left != BookLeft::Lawyer) {
+        st.law_orders = false;
+        st.law_order = -1;
+        st.law_pick = -1;
+        st.law_report = r == BookRight::Court ? 0 : -1;
+    }
     // Leaving the accountant page closes its report panels and
     // drops the selection (0x5207F0 + the +5324=-1 reset); the Finances
     // flag dies with the right-page ledger (0x5207F0 case 0).

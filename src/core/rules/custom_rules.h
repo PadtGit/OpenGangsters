@@ -41,11 +41,13 @@ enum class Rule : std::uint8_t {
     HitChance, DeadlyShots, BlowDamage, Dynamite,
     // Game rules
     Goal, GoalBlocks, GoalWealth, GoalWeeks, FixOriginalBugs,
+    // Easter eggs
+    TeamNames, FailedOrders, HistoricalRivals,
     kCount
 };
 inline constexpr std::size_t kRuleCount = static_cast<std::size_t>(Rule::kCount);
 
-enum class RulePage : std::uint8_t { City, Rivals, You, Law, People, Money, Time, Combat, Goals, kCount };
+enum class RulePage : std::uint8_t { City, Rivals, You, Law, People, Money, Time, Combat, Goals, Eggs, kCount };
 const char* rule_page_name(RulePage page);
 
 // Rule::Goal: 0 to 3 are the original's victory types; 4 has no winner (the original has no such game).
@@ -128,11 +130,18 @@ struct ModFile {
     bool operator==(const ModFile&) const = default;
 };
 
+// One of the people the original's files name (core/rules/characters.h), or 0 for none.
+using CharacterId = std::uint8_t;
+inline constexpr std::size_t kCrewMax = 3;
+
 // All that makes a game custom. A World holds one or none, and its save holds the same.
 struct CustomGame {
     CustomRules rules;
     std::vector<ModFile> files;
-    bool changed() const { return rules.changed() || !files.empty(); }
+    CharacterId leader = 0;                        // he leads in the player's place; never in a match
+    std::array<CharacterId, kCrewMax> crew{};      // these start in the player's gang; never in a match
+    bool cast() const { return leader != 0 || crew != std::array<CharacterId, kCrewMax>{}; }
+    bool changed() const { return rules.changed() || !files.empty() || cast(); }
     bool operator==(const CustomGame&) const = default;
 };
 

@@ -22,6 +22,9 @@ struct NewsHooks {
     // The packed page count of section tab 1..6 (0 = no story:
     // the tab is disabled, 0x59DB60). Unset = every tab live.
     std::function<int(int)> section_pages;
+    // An extra edition lies on the week's paper; `extra_read` takes it away.
+    std::function<bool()> extra;
+    std::function<void()> extra_read;
 };
 
 // Retail section-tab ids 101-107 (strip position order); the auto paper's

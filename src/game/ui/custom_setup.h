@@ -2,8 +2,10 @@
 // test can turn every control; menu_custom_pages.cpp draws it.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -38,9 +40,10 @@ std::span<const SetupPreset> built_in_presets();
 
 class CustomSetup {
 public:
-    static constexpr int kShops = static_cast<int>(core::RulePage::kCount);   // the tab after the rules'
+    static constexpr int kShops = static_cast<int>(core::RulePage::Eggs);     // the tab after the other rules'
     static constexpr int kMods = kShops + 1;
-    static constexpr int kTabs = kMods + 1;
+    static constexpr int kEggs = kMods + 1;                                   // Not in a match
+    static constexpr int kTabs = kEggs + 1;
 
     core::CustomRules rules;
     std::string city;                                          // "" = a new one, else a map's stem
@@ -50,6 +53,10 @@ public:
     std::filesystem::path folder;                              // the player's own presets, a text file each
     std::filesystem::path mod_folder;                          // the mods, a folder each
     std::string mod;                                           // the one this game uses; "" = none
+    core::CharacterId leader = 0;                              // He leads in the player's place
+    std::array<core::CharacterId, core::kCrewMax> crew{};      // and these start in the gang, the first ones first
+    bool history_found = false;                                // the men of the Hall of Fame can be used
+    bool names_file = true, excuses_file = true;               // the original's files are there
     bool match = false;                                        // a match's settings: the lobby picks the city
 
     bool new_city() const { return city.empty(); }
@@ -77,6 +84,12 @@ public:
     bool new_mod(const std::filesystem::path& game_root, std::string* problem);
 
     std::string pick() const;                                  // what the menu's start takes
+
+    bool in_crew(core::CharacterId who) const;
+    bool turn_crew(core::CharacterId who);                     // in or out; false: the crew is full
+    // Everything that needs a secret the player has not found is taken out.
+    void keep_found(const std::function<bool(core::CharacterId)>& may_lead,
+                    const std::function<bool(core::CharacterId)>& may_join, bool history);
 
     // The page in one line, for the settings file.
     std::string memo() const;

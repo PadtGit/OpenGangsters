@@ -7,6 +7,7 @@
 
 #include "core/map/city_gen.h"
 #include "core/orders/orders.h"
+#include "core/rules/characters.h"
 
 namespace goc::core {
 namespace {
@@ -185,7 +186,7 @@ void apply_rules(const CustomRules& r, data::EconState& st, const data::Economic
 std::shared_ptr<const CustomTables> make_custom_tables(CustomGame game, const data::GameConstants* constants,
                                                        const data::CrimeTable* crime,
                                                        const data::HitDamageTables* combat,
-                                                       const data::CartTable* cart) {
+                                                       const data::CartTable* cart, CustomSources sources) {
     auto t = std::make_shared<CustomTables>();
     t->game = std::move(game);
     // The session has checked the files before it gets here (Session::check_mod).
@@ -202,6 +203,11 @@ std::shared_ptr<const CustomTables> make_custom_tables(CustomGame game, const da
         apply_rules(t->game.rules, *t->combat);
     }
     if (cart) apply_rules(t->game.rules, t->cart.emplace(*cart));
+    if (const data::HoodRecord* r = character_record(t->game.leader, sources.hoods)) t->leader = *r;
+    for (const CharacterId who : t->game.crew)
+        if (const data::HoodRecord* r = character_record(who, sources.hoods)) t->crew.push_back(*r);
+    t->unused = std::move(sources.unused);
+    t->historical = std::move(sources.historical);
     return t;
 }
 

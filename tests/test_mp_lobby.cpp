@@ -893,7 +893,8 @@ GOC_TEST(cg16_mp_the_page_starts_from_the_lobbys_choices) {
     EXPECT(click(lan, host, all, id::kIdSetupPresetNext) && is(Rule::FixOriginalBugs, 1) && is(Rule::Police, 400));
 
     // Everything as in the original: an ordinary match, and the lobby's own choices say the same.
-    for (int t = 0; t < ui::CustomSetup::kTabs; ++t) {
+    EXPECT(!host.live(id::kIdSetupTab0 + ui::CustomSetup::kEggs));   // the Easter Eggs are for a game alone
+    for (int t = 0; t < ui::CustomSetup::kEggs; ++t) {
         EXPECT(click(lan, host, all, id::kIdSetupTab0 + t));
         if (host.live(id::kIdRestoreDefaults)) EXPECT(click(lan, host, all, id::kIdRestoreDefaults));
     }

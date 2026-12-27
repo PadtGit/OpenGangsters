@@ -457,19 +457,20 @@ GOC_TEST(book_lawyer_page_chips_rows_and_plates) {
     bool saw719 = false;
     for (const auto& w : wl.widgets()) saw719 = saw719 || w.id == book::kLawReportId0;
     EXPECT(saw719);
-    // The Orders column: 729-732 open the job card; Go Straight's Confirm commits
-    // through the same gate the old chip used (a blocker refuses, no confirm).
+    // The Orders column: 729-732 open the job card. Go straight (731) is grey and takes
+    // no press while its gate 0x761B00 refuses (0x600940), as at the start of a game.
     r.st.law_orders = true;
     WidgetList ol;
     r.screen->lawyer.layout(ps, ol);
-    bool saw729 = false;
-    for (const auto& w : ol.widgets())
-        if (w.id == book::kLawOrderId0 + 2) {
-            saw729 = true;
-            w.on_click();
-        }
+    bool saw729 = false, saw731 = false;
+    for (const auto& w : ol.widgets()) {
+        saw729 = saw729 || w.id == book::kLawOrderId0;
+        saw731 = saw731 || w.id == book::kLawOrderId0 + 2;
+    }
     EXPECT(saw729);
-    EXPECT_EQ(r.st.law_order, 2);
+    EXPECT(!saw731);
+    // Its Confirm files the order and asks nothing (0x5B8DC0 case 0x1B); a refusal names itself.
+    r.st.law_order = 2;
     WidgetList cl;
     r.screen->lawyer.layout(ps, cl);
     bool confirmed = false;
@@ -479,14 +480,9 @@ GOC_TEST(book_lawyer_page_chips_rows_and_plates) {
             w.on_click();
         }
     EXPECT(confirmed);
-    if (r.confirm.active) {
-        EXPECT(r.confirm.on_yes != nullptr);
-        auto fn = std::move(r.confirm.on_yes);   // as the book's YES calls it
-        fn();
-        EXPECT(r.world.politics().straight[goc::game::human_gang_slot(r.world)]);
-    } else {
-        EXPECT(!r.st.lawyer_status.empty());
-    }
+    EXPECT(!r.confirm.active);
+    EXPECT(!r.st.lawyer_status.empty());
+    EXPECT(!r.world.politics().straight[goc::game::human_gang_slot(r.world)]);
     r.st.law_orders = false;
     r.st.law_order = -1;
     goc::present::Framebuffer fb = page_fb();

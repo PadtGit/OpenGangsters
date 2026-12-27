@@ -8,6 +8,7 @@
 
 #include "core/police/fbi_pool.h"
 #include "core/rng/rng.h"
+#include "core/rules/characters.h"
 #include "core/sim/keeper_attitudes.h"
 #include "core/sim/person_init.h"
 #include "core/sim/world.h"
@@ -32,8 +33,79 @@ void move_feelings(Four& hostility, Four& fear, Four& tells, std::int32_t hate, 
 
 }  // namespace
 
+// . The records' used flags are the original's own way to have each man once: the weekly supply of hoods
+// (run_hood_top_up) passes a used one over, for the player and for the rivals.
+void World::hold_back_cast() {
+    if (!custom_ || !hoods_table_) return;
+    const auto in_the_cast = [this](const data::HoodRecord& r) {
+        return (custom_->leader && same_man(r, *custom_->leader)) ||
+               std::ranges::any_of(custom_->crew, [&r](const data::HoodRecord& c) { return same_man(r, c); });
+    };
+    for (std::size_t r = 0; r < hoods_table_->size() && r < hoods_used_.size(); ++r)
+        if (in_the_cast(hoods_table_->record(r))) hoods_used_[r] = 1;
+}
+
+// A fresh city gets the people and the names its custom game asks for. No draw is taken. The leader's
+// own name and face come with the start of the game (Session::start_pick), like the ones of Change Details.
+void World::seat_cast(bool on_map) {
+    if (!custom_) return;
+    auto& all = entities_.all_mutable();
+    const std::size_t boss = gang_boss_index1_[0];   // index + 1
+    if (on_map && hoods_table_)   // a map can have one of them among its people: the next free man stands there
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            Entity& e = all[i];
+            if (e.kind != EntityKind::Person || i + 1 == boss) continue;
+            if (!(custom_->leader && is_of_record(e, *custom_->leader)) &&
+                std::ranges::none_of(custom_->crew, [&e](const data::HoodRecord& c) { return is_of_record(e, c); }))
+                continue;
+            for (std::size_t r = 0; r < hoods_table_->size() && r < hoods_used_.size(); ++r)
+                if (hoods_used_[r] == 0) {
+                    hoods_used_[r] = 1;
+                    give_record_identity(e, hoods_table_->record(r));
+                    give_record_skills(e, hoods_table_->record(r));
+                    break;
+                }
+        }
+    if (custom_->leader && boss > 0 && boss <= all.size()) give_record_skills(all[boss - 1], *custom_->leader);
+
+    std::size_t next = 0;   // the crew takes the places of the gang's first hoods
+    for (std::size_t i = 0; i < all.size() && next < custom_->crew.size(); ++i) {
+        Entity& e = all[i];
+        if (e.kind != EntityKind::Person || !e.alive || e.gang != 0 || e.raw_tag != 29) continue;
+        give_record_identity(e, custom_->crew[next]);
+        give_record_skills(e, custom_->crew[next]);
+        e.name_first.clear();
+        e.name_nick.clear();
+        e.name_last.clear();
+        e.hoods_txt = true;
+        e.wage = static_cast<std::uint16_t>(std::max(0, wage_quote_for_class(e, 29, wage_percent())));
+        e.wage_demand = e.wage;
+        ++next;
+    }
+
+    if (custom_->game.rules.get(Rule::HistoricalRivals) != 0 && !custom_->historical.empty()) {
+        // Which of them play is this city's own: it follows from the names its gangs came with.
+        std::size_t at = 0;
+        for (std::size_t g = 1; g < gangs_.size(); ++g)
+            for (const char c : gangs_[g].name) at = at * 31 + static_cast<unsigned char>(c);
+        for (std::size_t g = 1; g < gangs_.size() && g < gang_slots(); ++g, ++at) {
+            const std::size_t n = custom_->historical.size();
+            if (custom_->game.leader == kFirstHistorical + at % n) ++at;   // he leads the player's gang
+            const HistoricalPerson& who = custom_->historical[at % n];
+            if (apply_start_identity(g, who.first, who.nick, who.last, who.female, who.ethnic, who.face))
+                news_boss_names_[g] = {who.first, who.nick, who.last};
+        }
+    }
+
+    if (custom_->game.rules.get(Rule::TeamNames) != 0)
+        for (Entity& e : all)
+            if (e.kind == EntityKind::Person && e.raw_tag == 28 && e.team_name == forename_team(e))
+                e.team_name = default_team_name(e);
+}
+
 void World::custom_scene() {
     if (!custom_ || !grid_) return;
+    seat_cast(true);
     const CustomRules& r = custom_->game.rules;
     const auto changed = [&r](Rule id) { return !r.is_stock(id); };
 

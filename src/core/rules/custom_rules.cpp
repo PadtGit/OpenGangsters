@@ -152,6 +152,15 @@ constexpr RuleDef kDefs[] = {
      "When the goal is power, the strongest gang wins after this many weeks.", 5, 200, 5, 20},
     {Rule::FixOriginalBugs, "fix_original_bugs", Goals, Choice, "Fix original bugs",
      "Corrects the known bugs of the 1998 game.", 0, 1, 1, 0, {"Off", "On"}},
+
+    {Rule::TeamNames, "team_names", Eggs, Choice, "Original team names",
+     "A new team is named after what its lieutenant does best: Burners, Blades, Raiders.",
+     0, 1, 1, 0, {"Off", "On"}},
+    {Rule::FailedOrders, "failed_orders", Eggs, Choice, "Original excuses",
+     "When an order fails, your men say what went wrong instead of only that it failed.", 0, 1, 1, 0, {"Off", "On"}},
+    {Rule::HistoricalRivals, "historical_rivals", Eggs, Choice, "Historical rivals",
+     "The men of the original Hall of Fame lead the other gangs, which play as they always did.", 0, 1, 1, 0,
+     {"Off", "On"}},
 };
 static_assert(std::size(kDefs) == kRuleCount);
 
@@ -160,6 +169,7 @@ consteval bool table_is_sound() {
         const RuleDef& d = kDefs[i];
         if (static_cast<std::size_t>(d.id) != i) return false;              // follows enum Rule
         if (d.lo >= d.hi || d.stock < d.lo || d.stock > d.hi || d.step < 1) return false;
+        if (std::string_view(d.help).size() > 92 || std::string_view(d.label).size() > 26) return false;   // fits the page
         if ((d.hi - d.lo) % d.step != 0 || (d.stock - d.lo) % d.step != 0) return false;   // the slider's stops
         if (d.kind == RuleKind::Choice)
             for (std::int32_t v = d.lo; v <= d.hi; ++v)
@@ -216,7 +226,7 @@ std::string_view amount_kind(std::string_view key) {
 
 const char* rule_page_name(RulePage page) {
     static constexpr const char* kNames[] = {"City", "Rivals", "Your Gang", "Law", "People",
-                                             "Money", "Time", "Combat", "Game Rules"};
+                                             "Money", "Time", "Combat", "Game Rules", "Easter Eggs"};
     static_assert(std::size(kNames) == static_cast<std::size_t>(RulePage::kCount));
     return kNames[static_cast<std::size_t>(page)];
 }

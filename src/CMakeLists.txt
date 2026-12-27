@@ -23,6 +23,7 @@ add_library(goc_data STATIC
     data/xtx/constants.cpp
     data/xtx/combat_tables.cpp
     data/xtx/gen_tables.cpp
+    data/xtx/unused_tables.cpp
     data/names/names_dat.cpp
     data/xtx/scenario_manifest.cpp
     data/xtx/actions_table.cpp
@@ -52,6 +53,7 @@ target_include_directories(goc_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 add_library(goc_core STATIC
     core/rng/rng.cpp
     core/rules/custom_rules.cpp
+    core/rules/characters.cpp
     core/rules/rule_tables.cpp
     core/rules/mod_tables.cpp
     core/map/city_grid.cpp
@@ -254,12 +256,14 @@ add_library(goc_game STATIC
     game/ui/book/saveload_page.cpp
     game/ui/book/spread_chrome.cpp
     game/ui/bug_fixes.cpp
+    game/easter_eggs.cpp
     game/ui/chrome.cpp
     game/ui/clock_window.cpp
     game/ui/custom_setup.cpp
     game/ui/drag_payload.cpp
     game/ui/match_panel.cpp
     game/ui/menu_custom_pages.cpp
+    game/ui/menu_egg_pages.cpp
     game/ui/menu_mp_pages.cpp
     game/ui/menu_saves_page.cpp
     game/ui/menu_online_page.cpp

@@ -1525,6 +1525,7 @@ void StreetScreen::session_keys(const ActionFrame& act,
                     if (hgi >= 0) {
                         cmd.cheat_cash(
                             {static_cast<std::uint32_t>(hgi), 50000});
+                        if (hooks_.cheat_used) hooks_.cheat_used();
                         std::printf("[cheat] I LOVE HANSON: "
                                     "treasury set to $50,000\n");
                     }

@@ -76,8 +76,8 @@ inline constexpr bool bookmark_lit(int idx, BookRight r, int res_section) {
 // Load spreads dispatch it (retail dispatches 700-707 in EVERY page
 // handler): Gang (3,2) / Accountant (7,2, 0x5E5E70
 // case 701; the ledger opens from the page's Finances report) / Lawyer
-// (8,8) / Diplomacy (14, the stashed right half — the restore token, which
-// clip_set_pages resolves to prev_right before touching the stash).
+// (8,2: 0x5E5E70 / 0x5E84B0 / 0x5E98F0 / 0x5EBCF0 / 0x5ECBA0 case 702; without
+// a lawyer the 0x414BA0 guard makes it (8,8)) / Diplomacy (14,14: case 703).
 struct BookTabPages {
     BookLeft left;
     BookRight right;
@@ -85,8 +85,8 @@ struct BookTabPages {
 inline constexpr BookTabPages kLeftTabPages[4] = {
     {BookLeft::Gang, BookRight::Map},
     {BookLeft::Accountant, BookRight::Map},
-    {BookLeft::Lawyer, BookRight::Court},
-    {BookLeft::Diplomacy, BookRight::Restore}};
+    {BookLeft::Lawyer, BookRight::Map},
+    {BookLeft::Diplomacy, BookRight::Diplomacy}};
 
 // ---- page-space hit rects (640-space page px, half-open boxes) -----------
 // The rects the draw / hover / click copies of the book geometry share.

@@ -20,8 +20,10 @@
 // modes). It never touches the World.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,6 +34,7 @@
 #include "assets/spr/spr.h"
 #include "data/xtx/scenario_manifest.h"
 #include "game/app_context.h"
+#include "game/easter_eggs.h"
 #include "game/hof.h"
 #include "game/menu_flow.h"
 #include "game/mp/match_save.h"
@@ -123,9 +126,11 @@ enum : int {
     // New Custom Game. Each row's arrows and slider are kIdSetup... + the row on the page.
     kIdNewCustomGame, kIdBugFixes, kIdEditCityNumber, kIdSetupPresetPrev, kIdSetupPresetNext,
     kIdEditPresetName, kIdPresetSave, kIdPresetDelete, kIdModNew, kIdModFolder,
+    kIdOwnLeader, kIdExtra,
     kIdSetupTab0, kIdSetupPrev0 = kIdSetupTab0 + 12, kIdSetupNext0 = kIdSetupPrev0 + 13,
     kIdSetupSlide0 = kIdSetupNext0 + 13, kIdSetupEnd = kIdSetupSlide0 + 13,
     kIdListBase = 200,     // + row index
+    kIdEggPage0 = 1000, kIdEggUse = kIdEggPage0 + 5, kIdEggReset, kIdEggTile0,   // + the tile
 };
 static_assert(kIdSetupEnd <= kIdListBase);
 }  // namespace menu_id
@@ -136,6 +141,7 @@ static_assert(kIdSetupEnd <= kIdListBase);
 // SP_CD gate, the mouse-reversal pan).
 struct MenuState {
     MenuPage page = MenuPage::Main;
+    MenuPage after_extra = MenuPage::Main;   // where the paper of page Extra leads
     int sel = -1;        // selected list row (Scenarios/LoadGame)
     int scroll = 0;      // first visible list row
     // New Game / Change Details state (applied on Start Game). Defaults =
@@ -312,6 +318,7 @@ struct MenuWidget {
     // the top row, s_page = the visible rows: the proportional thumb).
     int scroll_part = 0;
     int s_page = 1;
+    const assets::Sprite* picture = nullptr;   // The control is this picture, framed when `selected`
     int widget = -1;         // index of its ui::Widget (-1 = disabled)
 };
 
@@ -331,6 +338,8 @@ struct MenuHooks {
     std::function<bool(const std::filesystem::path& folder)> open_folder;
     // Quit-confirm Yes: at black (the loop exits there).
     std::function<void()> quit;
+    // The paper of page Extra.
+    std::function<void(present::Framebuffer& fb, Secret what)> draw_extra;
     // The credits reel: at black; false = the reel is missing.
     std::function<bool(const std::string& rel)> play_video;
     // HoF Clear Yes: rewrite the DefaultHST seeds + reload the records
@@ -583,6 +592,25 @@ private:
     void add_scroll_bar(int x, int y, int w, int h, int last_top, int visible);
     void custom_input(const platform::InputFrame& in);
     bool activate_custom(const MenuWidget& w);   // false = not one of these pages' controls
+    int setup_rows_top() const;              // the first row's place, lower where the tab has pages
+    // The tab Easter Eggs (menu_egg_pages.cpp).
+    enum class EggPage : std::uint8_t { Leaders, Historical, Hoods, Files, Secrets };
+    void read_eggs();                        // what was found, and no more than that in the settings
+    void layout_eggs();
+    void draw_eggs(present::Framebuffer& fb);
+    void draw_egg_tip(present::Framebuffer& fb);      // over everything else on the page
+    std::string eggs_help() const;
+    bool activate_eggs(const MenuWidget& w);          // false = not one of the tab's controls
+    core::CharacterId egg_character(int tile) const;  // on the open page
+    bool egg_known(core::CharacterId who) const;
+    const assets::Sprite& character_picture(core::CharacterId who, bool leads);
+    std::string character_name(core::CharacterId who) const;
+    Discoveries eggs_;
+    EggPage egg_page_ = EggPage::Leaders;
+    int egg_picked_ = 0;                     // the tile, or the line of the last page
+    bool egg_reset_asked_ = false;
+    assets::Sprite egg_paper_;
+    std::map<int, assets::Sprite> character_pictures_;
     CustomSetup setup_;
     std::string setup_memo_;                 // the page's own settings while it shows a match's
     int setup_tab_ = 0;

@@ -47,12 +47,12 @@ GOC_TEST(book_tables_page_enum_values) {
 
 // ---- the shared left tab map (ids 700-703) --------------------------------
 GOC_TEST(book_tables_left_tab_pages) {
-    // {3,2} {7,2} {8,8} {14, prev_right} — the diplomacy right half rides
-    // the restore token (clip_set_pages resolves it to the +288 stash
-    // before touching the stash). Re-pin: tab 701 is (7,2)
+    // {3,2} {7,2} {8,2} {14,14} (cases 702 / 703 of every page; the lawyer
+    // page without a lawyer becomes (8,8) in the 0x414BA0 guard, not in the table).
+    // Re-pin: tab 701 is (7,2)
     // (0x5E5E70 case 701: setMode(this,7,2)); the old {3,7} encoded the
     // misreading (the ledger opens from the Finances report).
-    const int want[4][2] = {{3, 2}, {7, 2}, {8, 8}, {14, 1}};
+    const int want[4][2] = {{3, 2}, {7, 2}, {8, 2}, {14, 14}};
     for (int t = 0; t < 4; ++t) {
         EXPECT_EQ(L(ui::kLeftTabPages[t].left), want[t][0]);
         EXPECT_EQ(R(ui::kLeftTabPages[t].right), want[t][1]);

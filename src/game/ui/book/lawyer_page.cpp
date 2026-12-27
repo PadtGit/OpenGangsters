@@ -180,9 +180,45 @@ std::array<int, 6> LawyerPage::report_states() const {
     return st;
 }
 
+// (player report on 1.5: "you can already go straight or select going on campaign for $14
+// from the start of the game"): 0x600940 clears +45..+48 (L163), then with a free lawyer
+//   +48 Launch campaign  0 while the gang stands (0x4BCCC0) or the race record's phase byte
+//                         city +9557 is 1..4, else 2;
+//   +47 Go straight      2 in a match (0x46B540) or while the gate 0x761B00 is <= 0.
+// The Orders column cannot be opened without a free lawyer (+5218 := 2), so the other bytes are
+// not shown then. CHOICE: in a match both are off, as the match rules refuse both.
+std::array<int, 4> LawyerPage::order_states() const {
+    const core::World& w = bx_.app.world;
+    std::array<int, 4> st{0, 0, 0, 0};
+    if (!page_specialist_free(w, BookLeft::Lawyer)) return st;
+    const std::size_t human = human_gang_slot(w);
+    const std::uint8_t phase = w.politics().race_phase;
+    if (w.multiplayer() || (!w.politics().campaigning[human] && (phase < 1 || phase > 4))) st[3] = 2;
+    if (w.multiplayer() || w.go_straight_gate(human) != core::World::StraightGate::kOk) st[2] = 2;
+    return st;
+}
+
+void LawyerPage::hold_states() const {
+    BookState& st = bx_.st;
+    const core::World& w = bx_.app.world;
+    if (page_specialist_free(w, BookLeft::Lawyer)) return;
+    if (st.law_orders) {
+        st.law_orders = false;
+        st.law_order = -1;
+        st.law_pick = -1;
+        drop_area_card(st);
+    }
+    if (!lawyer_retained(w)) st.law_report = kLawRepMostWanted;   // +14786 := 1, +5324 := 0
+}
+
 void LawyerPage::open_report(int rep) const {
     BookState& st = bx_.st;
     const core::World& w = bx_.app.world;
+    // 0x5E8D70: the open report's tab again closes it only with a lawyer.
+    if (st.law_report == rep && !lawyer_retained(w)) {
+        bx_.cues.play(UiCue::Click);
+        return;
+    }
     // 0x6C7A90 cases 1 / 5: closing the Squealers / Employed Police report shuts the
     // Clipboard it opened (0x50ED00(0)); a different tab's press closes the old report first.
     const int old = st.law_report;
@@ -241,6 +277,18 @@ bool page_specialist_retained(const core::World& w, BookLeft l) {
     const std::uint32_t a1 = w.gangs()[human_gang_slot(w)].accountant_index1;
     const auto& all = w.entities().all();
     return a1 > 0 && a1 <= all.size() && all[a1 - 1].alive;
+}
+
+bool page_specialist_free(const core::World& w, BookLeft l) {
+    if (l != BookLeft::Lawyer && l != BookLeft::Accountant) return true;
+    if (!page_specialist_retained(w, l)) return false;
+    const core::GangDef& g = w.gangs()[human_gang_slot(w)];
+    const std::uint32_t i1 = l == BookLeft::Lawyer ? g.attorney_index1 : g.accountant_index1;
+    const core::Entity& e = w.entities().all()[i1 - 1];
+    if (e.arrested || e.custody) return false;
+    for (const auto& ab : w.orders().abductions())
+        if (ab.status == 0 && ab.captive_index1 == i1) return false;
+    return true;
 }
 
 // The job card's Confirm (736): the action the old chip ran, through the
@@ -323,18 +371,11 @@ void LawyerPage::confirm_order() const {
                 st.lawyer_status = b;
                 bx_.cues.play(UiCue::Invalid);
             } else {
-                bx_.confirm.active = true;
-                bx_.confirm.text =
-                    "Go straight? All rackets end, and the other outfits will "
-                    "not take kindly to a reformed man. Three clean weeks win "
-                    "the city.";
-                bx_.confirm.on_yes = [this, human32, done]() {
-                    if (bx_.app.cmd.go_straight({human32}).ok) {
-                        bx_.cues.play(UiCue::Message);
-                        done();
-                    }
-                };
-                bx_.cues.play(UiCue::Click);
+                // 0x5B8DC0 case 0x1B files the order (kind 39) and asks nothing; the
+                // question box here was the recode's.
+                const bool ok = bx_.app.cmd.go_straight({human32}).ok;
+                bx_.cues.play(ok ? UiCue::Message : UiCue::Invalid);
+                if (ok) done();
             }
             return;
         case 3:
@@ -347,17 +388,10 @@ void LawyerPage::confirm_order() const {
                 st.lawyer_status = b;
                 bx_.cues.play(UiCue::Invalid);
             } else {
-                bx_.confirm.active = true;
-                bx_.confirm.text =
-                    "Enter the mayoral race? The $1,000 entry and weekly "
-                    "campaign costs come out of the treasury.";
-                bx_.confirm.on_yes = [this, human32, done]() {
-                    if (bx_.app.cmd.run_for_office({human32}).ok) {
-                        bx_.cues.play(UiCue::Message);
-                        done();
-                    }
-                };
-                bx_.cues.play(UiCue::Click);
+                // Case 0x1C (kind 40), likewise. No entry fee exists.
+                const bool ok = bx_.app.cmd.run_for_office({human32}).ok;
+                bx_.cues.play(ok ? UiCue::Message : UiCue::Invalid);
+                if (ok) done();
             }
             return;
         default:
@@ -366,6 +400,7 @@ void LawyerPage::confirm_order() const {
 }
 
 void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
+    hold_states();
     BookState& so = bx_.st;
     // The job card is painted over the Clipboard (draw_card runs
     // after clipboard_draw), so its Cancel / Confirm take the press ahead of
@@ -412,6 +447,8 @@ void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
                     bx_.app.cmd.kill_member({static_cast<std::uint32_t>(ent)});
                 else
                     bx_.app.cmd.dismiss({static_cast<std::uint32_t>(ent)});
+                // 0x682290 / 0x6821F0: both end in setMode(3, 2).
+                set_pages(bx_.st, bx_.confirm, BookLeft::Gang, BookRight::Map, true);
                 bx_.cues.play(UiCue::Click);
             };
             bx_.cues.play(UiCue::Click);
@@ -422,7 +459,8 @@ void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
             return ll_btn(bx_.app.assets, ps, ui::kBCardBtn[i], kFr[i]);
         };
         cb(0).add(wl, kLawSackId, [fire] { fire(false); });
-        cb(1).add(wl, kLawKillId, [fire] { fire(true); });
+        if (page_specialist_free(wo, BookLeft::Lawyer))   // a held man: +5202 := 2 (0x6011B0 L19)
+            cb(1).add(wl, kLawKillId, [fire] { fire(true); });
         // FU1: 'j' (0x5E8D70 case 'j') opens / shuts the money clip on the lawyer
         // (0x4182C0 / 0x417300 -> 0x6803C0, the wage). The recode's +$5 step is gone.
         cb(2).add(wl, kLawPayId, [this] {
@@ -431,22 +469,36 @@ void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
         });
         spec_clip_layout(bx_, ps, wl);
     }
-    tog_piece(bx_.app.assets, ps, true).add(wl, kLawTogReportsId, [this] {
-        bx_.st.law_orders = false;
-        bx_.st.law_order = -1;
-        bx_.st.law_pick = -1;
-        drop_area_card(bx_.st);
-        bx_.cues.play(UiCue::Click);
-    });
-    tog_piece(bx_.app.assets, ps, false).add(wl, kLawTogOrdersId, [this] {
-        bx_.st.law_orders = true;
-        bx_.cues.play(UiCue::Click);
-    });
+    // 0x475570 draws the two toggles with a lawyer only, and Orders is state 2
+    // while he is held (0x6011B0 L14): no press then.
+    if (lawyer_retained(wo))
+        tog_piece(bx_.app.assets, ps, true).add(wl, kLawTogReportsId, [this] {
+            BookState& c = bx_.st;
+            if (c.law_orders) {   // 0x5E8D70 case 118
+                c.law_orders = false;
+                c.law_order = -1;
+                c.law_pick = -1;
+                c.law_report = -1;
+                drop_area_card(c);
+            }
+            bx_.cues.play(UiCue::Click);
+        });
+    if (page_specialist_free(wo, BookLeft::Lawyer))
+        tog_piece(bx_.app.assets, ps, false).add(wl, kLawTogOrdersId, [this] {
+            BookState& c = bx_.st;
+            const bool closing = !c.law_orders && c.law_report >= 0;
+            if (closing) open_report(c.law_report);   // 0x6C7A90: the open report closes (its click)
+            else bx_.cues.play(UiCue::Click);
+            c.law_report = c.law_orders ? c.law_report : -1;
+            c.law_orders = true;
+        });
     // 'm' the officer card's button (+5096 +652, while +14559; 0x591450
     // tests it before the column strips).
     payroll_card_layout(bx_, ps, wl);
     if (so.law_orders) {
-        for (int i = 0; i < 4; ++i)
+        const std::array<int, 4> os = order_states();
+        for (int i = 0; i < 4; ++i) {
+            if (os[static_cast<std::size_t>(i)] == 2) continue;   // a state-2 icon takes no press
             wl.add(kLawOrderId0 + i,
                    ps.hi ? grid_widget(ps, ui::kBCatCol.x8 + ui::kCatItemX8,
                                        ui::kRepItemY8[i], 34, 34)
@@ -497,6 +549,7 @@ void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
                            drop_area_card(c);
                        }
                    });
+        }
     }
     // ---- the Reports strip (ids 719-724; the click arms of
     // 0x5E8D70 psL235-297). Squealers and Employed Police
@@ -610,6 +663,7 @@ void LawyerPage::layout(const PageSpace& ps, WidgetList& wl) const {
 // replace the recode's exposure block and member rows); the preamble binds
 // its names to this page's context.
 void LawyerPage::draw(const BookPaint& p) const {
+    hold_states();
     const core::World& world = bx_.app.world;
     const WorldQueries& wq = bx_.wq;
     BookState& clip = bx_.st;
@@ -627,14 +681,25 @@ void LawyerPage::draw(const BookPaint& p) const {
     const bool has_lawyer =
         law1 > 0 && law1 <= all.size() && all[law1 - 1].alive;
     p.put_hotB(a8.mg_ll1, ps.hi ? 85u : 84u, ui::kBCardPlate);
-    p.put_hotB(a8.mg_ll1, 30, ui::kBCardDial);
+    // (player report on 1.5: "the empty chair isn't showing"): 0x475570 without a
+    // lawyer one picture, the accountant table's +32 (AcctLeft1 fr3), and neither the dial nor the
+    // two column toggles.
+    if (!has_lawyer) p.putB(a8.mg_al1, 3, ui::kBCardPort);
+    const bool law_free = page_specialist_free(world, BookLeft::Lawyer);
     if (has_lawyer) {
         const std::size_t le = law1 - 1;
         const core::Entity& lp = all[le];
-        if (const assets::Sprite* pt = portrait_ ? portrait_(le) : nullptr)
-            draw_sprite_scaled(out, *pt, ps.BX(ui::kBCardPort), ps.BY(ui::kBCardPort),
-                               ps.W(ui::kCardPortS), ps.W(ui::kCardPortS));
-        p.put_hotB(a8.mg_ll1, 1, ui::kBCardSlip);
+        // held, the bars (+32 = LL fr28) over the portrait; kidnapped, +38 = LL fr29 alone.
+        const bool jailed = lp.arrested || lp.custody;
+        if (jailed || law_free)
+            if (const assets::Sprite* pt = portrait_ ? portrait_(le) : nullptr)
+                draw_sprite_scaled(out, *pt, ps.BX(ui::kBCardPort), ps.BY(ui::kBCardPort),
+                                   ps.W(ui::kCardPortS), ps.W(ui::kCardPortS));
+        if (law_free)
+            p.put_hotB(a8.mg_ll1, 1, ui::kBCardSlip);
+        else
+            p.putB(a8.mg_ll, jailed ? 28 : 29, ui::kBCardPort);
+        p.put_hotB(a8.mg_ll1, 30, ui::kBCardDial);
         // (lane PAY1): 0x600940 fills the card from the lawyer's own
         // pair: "$%i" of the wage +0x7E into rec +178 (0x7A82AA, y 146) and of the
         // demand +0x9A into rec +158 (0x7A8296, y 132, the upper row); the flag +28 =
@@ -656,7 +721,7 @@ void LawyerPage::draw(const BookPaint& p) const {
         p.textB(ui::kBCardPay, "$" + std::to_string(ldemand), c101);
         p.textB(ui::kBCardDemand, "$" + std::to_string(lwage), c101);
         p.put_hotB(a8.mg_ll, 6, ui::kBCardBtn[0]);
-        p.put_hotB(a8.mg_ll, 9, ui::kBCardBtn[1]);
+        p.put_hotB(a8.mg_ll, law_free ? 9u : 11u, ui::kBCardBtn[1]);
         // FU1: 'j' lit (its piece's second frame) while the clip is open (+5206 = 1).
         p.put_hotB(a8.mg_ll, clip.pay_clip_spec == 2 && clip.pay_clip_ent == le ? 19u : 18u,
                    ui::kBCardBtn[2]);
@@ -673,8 +738,24 @@ void LawyerPage::draw(const BookPaint& p) const {
     // berth; the open report's lit face fr2+i) ----
     const auto& mg_lwl = bx_.app.assets.mg_lwl;
     p.put_hotB(mg_lwl, clip.law_orders ? 1 : 0, ui::kBCatCol);
-    p.put_hotB(a8.mg_ll, clip.law_orders ? 39 : 38, ui::kBTogOrders);
-    p.put_hotB(a8.mg_ll, clip.law_orders ? 35 : 36, ui::kBTogReports);
+    if (has_lawyer) {
+        p.put_hotB(a8.mg_ll, !law_free ? 40u : clip.law_orders ? 39u : 38u, ui::kBTogOrders);
+        p.put_hotB(a8.mg_ll, clip.law_orders ? 35 : 36, ui::kBTogReports);
+    }
+    // The strip record +352 (0x7A8358: LawyerLeft base fr1, lit fr14+i, dim fr19+i, n 4,
+    // ids 729-732).
+    if (clip.law_orders) {
+        const std::array<int, 4> os = order_states();
+        for (std::size_t i = 0; i < os.size(); ++i) {
+            if (os[i] != 2) continue;
+            if (ps.hi)
+                p.put_at(mg_lwl, 19 + i,
+                         ps.BX(ui::kBCatCol) + static_cast<int>(ui::kCatItemX8 * ps.s),
+                         ps.oy + static_cast<int>(ui::kRepItemY8[i] * ps.s), true);
+            else
+                p.put_hot(mg_lwl, 19 + i, ui::kCatColX + ui::kCatSlotX, ui::kRepItemY6[i]);
+        }
+    }
     if (clip.law_orders && clip.law_order >= 0) {
         const auto ord = static_cast<std::size_t>(clip.law_order);
         if (ps.hi)

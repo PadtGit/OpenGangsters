@@ -25,11 +25,13 @@
 #include "assets/tyl/tyl.h"
 #include "core/fire/appearance_gen.h"
 #include "core/move/movement.h"
+#include "core/rules/characters.h"
 #include "data/names/names_dat.h"
 #include "data/xtx/actions_table.h"
 #include "data/xtx/combat_tables.h"
 #include "data/xtx/constants.h"
 #include "data/xtx/gen_tables.h"
+#include "data/xtx/unused_tables.h"
 #include "data/xtx/vehicle_script.h"
 #include "data/xtx/xtx_tables.h"
 #include "game/spr_font.h"
@@ -85,6 +87,9 @@ struct AppAssets {
     std::optional<data::CartTable> cart_table;
     std::optional<data::CharGenTable> chargen_table;
     std::optional<data::HoodsTable> hoods_table;
+    // What the original's files have and its game leaves out, for New Custom Game's Easter Eggs.
+    data::UnusedTables unused;
+    std::vector<core::HistoricalPerson> historical;   // the eleven of DefaultHST
     std::optional<data::NamesDat> names_dat;
     std::optional<data::ActionsTable> actions;
     std::optional<data::EconomicsTable> econ;        // Economics.xtx

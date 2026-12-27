@@ -6,7 +6,7 @@ like. Normal games, scenarios and tutorials stay as they were.
 ## The page
 
 - The buttons on the left open the groups: city, rivals, your gang, law, people, money, time, combat, game rules,
-  businesses and mod files. The number in brackets says how many settings you changed there.
+  businesses, mod files and Easter Eggs. The number in brackets says how many settings you changed there.
 - A changed value is gold. Point at a setting and the line below says what it does.
 - **Reset This Page** takes one group back to the original's values.
 - **Presets** are ready-made mixes, such as Sandbox, Gang War or Hard Times. **Save As** keeps your own mix as a
@@ -28,6 +28,7 @@ like. Normal games, scenarios and tutorials stay as they were.
 | Game Rules | How to win, the numbers for it, Fix original bugs |
 | Businesses | How many there are of nearly every kind |
 | Mod Files | A folder with edited data files |
+| Easter Eggs | Hidden characters and forgotten texts: see [below](#easter-eggs) |
 
 ## The city
 
@@ -48,6 +49,27 @@ like. Normal games, scenarios and tutorials stay as they were.
 The extra gangs are purple, teal, charcoal black and yellow. On the Diplomacy page, use the arrow below the
 unassigned gangsters tab to see gangs 5 to 8. Click the left arrow to return to gangs 1 to 4. The clipboard and
 gang reports use the same arrows. In the message window each gang button has two halves, one for each of two gangs.
+
+## Easter Eggs
+
+The original's files hide people and texts that the game hardly shows, or never does. The last page, **Easter Eggs**, is where
+you find them again. It has five parts:
+
+- **Leaders** and **Historical**: gang leaders you have not met. The hint and what to do stand on the file of each. Once
+  found, they can lead your gang in a custom game.
+- **Hoods**: the forty hoods the original's makers wrote by hand. A file opens when the hood joins your gang. Three of them
+  are in none of the ready-made maps, but every new city can have them. Dead ones are replaced too, so new faces keep coming.
+- **Old Files**: names and lines that came with the original and that it never uses. All are off until you turn them on.
+- **Secrets**: what there is to find, and what each brings. **Forget Everything** starts over; it asks first.
+
+Everything you find stays found, for all games, and each secret gets a front page of its own.
+
+**What counts.** The goals count in a single-player game that is played by the original's settings: without a mod and without
+cheating. The tutorials do not count. You may choose the city, your leader, *Fix original bugs* and everything on the
+Easter Eggs page, except hoods who start in your gang. Hoods who join you count in every game but the tutorials, unless a mod is on.
+
+**What it does to the game.** Nobody here makes the game easier as a leader: a leader's own skills hardly matter, because he
+stays at home and gives the orders. A hidden person who leads you is not for hire at the same time.
 
 ## Mod files
 

@@ -2,11 +2,14 @@
 // Neither is in the original. MenuScreen members like the multiplayer pages (menu_mp_pages.cpp); what the
 // page holds and what its controls do is ui::CustomSetup.
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "core/map/city_gen.h"
 #include "game/app_assets.h"
+#include "game/easter_eggs.h"
 #include "game/menu_catalog.h"
 #include "game/mp/mp_front.h"
 #include "game/mods.h"
@@ -17,6 +20,7 @@
 #include "game/ui/menu_screen.h"
 #include "game/ui/page_space.h"
 #include "game/ui/scaled_blit.h"
+#include "game/ui/tip_surface.h"
 #include "platform/sdl/sdl_platform.h"
 #include "platform/vfs/vfs.h"
 #include "present/views/iso_view.h"
@@ -29,7 +33,7 @@ using goc::assets::Rgba;
 namespace {
 
 // New Custom Game.
-constexpr int kTabX = 12, kTabY = 42, kTabW = 128, kTabStep = 27;
+constexpr int kTabX = 12, kTabY = 42, kTabW = 128, kTabStep = 25;
 constexpr int kPanelX = 148, kPanelY = 40, kPanelW = 480, kPanelH = 388;
 constexpr int kRowY = 48, kRowPitch = 26, kRows = MenuScreen::kSetupRows;
 constexpr int kLabelX = 158, kPrevX = 318, kTrackX = 342, kTrackW = 150, kNextX = 496, kValueX = 522;
@@ -43,6 +47,8 @@ constexpr int kListX = 36, kListY = 48, kListW = 540, kListPitch = 14, kListRows
 constexpr Rgba kFixedInk{120, 220, 120, 255};
 constexpr Rgba kPanelInk{10, 12, 10, 255}, kPanelRim{74, 76, 70, 255};
 constexpr const char* kSettingsKey = "CUSTOM_GAME";
+// The hoods who start in the gang, beside its leader on the tab You.
+constexpr int kCrewX = 424, kCrewStep = 68;
 
 void panel(present::Framebuffer& fb, const PageSpace& ps, int x, int y, int w, int h) {
     fill_rect_alpha(fb, ps.X(x), ps.Y(y), ps.W(w), ps.W(h), kPanelInk, 205);
@@ -52,6 +58,9 @@ void panel(present::Framebuffer& fb, const PageSpace& ps, int x, int y, int w, i
 }  // namespace
 
 // ---- New Custom Game -------------------------------------------------------------------------------------
+
+// The tab Easter Eggs has the buttons of its five pages above the rows.
+int MenuScreen::setup_rows_top() const { return setup_tab_ == CustomSetup::kEggs ? kRowY + 42 : kRowY; }
 
 int MenuScreen::setup_visible() const { return setup_tab_ == CustomSetup::kMods ? kRows - 2 : kRows; }
 
@@ -68,6 +77,8 @@ void MenuScreen::open_setup() {
     setup_.load_presets();
     setup_.mod_folder = mod_folder;
     if (setup_.maps.empty() && setup_.shops.empty()) first_setup();   // else it is as the player left it
+    egg_reset_asked_ = false;
+    read_eggs();
     read_mods();
 }
 
@@ -95,6 +106,7 @@ void MenuScreen::open_lobby_setup() {
     setup_memo_ = setup_.memo();
     const mp::MatchRules& r = mp_->game()->lobby().rules;
     setup_.match = true;
+    if (setup_tab_ == CustomSetup::kEggs) setup_tab_ = 0;
     setup_.city = r.new_city() ? std::string() : r.city;
     setup_.rules = state.mp_custom ? state.mp_custom->rules : mp_own_choices();
     setup_.mod = state.mp_custom_mod;
@@ -114,18 +126,20 @@ void MenuScreen::close_lobby_setup() {
 
 void MenuScreen::layout_custom() {
     MenuState& ms = state;
-    setup_rows_ = setup_.rows(setup_tab_);
+    const bool eggs = setup_tab_ == CustomSetup::kEggs;
+    setup_rows_ = eggs && egg_page_ != EggPage::Files ? std::vector<SetupRow>{} : setup_.rows(setup_tab_);
     const int n = static_cast<int>(setup_rows_.size()), visible = setup_visible();
     ms.scroll = std::clamp(ms.scroll, 0, std::max(0, n - visible));
     for (int t = 0; t < CustomSetup::kTabs; ++t) {
+        if (setup_.match && t == CustomSetup::kEggs) continue;
         const bool players = setup_.match && t == static_cast<int>(core::RulePage::You);
         std::string label = players ? "The Players" : CustomSetup::tab_name(t);
         if (const int c = setup_.changes(t)) label += " (" + std::to_string(c) + ")";
-        mp_add(kIdSetupTab0 + t, kTabX, kTabY + kTabStep * t, kTabW, 24, label, true).selected = t == setup_tab_;
+        mp_add(kIdSetupTab0 + t, kTabX, kTabY + kTabStep * t, kTabW, 23, label, true).selected = t == setup_tab_;
     }
     for (int row = 0; row < visible && ms.scroll + row < n; ++row) {
         const SetupRow& r = setup_rows_[static_cast<std::size_t>(ms.scroll + row)];
-        const int y = kRowY + kRowPitch * row + 4;
+        const int y = setup_rows_top() + kRowPitch * row + 4;
         if (r.kind == SetupRow::Kind::Mod) {
             mp_add(kIdSetupNext0 + row, kPrevX, y, 64, 18, r.at != 0 ? "In Use" : "Use", r.live && r.at == 0).selected = r.at != 0;
             continue;
@@ -155,8 +169,12 @@ void MenuScreen::layout_custom() {
         mp_add(kIdModNew, kLabelX, kModButtonsY, 110, 22, "New Mod", true);
         mp_add(kIdModFolder, kLabelX + 122, kModButtonsY, 110, 22, "Open Folder", static_cast<bool>(hooks.open_folder));
     }
-    if (setup_tab_ == static_cast<int>(core::RulePage::You) && !setup_.match)
-        mp_add(kIdChangeDetails, 240, kRowY + kRowPitch * n + 56, 128, 24, "Change Details", true);
+    if (setup_tab_ == static_cast<int>(core::RulePage::You) && !setup_.match) {
+        const int y = kRowY + kRowPitch * n + 16;
+        mp_add(setup_.leader == 0 ? kIdChangeDetails : kIdOwnLeader, 240, y + 40, 128, 24,
+               setup_.leader == 0 ? "Change Details" : "Your Own Leader", true);
+    }
+    if (eggs) layout_eggs();
     if (preset_naming_) {
         MenuWidget& wd = mp_add(kIdEditPresetName, kTabX, kPresetY + 16, kTabW, 18, {}, true);
         wd.edit = true;
@@ -219,7 +237,7 @@ void MenuScreen::draw_custom(present::Framebuffer& fb) {
     for (int row = 0; row < setup_visible() && state.scroll + row < n; ++row) {
         const int i = state.scroll + row;
         const SetupRow& r = setup_rows_[static_cast<std::size_t>(i)];
-        const int y = kRowY + kRowPitch * row;
+        const int y = setup_rows_top() + kRowPitch * row;
         if (over(kPanelX, y, kPanelW, kRowPitch)) told = i;
         text(kLabelX, y + 6, cut(r.label, kPrevX - kLabelX - 4), r.live ? kWhite : kGrey);
         const Rgba ink = !r.live ? kGrey : r.changed ? kGold : kWhite;
@@ -232,6 +250,7 @@ void MenuScreen::draw_custom(present::Framebuffer& fb) {
     }
     std::string help = n > 0 ? setup_rows_[static_cast<std::size_t>(told)].help : std::string();
     if (over(kTabX, kPresetY, kTabW, 40)) help = setup_.preset_help();
+    else if (setup_tab_ == CustomSetup::kEggs && n == 0) help = eggs_help();
     if (!setup_note_.empty()) help = setup_note_;
     const auto lines = wrap_static_lines([&](const std::string& t) { return font.text_width(t, ps.s); }, help,
                                          ps.W(kPanelW - 24));
@@ -244,6 +263,7 @@ void MenuScreen::draw_custom(present::Framebuffer& fb) {
                 setup_.rules.changed() ? kGold : kWhite);
     }
 
+    if (setup_tab_ == CustomSetup::kEggs) draw_eggs(fb);
     if (setup_tab_ == CustomSetup::kMods && setup_.mods().empty()) {
         const auto told_lines = wrap_static_lines(
             [&](const std::string& t) { return font.text_width(t, ps.s); },
@@ -257,10 +277,18 @@ void MenuScreen::draw_custom(present::Framebuffer& fb) {
 
     if (setup_tab_ == static_cast<int>(core::RulePage::You) && !setup_.match) {
         const int y = kRowY + kRowPitch * n + 16;
-        if (const assets::Sprite* pt = leader_portrait())
+        const bool own = setup_.leader == 0;
+        if (const assets::Sprite* pt = own ? leader_portrait() : &character_picture(setup_.leader, true))
             draw_sprite_scaled(fb, *pt, ps.X(kLabelX), ps.Y(y), ps.W(64), ps.W(64));
         text(240, y, "Gang Leader", kGrey);
-        text(240, y + 16, state.first + " \"" + state.nick + "\" " + state.last, kWhite);
+        text(240, y + 16, cut(own ? state.first + " \"" + state.nick + "\" " + state.last
+                                  : character_name(setup_.leader), kCrewX - 240 - 8), kWhite);
+        for (std::size_t i = 0; i < setup_.crew.size(); ++i)
+            if (setup_.crew[i] != 0) {
+                if (i == 0) text(kCrewX, y - 16, "On the first day", kGrey);
+                draw_sprite_scaled(fb, character_picture(setup_.crew[i], false), ps.X(kCrewX + kCrewStep * static_cast<int>(i)),
+                                   ps.Y(y), ps.W(64), ps.W(64));
+            }
     }
 }
 
@@ -353,6 +381,13 @@ bool MenuScreen::activate_custom(const MenuWidget& w) {
         to_page(MenuPage::BugFixes);
         return true;
     }
+    if (w.id == kIdExtra) {   // the next one, or on to the page behind it
+        transitions_.begin(10, [this] {
+            if (const auto read = secret_in_the_news(app_.settings)) secret_was_in_the_news(app_.settings, *read);
+            if (!secret_in_the_news(app_.settings)) state.page = state.after_extra;
+        });
+        return true;
+    }
     if (w.id == kIdNewCustomGame) {
         open_setup();
         to_page(MenuPage::CustomGame);
@@ -373,11 +408,13 @@ bool MenuScreen::activate_custom(const MenuWidget& w) {
         to_page(bug_back_);
         return true;
     }
+    if (activate_eggs(w)) return true;
     if (w.id >= kIdSetupTab0 && w.id < kIdSetupTab0 + CustomSetup::kTabs) {
         setup_tab_ = w.id - kIdSetupTab0;
         setup_touched_ = 0;
         m.scroll = 0;
         if (setup_tab_ == CustomSetup::kMods) read_mods();
+        if (setup_tab_ == CustomSetup::kEggs) read_eggs();
     } else if (w.id == kIdModNew) {
         std::string problem;
         setup_note_ = setup_.new_mod(app_.vfs.root(), &problem)
@@ -413,6 +450,8 @@ bool MenuScreen::activate_custom(const MenuWidget& w) {
         setup_note_ = setup_.delete_preset() ? "The preset is deleted." : "Its file could not be deleted.";
     } else if (w.id == kIdRestoreDefaults) {
         setup_.reset(setup_tab_);
+    } else if (w.id == kIdOwnLeader) {
+        setup_.leader = 0;
     } else if (w.id == kIdPageCancel && setup_.match) {
         close_lobby_setup();
     } else if (w.id == kIdPageCancel) {
@@ -428,6 +467,13 @@ bool MenuScreen::activate_custom(const MenuWidget& w) {
                 return true;
             }
             game.files = std::move(*files);
+        }
+        if (setup_.match) {   // these three are for one player: a preset can bring them along
+            for (const core::Rule r : {core::Rule::TeamNames, core::Rule::FailedOrders, core::Rule::HistoricalRivals})
+                game.rules.reset(r);
+        } else {
+            game.leader = setup_.leader;
+            game.crew = setup_.crew;
         }
         if (setup_.match) {
             // Without a mod, and with the settings as the lobby had them, it stays an ordinary match.

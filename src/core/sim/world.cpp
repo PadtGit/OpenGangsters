@@ -25,6 +25,7 @@
 #include "core/map/gang_host.h"
 #include "core/map/ring_walk.h"
 #include "core/orders/area_claim.h"
+#include "core/rules/characters.h"
 #include "core/move/river_course.h"
 #include "core/move/car_planner.h"
 #include "core/sim/command_tabs.h"   // Group D
@@ -170,6 +171,8 @@ bool World::load(const std::vector<goc::data::Section>& sections, bool save_dial
     hof_lifetime_legal_.fill(0);
     hof_lifetime_illegal_.fill(0);
     career_stamp_ = 0;   // the app stamps per career; core stays 0
+    arsons_done_ = 0;
+    cheated_ = false;
 
     auto grid = CityGrid::from_section2(s2->data);
     if (!grid) return false;
@@ -202,6 +205,7 @@ bool World::load(const std::vector<goc::data::Section>& sections, bool save_dial
         for (std::size_t i = 0; i < hoods_used_.size() && i < hu.size(); ++i)
             hoods_used_[i] = hu[i] ? 1 : 0;
     }
+    hold_back_cast();
 
     entities_.clear();
     for (const Entity& e : content.buildings) entities_.add(e);
@@ -856,10 +860,13 @@ bool World::load_generated(CityGrid&& grid, data::EconState&& econ,
     reporter_records_.clear();
     synth_rail_fleet_ = true;   // generated cities get the equivalent stock
     hoods_used_.fill(0);        // fresh city: all 40 named hoods available
+    hold_back_cast();
     for (auto& b : all_gangs(hof_base_)) b.fill(0);   // No authored career bases
     hof_lifetime_legal_.fill(0);
     hof_lifetime_illegal_.fill(0);
     career_stamp_ = 0;
+    arsons_done_ = 0;
+    cheated_ = false;
     // No authored latches / names; mgr[201] computes at first use.
     news_latch_.fill(0);
     news_authored_boss1_.fill(0);
@@ -947,6 +954,7 @@ bool World::load_generated(CityGrid&& grid, data::EconState&& econ,
     // keeps its authored section-1 words until the first weekly census.)
     run_ownership_census();
     finalize_load(std::move(name_grids), boot);
+    seat_cast(false);
     generated_pre_v215_ = false;   // lane people2: consumed by finalize_load's bootstrap
     generated_pre_v238_ = false;   // likewise
     generated_pre_v278_ = false;   // likewise
@@ -2743,7 +2751,7 @@ void World::run_sim_tick(int scale) {
         orders_.tick(movement_, entities_, *rng_, scale);
     }
     if (heavy) car_arrivals_.clear();   // every squad exec of the person update has read them
-    for (const EndedOrder& eo : orders_.take_ended_orders()) street_look_order_ended(eo);
+    for (const EndedOrder& eo : orders_.take_ended_orders()) order_ended(eo);
     // The order-side GoStraight executor only raises the flag;
     // the rest of 0x761CC0 (counter start + AI stance writes) runs here
     // on the same tick, so both entry paths are one behaviour.
@@ -5885,7 +5893,27 @@ int World::team_size(std::size_t leader) const {
 // forename's last char is 's' (exe strings aSTeam / aTeam: a lower-case t). The forename is
 // 0x406D5C -> 0x58DEC0(+0x3C, ethnic, 1, gender), the whole Names.dat cell (person_forename),
 // so "Li Jian" keeps its space. The gang card's commit is 0x687030 (50 chars).
+// (not in the original's game, but in its files): with the setting on, a team goes by what its
+// lieutenant does best, by his next best if the gang has a team of that name, and by his forename at last.
 std::string World::default_team_name(const Entity& e) const {
+    if (custom_value(Rule::TeamNames, 0) != 0) {
+        const auto skills = e.hood_skills();
+        std::array<std::size_t, 10> order{};
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::ranges::stable_sort(order, [&](std::size_t a, std::size_t b) { return skills[a] > skills[b]; });
+        const auto taken = [&](const std::string& name) {
+            return std::ranges::any_of(entities_.all(), [&](const Entity& o) {
+                return o.kind == EntityKind::Person && o.alive && o.gang == e.gang && o.raw_tag == 28 &&
+                       o.id != e.id && o.team_name == name;
+            });
+        };
+        for (const std::size_t s : order)
+            if (const std::string& name = custom_->unused.team_names[s]; !name.empty() && !taken(name)) return name;
+    }
+    return forename_team(e);
+}
+
+std::string World::forename_team(const Entity& e) const {
     const std::string fore = person_forename(names_, e);
     if (fore.empty()) return {};
     return fore + (fore.back() == 's' ? "' team" : "'s team");
@@ -10085,6 +10113,12 @@ void World::run_telegram_builders() {
                 break;
             }
             case TelegramKind::OrderFailed:
+                // The line of Data\\OrderFailed.xtx for this order, which the original never reads.
+                if (custom_value(Rule::FailedOrders, 0) != 0 && ev.order_kind < custom_->unused.failed_orders.size() &&
+                    !custom_->unused.failed_orders[ev.order_kind].empty()) {
+                    std::snprintf(msg, sizeof(msg), "%s", custom_->unused.failed_orders[ev.order_kind].c_str());
+                    break;
+                }
                 std::snprintf(msg, sizeof(msg), "%s order failed.",
                               report_order_name(ev.order_kind));
                 break;
@@ -12804,21 +12838,8 @@ int World::run_hood_top_up(const GeneratedBoot* boot) {
             }
             hood_roll_pose(e, *rng_);   // 0x6F1BE0 @0x6F1C15
         }
-        e.gender = rec.gender ? 2 : 1;   // 0x6A24C0: the record's +0x28 bit 0 and face
-        e.intelligence = rec.intelligence;
-        e.organisation = rec.skills[data::HoodsTable::kOrganisation];
-        e.business = rec.skills[data::HoodsTable::kBusiness];
-        e.firearms = rec.skills[data::HoodsTable::kFirearms];
-        e.intimidation = rec.skills[data::HoodsTable::kIntimidation];
-        e.stealth = rec.skills[data::HoodsTable::kStealth];
-        static constexpr std::size_t kAux[5] = {5, 3, 8, 6, 4};   // Arson Fists Driving Expl Knives
-        for (std::size_t k = 0; k < 5; ++k) e.skills_aux[k] = rec.skills[kAux[k]];
-        e.ethnic = rec.ethnic;
-        e.first_name = rec.first_idx;
-        e.second_name = rec.second_idx;
-        e.nick_name = rec.nick_idx;
-        e.face_bits = (rec.head & 0x3Fu) | ((rec.hair & 3u) << 6) | ((rec.eyes & 7u) << 8) |
-                      ((rec.nose & 1u) << 11) | ((rec.mouth & 7u) << 12);
+        give_record_identity(e, rec);   // 0x6A24C0: the record's +0x28 bit 0, names and face
+        give_record_skills(e, rec);
         e.attitude_hostility.fill(128);   // 0x6A24C0 f.62-f.69: h and f := 128; +0x20 is left alone
         e.attitude_fear.fill(128);
         e.loyalty = 0x80;
@@ -12835,6 +12856,14 @@ int World::run_hood_top_up(const GeneratedBoot* boot) {
         ++minted;
     }
     return minted;
+}
+
+void World::order_ended(const EndedOrder& eo) {
+    street_look_order_ended(eo);
+    const auto& all = entities_.all();
+    if (eo.carried_out && eo.kind == OrderKind::TorchBusiness && eo.entity_index < all.size() &&
+        all[eo.entity_index].gang == local_gang())
+        ++arsons_done_;
 }
 
 // S27: the end of the hood Update 0x6F22D0, reached when the
@@ -12982,7 +13011,7 @@ void World::run_person_updates(int scale) {
             pushed_walk = job && job->kind == OrderKind::Recruit && job->phase() == before_phase + 1;
         }
         // 0x4C5D70: his order's end tells the cells around him (the draws of 0x4C9A60 case 20), in his update.
-        for (const EndedOrder& eo : orders_.take_ended_orders()) street_look_order_ended(eo);
+        for (const EndedOrder& eo : orders_.take_ended_orders()) order_ended(eo);
         // 0x6F22D0 @0x6F2559-@0x6F2597: the cell before his move step, the broadcast if the step changed it.
         const auto cell_key = [this](std::size_t k) {
             const Entity& m = entities_.all()[k];

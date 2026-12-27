@@ -32,6 +32,13 @@ PieceBox news_piece(const PageSpace& ps, const AppAssets& a, const B& b, std::si
 }  // namespace
 
 void NewsPage::layout(const PageSpace& ps, WidgetList& wl) const {
+    if (bx_.st.news_auto && hooks_.extra && hooks_.extra()) {   // One page, and a click turns it
+        wl.add(kNewsDismissId, WidgetRect{-(1 << 20), -(1 << 20), 1 << 21, 1 << 21}, [this] {
+            hooks_.extra_read();
+            bx_.cues.play(UiCue::Click);
+        });
+        return;
+    }
     const AppAssets& art = bx_.app.assets;
     // Tabs switch pages (menus: strip position -> page follows the
     // icon art order — sections at 0..5, the front page last).

@@ -20,6 +20,7 @@
 
 #include "core/map/city_gen.h"
 #include "core/map/territory_planes.h"
+#include "core/rules/characters.h"
 #include "core/sim/sim_log.h"
 #include "core/sim/world.h"
 #include "data/codec/dat_codec.h"
@@ -29,6 +30,7 @@
 #include "data/xtx/xtx_tables.h"
 #include "game/app.h"
 #include "game/app_assets.h"
+#include "game/easter_eggs.h"
 #include "game/app_dumps.h"
 #include "game/mods.h"
 #include "game/settings.h"
@@ -197,7 +199,8 @@ std::shared_ptr<const core::CustomTables> Session::tables_for(const CustomGamePt
     if (!custom || !custom->changed()) return nullptr;
     const auto file = [](const auto& table) { return table ? &*table : nullptr; };
     return core::make_custom_tables(*custom, file(assets_.game_constants), file(assets_.crime_table),
-                                    file(assets_.combat), file(assets_.cart_table));
+                                    file(assets_.combat), file(assets_.cart_table),
+                                    {file(assets_.hoods_table), assets_.unused, assets_.historical});
 }
 
 bool Session::check_mod(const CustomGamePtr& custom) {
@@ -1012,9 +1015,17 @@ bool Session::put_copy(const mp::CityCopy& copy, std::uint8_t mask, int local_se
 
 Session::StartResult Session::start_pick(const std::string& pick,
                                          int economy, int opponents,
-                                         const std::string& leader, CustomGamePtr custom) {
+                                         const std::string& menu_leader, CustomGamePtr custom) {
     StartResult res;
     res.restart_pick = pick;
+    std::string leader = menu_leader;   // the gang goes by it
+    // A leader of the original's own comes with his name and face, in the place of the menu's.
+    if (custom && custom->leader != 0)
+        if (const auto who = character(assets_, custom->leader, true)) {
+            start_ids_[0] = {who->name.first, who->name.nick, who->name.last, who->person.gender == 2,
+                             who->person.ethnic, who->person.face_bits};
+            leader = leader_initial_name(who->name.first, who->name.last);
+        }
     if (pick.rfind("new:", 0) == 0) {
         // Menu mode 2: generate a fresh random city. Seed from the
         // pick's own suffix ("new:12345" — the restart wrapper

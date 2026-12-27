@@ -26,6 +26,7 @@
 #include "game/ui/photo_lut.h"
 #include "game/world_queries.h"
 #include "platform/vfs/vfs.h"
+#include "present/views/iso_view.h"
 #include "test_framework.h"
 
 namespace fs = std::filesystem;
@@ -465,4 +466,45 @@ GOC_TEST(sweep7_priest_appeal_row_m) {
         EXPECT(r.paper->section_stories(4, NewsDigest{}).empty());
     }
     std::printf("  poor block %d rich block %d\n", poor, rich);
+}// 0x477910 draws the lead photo after the marks of a two-line story, so nothing covers it.
+GOC_TEST(cg16_news_photo_lies_on_top_of_the_story_marks) {
+    PaperRig& r = rig();
+    if (!r.ok || !r.assets.hatless_cat || !r.assets.hatless_cat_hi) {
+        std::printf("  (no install - skip)\n");
+        return;
+    }
+    Newspaper& p = *r.paper;
+    std::uint32_t man = 0;
+    const auto& all = r.world.entities().all();
+    for (std::size_t i = 0; i < all.size() && !man; ++i)
+        if (all[i].kind == goc::core::EntityKind::Person && all[i].face_bits != 0)
+            man = static_cast<std::uint32_t>(i) + 1;
+    EXPECT(man != 0);
+    if (!man) return;
+    Newspaper::Lead lead;
+    lead.photo_index1 = man;
+    lead.headline = "MOB BOSS RUNS FOR OFFICE";
+    lead.body = "ONE SHORT LINE";
+    for (int lines = 1; lines <= 3; ++lines) {
+        for (const bool hi : {false, true}) {
+            goc::present::Framebuffer fb;
+            fb.w = hi ? 800 : 640;
+            fb.h = hi ? 600 : 480;
+            fb.px.resize(static_cast<std::size_t>(fb.w) * fb.h);
+            p.draw(fb, 0, NewsDigest{}, 0, &lead);
+            const goc::assets::Sprite* want = p.lead_photo(lead, hi);
+            EXPECT(want != nullptr);
+            if (!want) return;
+            const int x0 = hi ? 49 : 41, y0 = hi ? 202 : 158;
+            int other = 0;
+            for (int y = 0; y < want->h; ++y)
+                for (int x = 0; x < want->w; ++x) {
+                    const auto a = fb.px[static_cast<std::size_t>(y0 + y) * fb.w + x0 + x];
+                    const auto b = want->pixels[static_cast<std::size_t>(y) * want->w + x];
+                    other += a.r != b.r || a.g != b.g || a.b != b.b;
+                }
+            EXPECT_EQ(other, 0);
+        }
+        lead.body += " AND THEN AN ORDINARY STORY GOES ON AND ON FOR AS LONG AS THE PAPER HAS ROOM FOR IT";
+    }
 }

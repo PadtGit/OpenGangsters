@@ -71,6 +71,13 @@ const assets::Sprite* person_portrait(BookState& st, const AppAssets& a,
 const assets::Sprite* popup_portrait(BookState& st, const AppAssets& a, const core::Entity& e,
                                      std::uint32_t seed_bias = 0,
                                      const core::World* world = nullptr);
+// CHOICE: one of the eleven of DefaultHST.xtx who leads a gang wears in the book what he wears in the
+// Hall of Fame (his place there is the seed). By the original's rule for a boss, a number of the city's, Capone would
+// be without his hat in every second city. 0: anybody else.
+constexpr std::uint32_t hall_of_fame_seed(std::size_t place) {
+    return place == 0 ? 1u : static_cast<std::uint32_t>(place);
+}
+std::uint32_t hall_of_fame_seed(const AppAssets& a, const core::Entity& e);
 // The portrait seed bias of the world as it is NOW (the section-2
 // header word +20, city+0x16E0; 0 without a grid). Read at use: the shell
 // used to capture it once from the boot scene, so every later session's

@@ -400,6 +400,11 @@ public:
     std::int32_t power_share(std::size_t g) const {
         return g < gang_slots() ? power_share_[g] : 0;
     }
+    // Arson orders the player's own gang carried out since this world was built or loaded. Not saved.
+    int arsons_done() const { return arsons_done_; }
+    // Somebody used the money cheat in this game. In its saves.
+    bool cheated() const { return cheated_; }
+    void set_cheated(bool on) { cheated_ = on; }
     // Test/debug hook: mutate a gang's treasury (bankruptcy paths etc.).
     void debug_set_gang_cash(std::size_t g, std::int64_t cash) {
         if (g < gangs_.size()) gangs_[g].cash = cash;
@@ -1683,6 +1688,7 @@ public:
     // or "<forename>' Team" when the forename ends in 's' (the name part 1 of
     // 0x406D5C(+0x3C, ...), the person's display forename here).
     std::string default_team_name(const Entity& e) const;
+    std::string forename_team(const Entity& e) const;   // the original's: "<forename>'s team"
     // A record re-made into another class (a new 0xCC / 0x160 / 0x284 object, the old
     // one deleted: 0x6F8B60 / 0x6F8C60 / 0x6F8A70 / 0x499F80). The copy keeps the id and Pos
     // (0x5A18C0 L93) and starts the ctor's fields: tip marks, the bout outcome, the walk's Run
@@ -2358,6 +2364,9 @@ public:
     void person_message(std::size_t victim, std::size_t sender, std::uint8_t code);
     // Test hook: the case-20 sighting of an ended order (0x4C5D70 -> 0x4C9A60).
     void debug_street_look_order_ended(const EndedOrder& eo);
+    // Test hooks: an order's end, and the supply of hoods without its week.
+    void debug_order_ended(const EndedOrder& eo) { order_ended(eo); }
+    int debug_hood_top_up() { return run_hood_top_up(); }
     // Test hooks: the slot store 0x6F66E0 LABEL_32, the prune 0x5A3F10, the
     // death sweep, the vt+0xB0 helper.
     void debug_street_look_slot(std::size_t looker, std::size_t cand) { street_look_slot(looker, cand); }
@@ -2876,6 +2885,8 @@ private:
     PerGang<std::int64_t> hof_lifetime_legal_{};
     PerGang<std::int64_t> hof_lifetime_illegal_{};
     std::uint32_t career_stamp_ = 0;   // app-stamped; 0 in core-only boots
+    int arsons_done_ = 0;
+    bool cheated_ = false;
     const data::NamesDat* names_ = nullptr;             // owner name pools
     // Economics.xtx rows (police guard/patrol/post quota columns).
     const data::EconomicsTable* economics_ = nullptr;
@@ -3563,6 +3574,9 @@ private:
     long long supply_building_key(std::uint32_t col, std::uint32_t row) const;   // S26
     void destroy_person(std::size_t i);   // S26: J9 0x660E60's vt+0x08 (a tombstone)
     void custom_scene();                        // A custom game's settings on a ready-made map
+    void hold_back_cast();                      // The game's leader and crew are not for hire in it
+    void seat_cast(bool on_map);                // And they take their places
+    void order_ended(const EndedOrder& eo);     // what the world makes of an order's end
     void custom_first_day();                    // the stances the gangs start with
     int people_tenths() const;                  // tenths of a rival's income hits that go after a man
     // (GOCS v96): rebuild a pre-v96 writer's synthetic driver

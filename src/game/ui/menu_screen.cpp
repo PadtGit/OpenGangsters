@@ -19,6 +19,7 @@
 #include "game/menu_catalog.h"
 #include "game/mp/mp_front.h"
 #include "game/page_transitions.h"
+#include "game/easter_eggs.h"
 #include "game/settings.h"
 #include "game/ui/bug_fixes.h"
 #include "game/ui/hud_style.h"
@@ -470,6 +471,11 @@ void MenuScreen::apply_dump_page(const MenuDumpPage& dp) {
     if (dp.page == MenuPage::CustomGame) {
         open_setup();
         setup_tab_ = dp.tab;
+        if (dp.tab == CustomSetup::kEggs) {   // "custom11:PNN": its page P, the file NN of it
+            egg_page_ = static_cast<EggPage>(std::clamp(dp.scroll / 100, 0, 4));
+            egg_picked_ = dp.scroll % 100;
+            return;
+        }
     }
     if (dp.scroll > 0) state.scroll = dp.scroll;
 }
@@ -947,6 +953,7 @@ void MenuScreen::layout(const FrameContext& fc) {
         case MenuPage::MpSaves: layout_saves(); break;
         case MenuPage::CustomGame: layout_custom(); break;
         case MenuPage::BugFixes: layout_bug_fixes(); break;
+        case MenuPage::Extra: mp_add(kIdExtra, 0, 0, 640, 480, {}, true).rect = {0, 0, fb_w_, fb_h_}; break;
     }
     // The interaction geometry: one ui::Widget per ENABLED item, in item
     // order (the first enabled item under a press takes it — a disabled
@@ -1026,6 +1033,7 @@ std::optional<MenuPage> MenuScreen::parent_page() const {
         case MenuPage::Main: return std::nullopt;
         case MenuPage::ChangeDetails: return details_back_;
         case MenuPage::BugFixes: return bug_back_;
+        case MenuPage::Extra: return state.after_extra;
         case MenuPage::GameOptions: return MenuPage::NewGame;
         case MenuPage::Scenarios:
         case MenuPage::ShortGame:
@@ -1804,6 +1812,10 @@ void MenuScreen::draw(FrameContext& fc) {
     const auto& menu_buttons = as.menu_buttons;
     const auto& heads_cat = as.heads_cat;
     mfb.clear(kMenuBg);
+    if (ms.page == MenuPage::Extra) {
+        if (const auto what = secret_in_the_news(app_.settings); what && hooks.draw_extra) hooks.draw_extra(mfb, *what);
+        return;
+    }
     const PageSpace ps = canvas_space(mfb.w, mfb.h);
     const assets::Bmp8* bg = as.menu_bmp ? &*as.menu_bmp : nullptr;
     if (ms.page == MenuPage::Scenarios && as.page_scen_bmp) bg = &*as.page_scen_bmp;
@@ -2317,6 +2329,12 @@ void MenuScreen::draw(FrameContext& fc) {
                               ts);
             continue;
         }
+        if (w.picture) {
+            draw_sprite_scaled(mfb, *w.picture, b.x, b.y, b.w, b.h);
+            outline_rect(mfb, b.x, b.y, b.w, b.h, selected ? 2 : 1,
+                         selected || hover ? kGold : Rgba{74, 76, 70, 255});
+            continue;
+        }
         if (w.art_frame >= 0) {
             // Art hotspot (0x645FF0): the sprite frame IS the clickable.
             // Held-press draws the ODS_SELECTED inset (the
@@ -2394,6 +2412,7 @@ void MenuScreen::draw(FrameContext& fc) {
             draw_plain_button(mfb, w, hover);
         }
     }
+    if (ms.page == MenuPage::CustomGame) draw_egg_tip(mfb);
     // The recode's Main-page "IN GAME: ..." key-hint footer is
     // gone with the modern keymap it advertised (retail's Main page has no
     // footer text, 0x635480).

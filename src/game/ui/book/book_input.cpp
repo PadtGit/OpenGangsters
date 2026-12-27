@@ -134,11 +134,15 @@ void BookScreen::key_input(FrameContext& frame, ActionFrame& act,
                                    ui::kLeftTabPages[1].right);
                     break;
                 case Action::BookLawyer:
-                    clip_set_pages(BookLeft::Lawyer, BookRight::Court);
+                    // 702 = setMode(8,2), as the tab.
+                    if (clip.left_mode != BookLeft::Lawyer)
+                        clip_set_pages(ui::kLeftTabPages[2].left, ui::kLeftTabPages[2].right);
                     clip.lawyer_status.clear();
                     break;
                 case Action::BookDiplomacy:
-                    clip_set_pages(BookLeft::Diplomacy, BookRight::Map);
+                    // 703 = setMode(14,14), as the tab.
+                    clip.dip_list = false;
+                    clip_set_pages(ui::kLeftTabPages[3].left, ui::kLeftTabPages[3].right);
                     break;
                 case Action::BookNewspaper:
                     // 704 = the News tab (11,9).

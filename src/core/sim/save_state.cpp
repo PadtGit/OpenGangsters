@@ -20,6 +20,7 @@
 #include "core/sim/keeper_attitudes.h"
 #include "core/sim/sim_log.h"
 #include "core/sim/world.h"
+#include "core/rules/characters.h"
 
 namespace goc::core {
 namespace {
@@ -1398,7 +1399,9 @@ constexpr char kMagic[4] = {'G', 'O', 'C', 'S'};
 //       as begun: the hunter who then found his man lost the refresh's draw and frame, and the city
 //       parted from the one that was saved (a player who came back to a match got such a copy).
 //       Pre-v306: every goal begun, the rest closed, as before.
-constexpr std::uint32_t kVersion = 306;
+//   v307 (recode): a custom game's block ends with {u8 its leader, 3 x u8 its crew} (CharacterId, 0 none);
+//       bit 64 of the v193 layout byte says that the money cheat was used. Pre-v307: none, not.
+constexpr std::uint32_t kVersion = 307;
 
 // v305: a custom game's block, with room to spare for what the menu can make of it.
 constexpr std::uint32_t kMaxRulesText = 32 * 1024, kMaxModFile = 1024 * 1024;
@@ -1416,10 +1419,12 @@ void put_custom_game(Out& o, const CustomGame& c) {
         o.template put<std::uint32_t>(static_cast<std::uint32_t>(f.text.size()));
         o.raw(f.text.data(), f.text.size());
     }
+    o.template put<std::uint8_t>(c.leader);
+    for (const CharacterId who : c.crew) o.template put<std::uint8_t>(who);
 }
 
 template <class In>
-std::shared_ptr<const CustomGame> get_custom_game(In& in) {   // null: damaged, or not of this version
+std::shared_ptr<const CustomGame> get_custom_game(In& in, std::uint32_t version) {   // null: damaged
     const auto text = [&in](std::uint32_t n, std::uint32_t most) {
         std::string s;
         if (!in.ok || n > most) { in.ok = false; return s; }
@@ -1439,6 +1444,15 @@ std::shared_ptr<const CustomGame> get_custom_game(In& in) {   // null: damaged, 
         f.text = text(in.template get<std::uint32_t>(), kMaxModFile);
         if (!in.ok) return nullptr;
         c->files.push_back(std::move(f));
+    }
+    if (version >= 307) {
+        c->leader = in.template get<std::uint8_t>();
+        bool known = c->leader == 0 || is_template(c->leader) || is_historical(c->leader);
+        for (CharacterId& who : c->crew) {
+            who = in.template get<std::uint8_t>();
+            known = known && (who == 0 || is_template(who));
+        }
+        if (!in.ok || !known) return nullptr;
     }
     return c;
 }
@@ -1957,7 +1971,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                         (w.city_generator_stamp_ ? 4 : 0) |
                         (w.rng_->uses_msvc() ? 8 : 0) |
                         (w.fix_original_bugs() ? 16 : 0) |
-                        (w.custom_game() ? 32 : 0));
+                        (w.custom_game() ? 32 : 0) | (w.cheated() ? 64 : 0));
     if (w.city_generator_stamp_) o.put<std::uint16_t>(w.city_generator_stamp_);
     if (const CustomGame* c = w.custom_game()) {
         put_custom_game(o, *c);
@@ -6374,6 +6388,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             msvc_play = (layout & 8) != 0;
             if (((layout & 16) != 0) != w.fix_original_bugs()) return false;
         }
+        w.set_cheated(version >= 307 && (layout & 64) != 0);
         if (version >= 300 && (layout & 4)) {
             const auto generator = in.get<std::uint16_t>();
             if (generator == 0 || generator >= (version >= 301 ? 301 : 299) || generator != w.city_generator_stamp_) return false;
@@ -6381,7 +6396,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // The caller rebuilt the city with the file's custom game, so both have the same or neither has one.
         const CustomGame* own = w.custom_game();
         if (version >= 305 && (layout & 32)) {
-            const auto c = get_custom_game(in);
+            const auto c = get_custom_game(in, version);
             PerGang<std::uint8_t> garages{};
             GangSlots file;
             if (!c || !own || !(*c == *own) || !get_more_garages(in, garages, &file) || file.n != slots.n) return false;
@@ -13179,7 +13194,7 @@ bool peek_generation_identity(const std::string& path, SaveGenIdentity* out) {
             if (out) out->generator_stamp = generator;
         }
         if (version >= 305 && (staged & 32)) {
-            auto custom = get_custom_game(in);
+            auto custom = get_custom_game(in, version);
             if (!custom || !get_more_garages(in, garage)) return false;
             if (out) out->custom = std::move(custom);
             if (out) out->garages = garage;

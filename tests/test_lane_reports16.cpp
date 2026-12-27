@@ -83,7 +83,12 @@ struct Desk {
         r.st.band_r1 = r1;
         const bool click = c0 == c1 && r0 == r1;
         (click ? r.st.area_click_pending : r.st.area_band) = true;
-        r.screen->map.band_step(ps, 0, 0, 0, 0, false, !click, false);
+        // The release reads the pointer (past the window too), so it stands on the last cell.
+        const auto wr = book::book_map_wrect(r.st, ps);
+        const auto pj = book::book_map_proj(r.st, ps, r.world.grid());
+        const float mx = static_cast<float>(wr.x) + pj.px_x(ui::book_cell_world(c1));
+        const float my = static_cast<float>(wr.y) + pj.px_y(ui::book_cell_world(r1));
+        r.screen->map.band_step(ps, mx, my, mx, my, false, !click, false);
     }
     void drag_blocks(int kind, int bx0, int by0, int bx1, int by1, bool plan) {
         drag(kind, bx0 * 5, by0 * 5, bx1 * 5 + 4, by1 * 5 + 4, plan);

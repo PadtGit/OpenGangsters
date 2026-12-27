@@ -74,6 +74,7 @@
 #include "game/pixel_font.h"
 #include "game/qa_script.h"
 #include "game/reel_player.h"
+#include "game/easter_eggs.h"
 #include "game/session.h"
 #include "game/session_tick.h"
 #include "game/settings.h"
@@ -510,6 +511,9 @@ int run(const AppConfig& cfg) {
         return d;
     };
     std::vector<game::HofRecord> hof = hof_load();
+    EggWatch egg_watch;              // What the player finds of the Easter Eggs
+    float egg_wait = 0.0f;
+    EggWatch::look_at_hall(settings, hof);
     // Newest personal entry (dword_80CB94): red row until the process ends.
     int hof_highlight = -1;
 
@@ -806,9 +810,19 @@ int run(const AppConfig& cfg) {
     // digest (QA-only; empty in play).
     ui::Newspaper newspaper{app_ctx, wq};
     std::optional<core::NewsDigest> news_qa_stage;
+    // An Easter Egg has a paper of its own, before the week's or, at a game's end, the menu.
+    const auto draw_extra = [&](present::Framebuffer& out, Secret what) {
+        const ui::Newspaper::Lead lead = newspaper.secret_lead(what);
+        newspaper.draw(out, 0, world.news_digest(), 0, &lead);
+    };
+    menu.hooks.draw_extra = draw_extra;
+    const auto extra_read = [&]() {
+        if (const auto what = secret_in_the_news(settings)) secret_was_in_the_news(settings, *what);
+    };
     // The book screen paints the paper through the module above.
     book_screen.set_hooks(ui::book::BookHooks{
         [&](present::Framebuffer& out) {
+            if (const auto what = secret_in_the_news(settings); clip.news_auto && what) return draw_extra(out, *what);
             newspaper.draw(out, clip.news_tab,
                            news_qa_stage ? *news_qa_stage : world.news_digest(),
                            clip.news_tab >= 1 && clip.news_tab <= 6
@@ -1811,7 +1825,8 @@ int run(const AppConfig& cfg) {
                                                      ? *news_qa_stage
                                                      : world.news_digest())
                                         .size());
-                            }});
+                            },
+                            [&]() { return secret_in_the_news(settings).has_value(); }, extra_read});
     // ---- the explicit start-the-week action -------------------
     // Retail gates the planning->working transition behind the modal "Begin
     // the Working Week?" prompt (UI_ShowBeginWorkingWeekDialog 0x5EE370,
@@ -2189,6 +2204,7 @@ int run(const AppConfig& cfg) {
     {
         ui::StreetHooks sh{open_city_plan, leave_city_plan, open_rooftop,
                            close_rooftop, {}};
+        sh.cheat_used = [&]() { EggWatch::cheat_used(settings); };
         // The clock rect the Order Box steps aside from
         // (dword_7C0020 +0..+12: the berth and Clock.spr fr 48's size,
         // 0x74DE10), at the clock's chrome tier.
@@ -2329,6 +2345,15 @@ int run(const AppConfig& cfg) {
                             bonus, slot);
         }
     };
+    // The week's and the game's end, for the Easter Eggs.
+    const auto look_at_eggs = [&]() {
+        egg_watch.look(settings, world, app_assets.hoods_table ? &*app_assets.hoods_table : nullptr, mp_in_play);
+    };
+    const auto look_for_eggs = [&]() {
+        look_at_eggs();
+        EggWatch::look_at_week(settings, world, mp_in_play);
+        EggWatch::look_at_hall(settings, hof);
+    };
     // Round-8 soak obs-2: the exit stamp is a SCOPE GUARD, not a
     // loop-tail line — a WM_CLOSE consumed inside a reel's pump loop (the
     // game-over reel especially) leaves run() through whatever path the
@@ -2379,7 +2404,8 @@ int run(const AppConfig& cfg) {
     // sound-event observer and the telegram feed.
     SessionTick session_tick{app_ctx, snd, clip, msg_reader,
                              ui_cues, week_end, scene_name, auto_present_news,
-                             hof_score_write, clip_rebuild_roster};
+                             [&]() { hof_score_write(); look_for_eggs(); },
+                             clip_rebuild_roster};
     write_exit_autosave = [&]() { return session_tick.write_weekly_autosave(cam, zoom); };
     // Out of the match; the UI's verbs act on this PC's own city again.
     std::string mp_farewell;         // why, for the page the player lands on
@@ -2450,6 +2476,7 @@ int run(const AppConfig& cfg) {
         watch_windows.tags.open = false;
         outcome_reel_played = false;
         hof_scored = false;
+        egg_watch.forget();
         session_hof_rank = -1;
         // A career without a stamp rolls one (cmd+2084 GetTickCount
         // semantics); a v26 load carried the save's own stamp — keep it so
@@ -2688,6 +2715,10 @@ int run(const AppConfig& cfg) {
                 menu_state.page = MenuPage::HallOfFame;
                 menu_state.hof_page = sub == 2 ? 0 : 1;
             }
+        }
+        if (secret_in_the_news(settings)) {
+            menu_state.after_extra = menu_state.page;
+            menu_state.page = MenuPage::Extra;
         }
         menu_state.sel = -1;
         menu_state.scroll = 0;
@@ -3714,6 +3745,10 @@ int run(const AppConfig& cfg) {
         // The full-screen map's sound listener (0x754E30 0x4EC770
         // -> 0x6A6D60): the Rooftop's pointer (its view centre at speed byte >= 5 or
         // while dragged), the City Plan's city centre; the street's camera otherwise.
+        if (state == AppState::Playing && (egg_wait += static_cast<float>(dt)) >= 1.0f) {
+            egg_wait = 0.0f;
+            look_at_eggs();
+        }
         if (state == AppState::Playing && world.grid() &&
             (city_plan.active() || rooftop.active())) {
             int lwx = 0, lwy = 0;
@@ -4266,7 +4301,10 @@ int run(const AppConfig& cfg) {
             // untouched: the paper still waits for the player's click/fold.
             if (cfg.autoplay && clip.open && clip.news && clip.news_auto) {
                 clip.news_auto_t += dt;
-                if (clip.news_auto_t >= 3.0) {
+                if (clip.news_auto_t >= 3.0 && secret_in_the_news(settings)) {
+                    extra_read();
+                    clip.news_auto_t = 0.0;
+                } else if (clip.news_auto_t >= 3.0) {
                     close_clipboard_home();
                     std::printf("[news] week %u paper auto-dismissed "
                                 "(autoplay)\n", clip.news_week);
@@ -4397,6 +4435,7 @@ int run(const AppConfig& cfg) {
                     if (!hof_scored) {
                         hof_scored = true;
                         hof_score_write();
+                        look_for_eggs();
                     }
                     const core::Outcome oc = world.outcome_for(world.local_gang());   // His own result
                     // (0x72C570 then): no exit fade before the teardown -

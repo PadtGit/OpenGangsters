@@ -921,6 +921,7 @@ CmdResult SimCommands::cheat_cash(const CheatCashCmd& c) {
     if (diverting()) return divert_(CmdId::CheatCash, c);
     note(c);
     w_.debug_set_gang_cash(c.gang, c.cash);
+    w_.set_cheated(true);   // Nothing is unlocked in such a game
     return fire(CmdId::CheatCash, done());
 }
 

@@ -9,19 +9,18 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "assets/spr/spr.h"
+#include "core/entity/entity.h"
 #include "core/sim/news_digest.h"
 #include "game/app_context.h"
+#include "game/easter_eggs.h"
 #include "game/ui/book_layout.h"
 #include "game/ui/book_tables.h"
-
-namespace goc::core {
-struct Entity;
-}
 
 namespace goc::present {
 struct Framebuffer;
@@ -67,11 +66,15 @@ public:
         std::uint32_t photo_index1 = 0;
         std::vector<std::uint32_t> grid_index1;
         bool embedded_mayor = false;   // city[169] + 72, no store index
+        std::optional<core::Entity> stranger;   // A man who is not in the city
     };
     Lead front_page_lead(const core::NewsDigest& d) const;
     // What the page prints: the rollover's selection, or the
     // composition from `d` (no rollover yet, or a staged digest).
     Lead printed_lead(const core::NewsDigest& d) const;
+    // (not in the original): the front page of the extra edition that tells of an unlocked Easter Egg, in
+    // the way of the original's LUCKY'S IN TOWN! (0x59BAF0). `draw` prints it in the place of the week's page.
+    Lead secret_lead(Secret what) const;
     // Section page `tab` (1..6)'s stories, in print order.
     std::vector<std::string> section_stories(int tab,
                                              const core::NewsDigest& d) const;
@@ -115,7 +118,7 @@ public:
 
     // Paint the page for tab `news_tab` (0 = front page, 1..6 = sections).
     void draw(present::Framebuffer& out, int news_tab,
-              const core::NewsDigest& d, int news_sub = 0);
+              const core::NewsDigest& d, int news_sub = 0, const Lead* extra = nullptr);
 
     // The newspaper PHOTO-style head (0x53E090 via the Hatless
     // catalog — flat colour-100 fill, no hat over-layers) for a stable seed,

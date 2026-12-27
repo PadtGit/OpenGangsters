@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -11,6 +12,7 @@
 #include "core/sim/election.h"
 #include "core/sim/world.h"
 #include "game/app_assets.h"
+#include "game/easter_eggs.h"
 #include "game/cell_info.h"
 #include "game/news_seam.h"
 #include "game/ui/book/book_faces.h"
@@ -104,6 +106,7 @@ const assets::Sprite* Newspaper::photo(std::uint32_t seed, bool hi) {
 // his entity, not by his id: stock ids collide across sections 5 / 15 (orders.h), and the first
 // person with the id may be someone else.
 const assets::Sprite* Newspaper::lead_photo(const Lead& lead, bool hi) {
+    if (lead.stranger) return photo_of(&*lead.stranger, lead.stranger->id + 1, hi);
     if (lead.photo_index1) return photo_index1(lead.photo_index1, hi);
     if (!lead.embedded_mayor) return lead.photo_seed ? photo(lead.photo_seed, hi) : nullptr;
     core::Entity mayor;
@@ -248,6 +251,41 @@ Newspaper::Lead Newspaper::printed_lead(const core::NewsDigest& d) const {
     if (frozen.empty() || &d != &app_.world.news_digest())
         return front_page_lead(d);
     return lead_of(app_.world, frozen, d.election_result != 0);
+}
+
+Newspaper::Lead Newspaper::secret_lead(Secret what) const {
+    struct Story {
+        const char* headline;
+        const char* body;
+        core::CharacterId photo;   // 0: none
+    };
+    static constexpr std::array<Story, kSecrets> kStories{{
+        {"LUCKY'S IN TOWN!", " IS READY TO LEAD YOUR GANG IN A NEW CUSTOM GAME", core::kLucky},
+        {"DIAMONDS ARRIVES!", " ONLY WORKS WITH MILLIONAIRES, AND WILL LEAD YOUR GANG IN A NEW CUSTOM GAME", core::kDiamonds},
+        {"JOKER LAUGHS LAST!", " IS READY TO LEAD YOUR GANG IN A NEW CUSTOM GAME", core::kJoker},
+        {"BONES SMELLS SMOKE!", " SAW THE FIRES, AND WILL LEAD YOUR GANG IN A NEW CUSTOM GAME", core::kBones},
+        {"THE OLD BOSSES RETURN!", "THE ELEVEN GREATS OF THE HALL OF FAME WILL LEAD YOUR GANG, OR THE OTHERS, IN A NEW "
+                                   "CUSTOM GAME", core::kFirstHistorical + 1},
+        {"ALL FORTY ACCOUNTED FOR!", "THE LEGENDARY HOODS HAVE ALL WORKED FOR ONE GANG. THREE OF THEM CAN START IN YOUR "
+                                     "NEXT CUSTOM GAME", core::kLucky},
+        {"WHO IS HANSON?", "A GANG'S SAFE HOLDS EXACTLY $50,000, AND NOBODY WILL SAY HOW IT GOT THERE", 0},
+    }};
+    const Story& s = kStories[static_cast<std::size_t>(what) % kSecrets];
+    Lead lead;
+    lead.headline = s.headline;
+    lead.body = s.body;
+    if (auto who = character(app_.assets, s.photo, true)) {
+        if (s.body[0] == ' ') {
+            std::string name = who->name.full();
+            std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            lead.body = name + lead.body;
+        }
+        who->person.id = 0xE66000u + s.photo;   // nobody's in a city
+        lead.stranger = who->person;
+    } else if (s.body[0] == ' ') {
+        lead.body = "A NEW LEADER" + lead.body;
+    }
+    return lead;
 }
 
 // The six section pages print the lists 0x596640
@@ -639,7 +677,7 @@ std::vector<std::vector<std::string>> Newspaper::section_pages(
 }
 
 void Newspaper::draw(present::Framebuffer& out, int news_tab,
-                     const core::NewsDigest& d, int news_sub) {
+                     const core::NewsDigest& d, int news_sub, const Lead* extra) {
     const AppAssets& A = app_.assets;
     out.clear(Rgba{12, 10, 8, 255});
     const PageSpace ps = page_space(out.w, out.h);
@@ -735,7 +773,7 @@ void Newspaper::draw(present::Framebuffer& out, int news_tab,
         const int t = tab_of_pos(i);
         const int state =
             news_tab == t ? 1
-            : (t != 0 && section_stories(t, d).empty()) ? 2
+            : (t != 0 && (extra || section_stories(t, d).empty())) ? 2
                                                         : 0;
         put(news_bank, static_cast<std::size_t>(3 * i + state),
             news_tab_berth(i));
@@ -786,7 +824,7 @@ void Newspaper::draw(present::Framebuffer& out, int news_tab,
         // +0x136 = (41,158); spec §B.2/§B.4).
         // B23: no headline rule: 0x477910's front-page path never draws +0xE0, and
         // sweep7_week4_paper_diplomacy shows none.
-        Lead lead = printed_lead(d);
+        Lead lead = extra ? *extra : printed_lead(d);
         std::string& headline = lead.headline;
         const std::string& body = lead.body;
         // Photo layout switch (mgmt+0x3BCC semantics): a lead photo
@@ -796,9 +834,6 @@ void Newspaper::draw(present::Framebuffer& out, int news_tab,
         const B& head_b = portrait ? kBNewsHeadP : kBNewsHead;
         const B& body_b = portrait ? kBNewsBodyP : kBNewsBody;
         const int text_w = portrait ? rung_w(468, 579) : rung_w(534, 664);
-        if (portrait)
-            draw_sprite_scaled(out, *portrait, ps.BX(kBNewsPhoto),
-                               ps.BY(kBNewsPhoto), ps.W(64), ps.W(64));
         // (3): the headline and the lead body sit at their OWN records
         // (+0xE6 / +0x10E y 158, +0xFA / +0x122 y 201 — 0x477910 builds both
         // blocks from the table; nothing stacks the body under the headline's
@@ -857,6 +892,11 @@ void Newspaper::draw(present::Framebuffer& out, int news_tab,
             body_bottom = body_y + static_cast<int>(static_cast<int>(shown) *
                                                     lh * TS / ps.s);
         }
+        // 0x477910 LABEL_8: the photo comes after the marks, the headline and the
+        // body. Drawn first, the left mark of a two-line story covered it.
+        if (portrait)
+            draw_sprite_scaled(out, *portrait, ps.BX(kBNewsPhoto),
+                               ps.BY(kBNewsPhoto), ps.W(64), ps.W(64));
         // Keep the photo's footprint below a short body (the v1 body block
         // ends above the photo's 222 / 282 bottom when it wraps once).
         if (portrait) body_bottom = std::max(body_bottom, ps.hi ? 282 : 222);

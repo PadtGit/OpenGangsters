@@ -14739,6 +14739,7 @@ void OrderSystem::step_slot(std::size_t slot_i, MovementSystem& movement, Entity
                     eo.dest_row = dr_before;
                     eo.target_index1 = target_before;
                     eo.money = money_before;
+                    eo.carried_out = !plain_fail && !reasoned && !s.kill_null_end;
                     ended_orders_.push_back(eo);
                 }
             }

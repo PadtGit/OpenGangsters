@@ -776,7 +776,6 @@ std::vector<std::size_t> deaths_report_nodes(const core::World& w, int gang_tab)
     return report_deaths(w, gang_tab);   // (pin seam)
 }
 
-// 0x5FF5E0 L656: a report with nothing to show greys its tab. Recruit stays.
 // Last Week's Orders' map part, once per card change. 0x4ADB50 hands the node's
 // order copy to 0x6C8710: an area kind puts the area in the selection plane (0x6C8EA0: order+0x24,
 // then the {9, 4} layer message), a cell kind its one cell (0x411E80 + 0x5B0FA0). The map does NOT
@@ -817,9 +816,18 @@ void report_map_sync(const BookContext& bx) {
     }
 }
 
+// 0x5FD8A0: a report with nothing to show greys its tab (+15045..+15049 := 2).
+// (player report on 1.5): the Recruit tab too - +15049 := 2 while the hire list is empty
+// (+13836, the count 0x602230 reads off the +0x27C list), and again when the last man on it
+// is gone with page 6 up (0x602230). A state-2 tab takes no press (0x40569B). It was
+// always live here, and a press with nobody listed hid the team's names.
 bool gang_report_enabled(const BookContext& bx, const Inbox* /*inbox*/, int tab) {
-    if (tab == 5) return true;
     const core::World& w = bx.app.world;
+    if (tab == 5) {
+        for (int t = 0; t < 3; ++t)
+            if (!personnel_rows(bx.st, w, t).empty()) return true;
+        return false;
+    }
     const int h = human_gang_idx(w);
     if (h < 0) return false;
     if (tab == 0) return w.planning() && !w.week_plan(static_cast<std::size_t>(h)).entries.empty();

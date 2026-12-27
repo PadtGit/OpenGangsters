@@ -73,6 +73,7 @@ GOC_TEST(cg16_setup_every_control_turns) {
         const std::size_t n = page().rows(t).size();
         for (std::size_t i = 0; i < n; ++i) {
             CustomSetup s = page();
+            s.history_found = true;   // A row is locked before that
             aim(s, s.rows(t)[i]);
             const int others = s.changes(t);   // the goal itself, when it was needed
             const SetupRow was = s.rows(t)[i];
@@ -663,6 +664,7 @@ GOC_TEST(cg16_page_reaches_every_row) {
     int turned = 0;
     for (int t = 0; t < CustomSetup::kTabs; ++t) {
         EXPECT(r.press(kIdSetupTab0 + t));
+        if (t == CustomSetup::kEggs) EXPECT(r.press(kIdEggPage0 + 3));   // Its page with settings
         const int n = static_cast<int>(r.menu->setup().rows(t).size());
         for (int i = 0; i < n; ++i) {
             const SetupRow was = r.menu->setup().rows(t)[static_cast<std::size_t>(i)];

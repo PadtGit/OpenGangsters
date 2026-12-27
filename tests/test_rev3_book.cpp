@@ -625,7 +625,11 @@ GOC_TEST(extort_time_band_excludes_already_booked_cells) {
         r.st.band_r0 = y;
         r.st.band_c1 = x + 4;
         r.st.band_r1 = y + 4;
-        EXPECT(r.screen->map.band_step(ps, 0, 0, 0, 0, false, true, false));
+        const auto wr = book::book_map_wrect(r.st, ps);
+        const auto pj = book::book_map_proj(r.st, ps, r.world.grid());
+        const float mx = static_cast<float>(wr.x) + pj.px_x(ui::book_cell_world(x + 4));
+        const float my = static_cast<float>(wr.y) + pj.px_y(ui::book_cell_world(y + 4));
+        EXPECT(r.screen->map.band_step(ps, mx, my, mx, my, false, true, false));
     };
     select_block();
     EXPECT(r.st.target_staged);

@@ -172,12 +172,13 @@ void SpreadChrome::layout_tabs(const PageSpace& ps, WidgetList& wl) const {
     wl.add(kTabLId0 + 2, page_widget(ps, ui::tab_rect_l(2)),
            [this, &clip, &cf] {
                // Lawyer: setMode(8,2); without a lawyer the
-               // 0x414BA0 guard keeps right 8. The reports start closed.
+               // 0x414BA0 guard keeps right 8. The reports start closed (0x6011B0).
+               // The lawyer page's own press map has no arm for its tab (0x5E8D70).
+               bx_.cues.play(UiCue::Click);
+               if (clip.left_mode == BookLeft::Lawyer) return;
                set_pages(clip, cf, BookLeft::Lawyer, BookRight::Map,
                          lawyer_retained(bx_.app.world));
-               clip.law_report = -1;
                clip.lawyer_status.clear();
-               bx_.cues.play(UiCue::Click);
            });
     wl.add(kTabLId0 + 3, page_widget(ps, ui::tab_rect_l(3)),
            [this, &clip, &cf] {
@@ -247,8 +248,11 @@ void SpreadChrome::layout_tail(const PageSpace& ps, WidgetList& wl) const {
         if (!gang_bm && !res_bm && !(card_bm && i == 1)) continue;
         bm_any = true;
         // State 2: 739 while the Hoods register is empty (PAY1), 740 / 741 on the gang page
-        // with no lieutenant (0x5E6C20 L64 / L68, kept).
-        const bool dead = (i == 0 && pool_empty) || (i > 0 && gang_bm && clip.roster.empty());
+        // with no lieutenant (0x5E6C20 L64 / L68, kept). 740 on the
+        // accountant and the lawyer page without that man, or with him held (+15069 := 2, 0x601020 /
+        // 0x6011B0; 0x5E8D70 case 740 acts on 0 and 1 only).
+        const bool dead = (i == 0 && pool_empty) || (i > 0 && gang_bm && clip.roster.empty()) ||
+                          (card_bm && !page_specialist_free(bx_.app.world, lp));
         const WidgetRect brect = bm_art ? bm.item(ui::kBBmItem[i]) : page_widget(ps, ui::kBmHit[i]);
         if (dead) {
             wl.add(kBmPoolId + i, brect).live = false;
@@ -683,7 +687,16 @@ void SpreadChrome::draw_spine(const BookPaint& p) const {
         // fr1+i, dim fr4+i, n 3, id 739) draws item 0 dim while the Hoods register is
         // empty (state +15068 = 2; leaving the Hoods page resets it, 0x414BA0 L575).
         const bool pool_empty = pool_hoods(bx_.app.world).empty();
+        // 0x601020 / 0x6011B0, the entry of the accountant and the lawyer page: 739 and 741
+        // are state 2 (+15068 / +15070), 740 without that man or with him held (+15069).
+        const bool card_bm = clip.left_mode == BookLeft::Accountant || clip.left_mode == BookLeft::Lawyer;
+        const bool card_free = !card_bm || page_specialist_free(bx_.app.world, clip.left_mode);
         for (int i = 0; i < 3; ++i) {
+            if (card_bm) {
+                if (i != 1 || !card_free)
+                    p.put_hotB(mg_spres, 4 + static_cast<std::size_t>(i), ui::kBBmItem[i]);
+                continue;
+            }
             if (i == 0 && pool_empty && clip.right_mode != BookRight::Hoods) {
                 p.put_hotB(mg_spres, 4, ui::kBBmItem[0]);
                 continue;
@@ -860,7 +873,6 @@ void SpreadChrome::post_tips(const BookPaint& p, float mx, float my) const {
     [[maybe_unused]] const core::World& world = bx_.app.world;
     const AppAssets& a = bx_.app.assets;
     const PageSpace& ps = p.ps;
-    const ui::PageProbe mouse_on{ps, mx, my};
     const auto& tooltips = a.tooltips;
     // No tip is posted while a save / load is pending (0x42B940(0) latches the tip
     // object off for the two busy updates).
