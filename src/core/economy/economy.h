@@ -6,6 +6,7 @@
 // unit-testable in isolation.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 #include "core/rng/rng.h"
@@ -128,6 +129,9 @@ public:
     // Other types return -1 like the original.
     int quote_order_money(int type, int kind, int land_value,
                           int cell_value = 0) const;
+    // The price of opening one, with a custom game's set-up costs. Buying, selling and repairing what
+    // already stands go by the price above.
+    int quote_setup(int type, int kind, int land_value, int cell_value = 0) const;
     // The 0x5294D0 / 0x529680 income & running-cost estimators behind the
     // order quotes (exposed for tests): E = IP + IG[band][PG] (type 2
     // strength-scaled: IP + strength*IG/100), C = IC + RC[band][bref]
@@ -165,7 +169,7 @@ public:
         if (valid_kind(subkind)) {
             const data::EconRecord& own = record(subkind);
             if (!works) v3 = own.inherent_costs;
-            if (occupier_gang >= 0 && occupier_gang < 4) {
+            if (occupier_gang >= 0 && occupier_gang < kMaxGangs) {
                 int owned = own.owned_per_gang[static_cast<std::size_t>(occupier_gang)];
                 if (owned) --owned;
                 if (!st_.market_share.empty()) {
@@ -189,6 +193,13 @@ public:
     // engine quirk) and IC drops while status != 0.
     int illegal_cost(const IllegalContext& c) const;
     IllegalResult evaluate_illegal(const IllegalContext& c) const;
+
+    // Every stage of a week's money goes through a signed 16-bit word and wraps there
+    // (35000 -> -30536), unless a custom game's economy stops at the ends.
+    int word(long long v) const {
+        return st_.money_stops_at_top ? static_cast<int>(std::clamp(v, -32768LL, 32767LL))
+                                      : static_cast<std::int16_t>(v);
+    }
 
     bool valid_illegal(int type) const {
         return type >= 0 && static_cast<std::size_t>(type) < st_.illegal_records.size();

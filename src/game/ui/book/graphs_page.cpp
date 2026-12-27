@@ -9,11 +9,14 @@
 #include "core/sim/world.h"
 #include "game/cell_info.h"
 #include "game/pixel_font.h"
+#include "game/ui/book/gang_tabs.h"
 #include "game/ui/book/graph_surface.h"
 #include "game/spr_font.h"
 #include "game/ui/graphs_layout.h"
 #include "game/ui/hud_style.h"
 #include "game/world_queries.h"
+#include "present/views/gang_art.h"
+#include "present/views/gang_text.h"
 
 namespace goc::game::ui::book {
 
@@ -159,7 +162,6 @@ void GraphsPage::draw(const BookPaint& p, float mx, float my) const {
     const float sf = ps.hi ? ps.s : static_cast<float>(ps.W(1000)) / 1000.0f;
     const int sw = static_cast<int>((ps.hi ? 600.0f : 480.0f) * sf);
     const int sh = static_cast<int>((ps.hi ? 329.0f : 266.0f) * sf);
-    static constexpr int kGangInk[4] = {188, 8, 227, 209};   // LUT 0x7AF9FC
     if (ga.tip_font && ga.pal) {
         GraphInput gi;
         gi.series = si;
@@ -170,17 +172,19 @@ void GraphsPage::draw(const BookPaint& p, float mx, float my) const {
         gi.W = ps.hi ? 600 : 480;
         gi.H = ps.hi ? 329 : 266;
         gi.font = &*ga.tip_font;
-        for (std::size_t k = 0; k < 4; ++k) {
-            gi.colour[k] = k < world.gangs().size()
-                               ? static_cast<std::uint8_t>(kGangInk[world.gangs()[k].colour_index & 3])
-                               : 0;
+        const auto ink_of = [&](std::size_t k) {
+            return k < world.gangs().size() ? kGangInk[static_cast<std::size_t>(world.gangs()[k].colour_index & (kMaxGangs - 1))]
+                                            : std::uint8_t{0};
+        };
+        gi.more = world.gang_slots().n - kGangs;
+        for (std::size_t k = 0; k < world.gang_slots(); ++k) {
+            const bool first = k < static_cast<std::size_t>(kGangs);
+            (first ? gi.colour[k] : gi.more_colour[k - kGangs]) = ink_of(k);
             for (std::size_t i = 0; i < win.size(); ++i)
-                gi.rows[k][i] = static_cast<int>(sample(*win[i], k));
+                (first ? gi.rows[k] : gi.more_rows[k - kGangs])[i] = static_cast<int>(sample(*win[i], k));
         }
         for (std::size_t i = 0; i < win.size(); ++i) gi.rows[4][i] = static_cast<int>(sample(*win[i], human));
-        gi.colour[4] = human < world.gangs().size()
-                           ? static_cast<std::uint8_t>(kGangInk[world.gangs()[human].colour_index & 3])
-                           : 0;
+        gi.colour[4] = ink_of(human);
         const GraphSurface surf = render_graph_surface(gi);
         // 0x477E70: the surface blitted 1:1 with index 0 clear (nearest over the page scale).
         for (int dy = 0; dy < sh; ++dy) {
@@ -192,7 +196,7 @@ void GraphsPage::draw(const BookPaint& p, float mx, float my) const {
                 if (ox < 0 || ox >= out.w) continue;
                 const std::uint8_t idx = surf.px[static_cast<std::size_t>(srow) * static_cast<std::size_t>(surf.w) +
                                                  static_cast<std::size_t>(std::min(surf.w - 1, dx * surf.w / std::max(1, sw)))];
-                if (idx) out.px[static_cast<std::size_t>(oy) * static_cast<std::size_t>(out.w) + static_cast<std::size_t>(ox)] = (*ga.pal)[idx];
+                if (idx) out.px[static_cast<std::size_t>(oy) * static_cast<std::size_t>(out.w) + static_cast<std::size_t>(ox)] = present::ink_colour(*ga.pal, idx);
             }
         }
     }
@@ -200,9 +204,45 @@ void GraphsPage::draw(const BookPaint& p, float mx, float my) const {
     // Legend (0x440390): the gang's name on its colour's plaque, every live gang.
     static constexpr ui::B kLegend[4] = {{60, 434, 74, 543}, {194, 434, 241, 543},
                                          {328, 434, 408, 543}, {461, 434, 575, 543}};
-    for (std::size_t g = 0; g < world.gangs().size(); ++g)
-        if (world.gangs()[g].active)
-            p.textB(kLegend[world.gangs()[g].colour_index & 3], world.gangs()[g].name, c21);
+    if (!more_gangs(bx_)) {
+        for (std::size_t g = 0; g < world.gangs().size(); ++g)
+            if (world.gangs()[g].active)
+                p.textB(kLegend[world.gangs()[g].colour_index & 3], world.gangs()[g].name, c21);
+        return;
+    }
+    // More gangs than plates: each plate's lower half is the gang four colours on, and the names take the small font.
+    static constexpr ui::B kPlate[4] = {{56, 429, 70, 538}, {191, 429, 238, 538}, {324, 429, 405, 538}, {458, 429, 571, 538}};
+    const int w = static_cast<int>((ps.hi ? 160.0f : 127.0f) * ps.s), h = static_cast<int>((ps.hi ? 27.0f : 22.0f) * ps.s);
+    std::array<WidgetRect, 4> lower{};
+    for (std::size_t k = 0; k < 4; ++k) lower[k] = {ps.BX(kPlate[k]), ps.BY(kPlate[k]) + h / 2, w, h - h / 2};
+    // The blue plate's lower half in each; a colour nobody has keeps its plate whole.
+    std::array<std::vector<Rgba>, 4> whole;
+    const auto each = [&](const WidgetRect& r, auto&& fn) {
+        std::size_t n = 0;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x, ++n)
+                if (x >= 0 && y >= 0 && x < out.w && y < out.h)
+                    fn(n, out.px[static_cast<std::size_t>(y) * static_cast<std::size_t>(out.w) + static_cast<std::size_t>(x)]);
+    };
+    for (std::size_t k = 0; k < 4; ++k) {
+        whole[k].resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h - h / 2));
+        each(lower[k], [&](std::size_t n, Rgba& px) { whole[k][n] = px; });
+    }
+    second_gang_tabs(p, lower);
+    std::array<bool, kMaxGangs> used{};
+    for (const auto& g : world.gangs())
+        if (g.active) used[static_cast<std::size_t>(g.colour_index & (kMaxGangs - 1))] = true;
+    for (std::size_t k = 0; k < 4; ++k)
+        if (!used[k + kGangs]) each(lower[k], [&](std::size_t n, Rgba& px) { px = whole[k][n]; });
+    const SprFont* small = ga.tip_font ? &*ga.tip_font : ga.ui_font ? &*ga.ui_font : nullptr;
+    for (std::size_t g = 0; g < world.gangs().size() && small; ++g) {
+        if (!world.gangs()[g].active) continue;
+        const int row = world.gangs()[g].colour_index & (kMaxGangs - 1);
+        const std::size_t k = static_cast<std::size_t>(row % kGangs);
+        const int lh = small->line_height(ps.ts), half = h / 2;
+        small->draw(out, ps.BX(kLegend[k]), ps.BY(kPlate[k]) + (row < kGangs ? 0 : half) + (half - lh) / 2,
+                    world.gangs()[g].name, c21, ps.ts);
+    }
 }
 
 }  // namespace goc::game::ui::book

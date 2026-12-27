@@ -1,10 +1,26 @@
 # OpenGangsters
 
-**Gangsters: Organised Crime, rebuilt for modern Windows.**
+[![Platform: Windows, Linux and macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)](#download)
+[![Latest release](https://img.shields.io/github/v/release/daleeb/OpenGangsters?label=latest%20release&color=brightgreen)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/daleeb/OpenGangsters/total?label=downloads&color=brightgreen)](../../releases)
+[![Linux build](https://img.shields.io/github/actions/workflow/status/daleeb/OpenGangsters/linux.yml?branch=main&label=linux%20build)](../../actions/workflows/linux.yml)
+[![macOS build](https://img.shields.io/github/actions/workflow/status/daleeb/OpenGangsters/macos.yml?branch=main&label=macos%20build)](../../actions/workflows/macos.yml)
+[![Issues](https://img.shields.io/github/issues/daleeb/OpenGangsters?label=issues)](../../issues)
+[![Stars](https://img.shields.io/github/stars/daleeb/OpenGangsters?style=flat&label=stars&color=yellow)](../../stargazers)
+
+[![Multiplayer: 2 to 4 players](https://img.shields.io/badge/multiplayer-2--4%20players-8A2BE2)](#multiplayer)
+[![Up to 8 gangs](https://img.shields.io/badge/gangs-up%20to%208-B22222)](#new-custom-game)
+[![52 bugs of the original fixed](https://img.shields.io/badge/original%20bugs%20fixed-52-orange)](docs/bug_fixes.md)
+[![The original game: 1998](https://img.shields.io/badge/original%20game-1998-6B4F2A)](#credits-and-licences)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](#building-from-source)
+[![SDL 3](https://img.shields.io/badge/SDL-3-1D3557)](https://www.libsdl.org)
+
+**Gangsters: Organised Crime, rebuilt for modern Windows, Linux and macOS.**
 
 OpenGangsters is a reimplementation of *Gangsters: Organised Crime* (Hothouse Creations, 1998), written from scratch in
 C++20 on SDL3. Its aim is to play exactly like the original: the same city, the same rules, the same rival gangs, the
-same police and F.B.I., now running natively on 64-bit Windows 10 and 11.
+same police and F.B.I., now running natively on 64-bit Windows 10 and 11, on Linux
+and on the Mac.
 
 > **You need your own copy of the original game.** OpenGangsters ships no game content. It reads the art, sound, music,
 > cutscenes and scenarios from an installed copy of *Gangsters: Organised Crime*, either the GOG.com release or the
@@ -14,7 +30,7 @@ same police and F.B.I., now running natively on 64-bit Windows 10 and 11.
 
 ### Windows
 
-Get `OpenGangsters-Setup-1.4.exe` from the [Releases](../../releases) page and run it.
+Get `OpenGangsters-Setup-1.6.exe` from the [Releases](../../releases) page and run it.
 
 The setup:
 
@@ -27,8 +43,8 @@ No Visual C++ redistributable or other runtime is needed.
 
 ### Linux (64-bit)
 
-Get `OpenGangsters-1.4-linux-x86_64.tar.gz` from the same page, unpack it anywhere and run `./OpenGangsters`. SDL3 comes
-in the archive.
+Get `OpenGangsters-1.6-linux-x86_64.tar.gz` from the same page, unpack it anywhere and run `./OpenGangsters`. SDL3 comes
+in the archive. OpenSSL 3 is needed and part of every current distribution.
 
 The game folder comes from a Windows install, a Wine prefix, or the GOG.com installer unpacked with `innoextract`.
 OpenGangsters looks for it in this order: `$OPENGANGSTERS_GAME_ROOT`; a `Gangsters` folder beside the program or one
@@ -37,11 +53,11 @@ level up; `~/.local/share/OpenGangsters/Gangsters`; `~/GOG Games/Gangsters`, `~/
 You can also start it with `--game-root <folder>`. Saves and settings go to `~/.local/share/OpenGangsters` (or
 `$XDG_DATA_HOME/OpenGangsters`).
 
-### macOS 11 or later (Apple silicon and Intel): test build
+### macOS 11 or later (Apple silicon and Intel)
 
-Unpack `OpenGangsters-1.4-macos.zip` and open `OpenGangsters.app`. The app is not signed with an Apple Developer ID, so
-macOS blocks it the first time: close the warning, open *System Settings > Privacy & Security*, scroll down to the
-message about OpenGangsters and click *Open Anyway*.
+Get `OpenGangsters-1.6-macos.zip` from the same page, unpack it and open `OpenGangsters.app`. The app is not signed with
+an Apple Developer ID, so macOS blocks it the first time: close the warning, open *System Settings > Privacy & Security*,
+scroll down to the message about OpenGangsters and click *Open Anyway*.
 
 The game's files come from a Windows install, a CrossOver or Wine install, or the GOG.com installer unpacked with
 `innoextract`. OpenGangsters looks in the usual home folders (as on Linux), in CrossOver bottles and in
@@ -49,10 +65,19 @@ The game's files come from a Windows install, a CrossOver or Wine install, or th
 and remembers it. Saves and settings go to `~/Library/Application Support/OpenGangsters`. The F1 to F12 keys need *fn*
 held down, unless they are set as standard function keys in *System Settings > Keyboard*.
 
+The Mac app has everything the Windows and Linux versions have, multiplayer included. The first time you look for a match on
+your own network or host one, macOS may ask whether OpenGangsters may find devices on it: allow it.
+
 ## Features
 
 - **The original game, faithfully rebuilt.** The simulation, the management book, the street view and the menus follow
   the original game's behaviour, checked against the 1998 release.
+- **New Custom Game.** Your own rules: police, money, prices, rivals, courts, the length of the week and much more, with
+  up to eight gangs in cities of up to 51 x 51 blocks. See [New Custom Game](#new-custom-game).
+- **Multiplayer.** Two to four players in one city, with computer gangs in the empty seats. See
+  [Multiplayer](#multiplayer).
+- **Fix original bugs.** A switch for new games that corrects [52 bugs of the 1998 game](docs/bug_fixes.md). It is off
+  unless you turn it on.
 - **Runs natively on 64-bit Windows.** No compatibility modes, no virtual machine, no 256-colour desktop tricks.
 - **Modern display sizes.** Windowed or borderless fullscreen, from 640x480 up to 3840x2160.
 - **Your saves are safe.** Saves, settings and the Hall of Fame live in `%APPDATA%\OpenGangsters`, so they survive
@@ -60,30 +85,76 @@ held down, unless they are set as standard function keys in *System Settings > K
   written to.
 - **The original manual on F9.** Press F9 in the game to open the original manual (`Manual.pdf`, included with the
   GOG.com release) from your game folder in your PDF viewer.
-- **Data mods.** Plain-text data files in the game's `Data` folder (for example `Constants.txt`) are read before the
-  shipped `.xtx` files, as the original game does.
+- **Data mods.** A custom game can use a [mod folder](docs/mods_guide.md) with edited data files. As in the original,
+  plain-text files in the game's own `Data` folder (for example `Constants.txt`) are read before the `.xtx` files, and
+  then count for every game.
 - **Cutscenes and soundtrack.** The original Smacker videos and the GOG.com soundtrack play as they did.
 - **Tested.** More than 3,500 automated tests check the rules of the game.
 
+## New Custom Game
+
+On the main menu. Every setting starts at the original's value, so you change only what you like. The
+[guide](docs/custom_game_guide.md) lists them all.
+
+- A new city, or one of the original's own maps.
+- 62 settings, and how many there are of every kind of business.
+- Two to eight gangs, and cities from the original's 40 x 32 blocks up to 51 x 51.
+- Presets such as Sandbox, Gang War and Hard Times. You can save your own and send them to a friend.
+- [Mods](docs/mods_guide.md): folders with edited copies of the original's data files. The original's folder is not
+  touched.
+
+Normal games stay as they were.
+
+## Multiplayer
+
+Two to four people play one city, and the computer runs the empty seats. One player's PC hosts: there is no server to
+rent, and Steam is not needed. Players on Windows, Linux and the Mac can play together. Everybody needs the same version of OpenGangsters and unchanged files of the
+original game.
+
+**Host:** *Multiplayer*, then *Host Game*. Choose the city, the goal and a password if you want one, and press *Start
+Game* when everyone is ready. To play over the internet, press the button under *Internet* in the lobby. *Change* opens
+the settings of [New Custom Game](#new-custom-game) for this match. Windows may ask whether the game may use the
+network. Allow it, or nobody can join.
+
+**Join:**
+
+- In the same house, the game appears by itself on the Multiplayer page.
+- Over the internet, open *Internet Games* and pick a game, or enter the host's invite code.
+- By address, type the host's address. Over the internet, the host must first open UDP port 31998 on his router.
+
+If an internet game cannot be reached, a router is in the way. Mobile networks and some companies' and schools' networks
+do this. Let another player host, or join by address.
+
+**During the match** everyone plans at the same time, and the week starts when all have pressed *Begin the Working Week*
+or the planning time is over. F12 writes to all, F9 to F11 to one player, Ctrl+Q opens the box for leaving. Go Straight
+and Run for Office are not available.
+
+**When something breaks:** a player who loses his connection has two minutes to get back, and his game tries by itself.
+Every player's game saves the match each week, so if the host is gone, any player can open it again under *Saved
+Matches*.
+
+**Privacy.** Nothing is sent until you open the Multiplayer page.
+
+- Players connected to each other can see each other's IP address. The connection is encrypted, but a name proves
+  nothing: play with people you trust.
+- *Internet Games* uses our lobby, a Supabase project. While a game is open it keeps the game's name, city, version,
+  planning time and number of players. To connect two players it passes on their network addresses and deletes them soon
+  after. A public STUN server (Cloudflare or Google) tells each PC its own address.
+- A password is checked by the host's PC. It is never sent to the lobby or saved.
+
 ## Update check
 
-The first time it starts, OpenGangsters asks whether it may check GitHub for new versions. Nothing is sent unless you
-say yes.
+*Check for Updates* on the main menu asks GitHub whether there is a newer version. Nothing is sent until you press it.
 
-If you say yes, the game sends one request to `api.github.com` at most once a day, asking for the latest OpenGangsters
-release. The request carries the game's version (`User-Agent: OpenGangsters/1.4`) and nothing else: no ID, no
-statistics, no cookies. Like any web request, it shows GitHub your IP address. If a newer version is out, a line on the
-main menu says so; click it to open the release page in your browser. The game never downloads or installs anything
-itself.
+Each press sends one request to `api.github.com`, asking for the latest OpenGangsters release. The request carries the
+game's version (`User-Agent: OpenGangsters/1.6`) and nothing else: no ID, no statistics, no cookies. Like any web
+request, it shows GitHub your IP address. If a newer version is out, a line on the main menu says so; click it to open
+the release page in your browser. The game never downloads or installs anything itself.
 
-To change your answer, click the version number at the top left of the main menu. You can also set `UpdateCheck=0`
-(off) or `UpdateCheck=1` (on) in `settings.ini` (in `%APPDATA%\OpenGangsters` on Windows, `~/.local/share/OpenGangsters`
+The game can also check by itself, at most once a day. That is off unless you turn it on, or said yes in an earlier
+version. To change it, click the version number at the top left of the main menu, or set `UpdateCheck=1` (on) or
+`UpdateCheck=0` (off) in `settings.ini` (in `%APPDATA%\OpenGangsters` on Windows, `~/.local/share/OpenGangsters`
 on Linux, `~/Library/Application Support/OpenGangsters` on macOS). On Linux the check uses the system's libcurl when it is installed; without it, nothing is sent.
-
-## Not included
-
-- **Multiplayer.** The Multiplayer Game button is on the main menu but disabled. Single-player campaigns, scenarios and
-  the tutorials all work.
 
 ## Upgrading from OpenGOC
 
@@ -99,12 +170,12 @@ from `%APPDATA%\OpenGOC` to `%APPDATA%\OpenGangsters`.
 **I want to use a different copy of the game.** Run the setup again, or edit `installed.ini` in the OpenGangsters install
 folder and change the `GameRoot=` line.
 
-**Where are my saves?** Press Win+R and type `%APPDATA%\OpenGangsters`.
+**Where are my saves?** On Windows, press Win+R and type `%APPDATA%\OpenGangsters`. On a Mac, choose *Go > Go to Folder* in
+the Finder and type `~/Library/Application Support/OpenGangsters`.
 
 **A game won't start (LOAD FAILED).** The red banner names the data file that could not be read. `log.txt` in the
 saves folder (`%APPDATA%\OpenGangsters` on Windows, `~/.local/share/OpenGangsters` on Linux,
-`~/Library/Application Support/OpenGangsters` on macOS) has the details: the file
-names tried and why each failed. The previous run's log is kept as `log.old.txt`. Include it when you report a problem.
+`~/Library/Application Support/OpenGangsters` on macOS) has the details: the file names tried and why each failed. The previous run's log is kept as `log.old.txt`. Include it when you report a problem.
 
 **F9 says there is no Manual.pdf.** The manual comes with the GOG.com release of the original game. Put `Manual.pdf` in
 the game folder (the one with the `Graphics` folder inside it).
@@ -112,7 +183,7 @@ the game folder (the one with the `Graphics` folder inside it).
 ## Building from source
 
 Requirements: Visual Studio 2022 or later with *Desktop development with C++* (it includes CMake). The first configure
-downloads SDL3 3.4.12 and checks it against a SHA-256 hash.
+downloads SDL3 3.4.12, GameNetworkingSockets 1.6.1 and protobuf 3.21.12 and checks each against a SHA-256 hash.
 
 ```
 cmake -S . -B build -A x64
@@ -129,10 +200,13 @@ files look for them at the `GOC_GAME_ROOT` CMake cache path, and pass without ru
 
 `-DGOC_FETCH_SDL=OFF` with no SDL3 installed builds a headless variant that opens no window (used for tooling).
 
+`-DGOC_MULTIPLAYER=OFF` builds without multiplayer and without its two libraries. With multiplayer, a Linux build
+needs `libssl-dev`, and one on a Mac needs an OpenSSL: `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"`.
+
 ### Building the macOS app
 
 On a Mac with Xcode 16 or later, CMake 3.24 or later and Ninja, `bash installer/package_macos.sh` writes
-`dist/OpenGangsters-<version>-macos.zip` with a universal app.
+`dist/OpenGangsters-<version>-macos.zip` with an app for Apple silicon and Intel. It builds OpenSSL for both first.
 
 ### Building the setup program
 
@@ -152,7 +226,8 @@ The script:
 
 The wizard's pictures are `installer/images/*.bmp`, made from `installer/sidepanel.jpg` and `installer/cornerimage.jpg`
 by `python installer/make_wizard_images.py` (needs Pillow). Re-run it after changing either picture. The setup and
-shortcut icon `installer/icon.ico` and the macOS icon `installer/icon.icns` are made from `installer/icon.jpg` by `python installer/make_icon.py`.
+shortcut icon `installer/icon.ico` and the macOS icon `installer/icon.icns` are made from `installer/icon.jpg` by
+`python installer/make_icon.py`.
 
 ## Source layout
 
@@ -172,7 +247,8 @@ shortcut icon `installer/icon.ico` and the macOS icon `installer/icon.icns` are 
 
 OpenGangsters by KeenAsGreen.
 
-OpenGangsters uses SDL3 (zlib licence), libsmacker (LGPL 2.1 or later) and dr_mp3 (public domain). See
+OpenGangsters uses SDL3 (zlib licence), GameNetworkingSockets and protobuf (BSD licence), OpenSSL (Apache licence 2.0, in the Mac app), libsmacker (LGPL 2.1 or later)
+and dr_mp3 (public domain). See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 *Gangsters: Organised Crime* was made by Hothouse Creations and published by Eidos Interactive in 1998. The game and its

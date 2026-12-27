@@ -31,6 +31,7 @@ public:
     std::size_t size() const { return frames_.size(); }
     const Sprite& operator[](std::size_t i) const { return frames_[i]; }
     const std::vector<Sprite>& frames() const { return frames_; }
+    void append(Sprite s) { frames_.push_back(std::move(s)); }
 
 private:
     std::vector<Sprite> frames_;

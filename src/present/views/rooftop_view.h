@@ -66,6 +66,7 @@
 #include "core/map/city_grid.h"
 #include "core/sim/gang.h"
 #include "data/xtx/xtx_tables.h"
+#include "present/views/gang_text.h"
 #include "present/views/iso_view.h"
 #include "present/views/poi_icons.h"
 
@@ -187,6 +188,9 @@ public:
                                               0x07, 0xF7, 0x03, 0x03};
     // The gang colour LUT {BC,08,7B,D1} (@00756FF0) by colour row.
     static constexpr std::uint8_t kGangLut[4] = {0xBC, 0x08, 0x7B, 0xD1};
+    static goc::assets::Rgba border_colour(const goc::assets::Palette& pal, int row) {
+        return row < kGangs ? pal[kGangLut[row]] : gang_map_colour_row(row);
+    }
     static constexpr std::uint8_t kFlashColour = 177;      // base ctor this[55]
     static constexpr std::uint8_t kFootprintColour = 188;  // 0x756FE0 tail
 

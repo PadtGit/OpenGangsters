@@ -19,6 +19,7 @@
 
 #include "core/economy/gang_finance.h"
 #include "core/map/city_grid.h"
+#include "core/move/traffic_mover.h"
 #include "core/orders/order_system.h"
 #include "core/sim/world.h"
 #include "data/codec/dat_codec.h"
@@ -258,6 +259,61 @@ GOC_TEST(exporttruck_a_tie_costs_one_draw_a_good) {
     const std::uint64_t s1 = w->debug_rng_state();
     w->debug_export_week_start(0, tie->fine_col, tie->fine_row);
     EXPECT(w->debug_rng_state() != s1);
+}
+
+// For the goods vans: no lane cell is free (every one claimed), so 0x6161E0's search runs out.
+// Retail puts the van down where the search stopped. With Fix original bugs on it stays off the map until
+// there is room, and then waits near its warehouse as it always does.
+GOC_TEST(fixes_van_with_no_free_space_stays_off_the_map) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    for (const bool fixes : {false, true}) {
+        auto w = scene("Scene1");
+        EXPECT(w.has_value());
+        if (!w || !w->grid()) return;
+        w->set_fix_original_bugs(fixes);
+        w->debug_run_ticks(1);
+        int g = 0;
+        for (std::size_t i = 0; i < w->gangs().size(); ++i)
+            if (w->gangs()[i].human) g = static_cast<int>(i);
+        auto* grid = const_cast<CityGrid*>(w->grid());
+        Cell* wh = nullptr;
+        for (Cell& c : grid->cells_mutable())
+            if (c.type == 6) { wh = &c; break; }
+        EXPECT(wh != nullptr);
+        if (!wh) return;
+        wh->biz_stock_liquor = 200;
+        auto& gd = const_cast<GangDef&>(w->gangs()[static_cast<std::size_t>(g)]);
+        gd.depot.contracts.clear();
+        w->debug_export_week_start(static_cast<std::size_t>(g), wh->fine_col, wh->fine_row);
+        EXPECT_EQ(gd.depot.contracts.size(), std::size_t{1});
+        if (gd.depot.contracts.size() != 1) return;
+        const std::size_t van = gd.depot.contracts[0].truck1 - 1;
+        auto& all = const_cast<EntityStore&>(w->entities()).all_mutable();
+        all[van].fine_col = all[van].fine_row = 0xFFFF;   // a new van (0x605EB0) is not placed yet
+        auto& cw = w->traffic_mutable().retail_mover_world_mutable()->claims_mutable();
+        const std::vector<std::uint32_t> before = cw;
+        for (std::uint32_t& c : cw) c |= 0x80u;
+        w->debug_ledger_flush(static_cast<std::size_t>(g));
+        const auto away = [&] {
+            return std::max(std::abs(int(all[van].fine_col) - int(wh->fine_col)),
+                            std::abs(int(all[van].fine_row) - int(wh->fine_row)));
+        };
+        std::printf("  fixes %d: van at (%u, %u), %d squares from its warehouse\n", fixes ? 1 : 0,
+                    all[van].fine_col, all[van].fine_row, away());
+        EXPECT_EQ(all[van].fine_col != 0xFFFF, !fixes);
+        w->debug_run_ticks(100);
+        EXPECT_EQ(all[van].fine_col != 0xFFFF, !fixes);   // still no room
+        cw = before;
+        w->debug_run_ticks(100);
+        std::printf("  with room again: (%u, %u), %d squares from its warehouse\n", all[van].fine_col,
+                    all[van].fine_row, away());
+        EXPECT(all[van].fine_col != 0xFFFF);
+        if (!fixes) continue;
+        EXPECT(away() <= 6);
+        EXPECT_EQ(static_cast<int>(gd.depot.contracts.size()), 1);
+        const goc::core::VehicleMoverState* m = w->traffic_mutable().truck_mover(van);
+        EXPECT(m && !m->nodes.empty() && m->nodes.front().kind == 2 && m->errand_tag == 4);   // waiting
+    }
 }
 
 // The Export order drives the truck waiting at its warehouse to the item's `to` and unloads it

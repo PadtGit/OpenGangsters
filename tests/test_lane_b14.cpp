@@ -103,8 +103,8 @@ GOC_TEST(regrade17_top_six_rebuild_0x5C4C20) {
         p[i].raw_tag = 28;
         p[i].type_index = 31;
     }
-    std::array<goc::core::GangSpecials, 4> sp{};
-    for (auto& s : sp) s.present = true;
+    goc::PerGang<goc::core::GangSpecials> sp{};
+    for (int g = 0; g < 4; ++g) sp[static_cast<std::size_t>(g)].present = true;
     sp[0].accountant1 = 2;
     const auto t = goc::core::top_six_rebuild(p, sp);
     EXPECT_EQ(t.count, 3u);

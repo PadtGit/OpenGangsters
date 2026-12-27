@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
 
@@ -22,11 +23,11 @@ namespace goc::core {
 // The person walk keeps the rooftop rule (on the master cell, not aboard, not in custody)
 // until the chain model replaces it; the test reads a count, so chain order is moot.
 inline int lot_security(const Cell& m, const std::vector<Entity>* entities,
-                        const std::array<std::vector<std::uint32_t>, 4>* recruit_lists) {
+                        const PerGang<std::vector<std::uint32_t>>* recruit_lists) {
     int owner = 15;
-    if (m.racket_gang >= 0 && m.racket_gang <= 3)
+    if (m.racket_gang >= 0 && m.racket_gang < kMaxGangs)
         owner = m.racket_gang;
-    else if (m.runner_gang >= 0 && m.runner_gang <= 3)
+    else if (m.runner_gang >= 0 && m.runner_gang < kMaxGangs)
         owner = m.runner_gang;
     int n = 0;
     if (entities)
@@ -39,11 +40,11 @@ inline int lot_security(const Cell& m, const std::vector<Entity>* entities,
                 if (owner == 15) ++n;
             } else if (t >= 0x1C && t <= 0x1F) {
                 int faction = 15;
-                if (e.gang >= 0 && e.gang <= 3) {
+                if (e.gang >= 0 && e.gang < kMaxGangs) {
                     faction = e.gang;
                 } else if (recruit_lists) {
                     const auto i1 = static_cast<std::uint32_t>(i + 1);
-                    for (int k = 0; k < 4; ++k) {
+                    for (int k = 0; k < kMaxGangs; ++k) {
                         const auto& l = (*recruit_lists)[static_cast<std::size_t>(k)];
                         if (std::find(l.begin(), l.end(), i1) != l.end()) {
                             faction = k;

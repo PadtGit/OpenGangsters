@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/sim/sim_log.h"
 
 namespace goc::core {
@@ -142,10 +143,9 @@ struct GangDef {
     // ---- strategic-AI diplomacy state --------
     // hostility toward gang i (gang+0x18+i, floor 106 for rivals), the
     // last-week snapshot (+0x81E), and the current stance (+0x4BB).
-    std::array<std::uint8_t, 4> hostility{128, 128, 128, 128};
-    std::array<std::uint8_t, 4> hostility_snapshot{128, 128, 128, 128};
-    std::array<std::uint8_t, 4> stance{kStanceCeaseFire, kStanceCeaseFire,
-                                       kStanceCeaseFire, kStanceCeaseFire};
+    PerGang<std::uint8_t> hostility = per_gang<std::uint8_t>(128);
+    PerGang<std::uint8_t> hostility_snapshot = per_gang<std::uint8_t>(128);
+    PerGang<std::uint8_t> stance = per_gang<std::uint8_t>(kStanceCeaseFire);
     // The PENDING stance row (+0x4BF) — what 0x6DDE60 commits into
     // the live row (+0x4BB <- +0x4BF, aggr from the stance). Written only by
     // the setup (the scenario's authored war[1] word / citygen's 0x6CBE10
@@ -153,8 +153,7 @@ struct GangDef {
     // which the recode applies to the live byte directly so an AI
     // gang's pending row never changes after setup. NOT serialized: every
     // load path re-derives it (scenario re-parse / generated re-roll).
-    std::array<std::uint8_t, 4> pending_stance{
-        kStanceCeaseFire, kStanceCeaseFire, kStanceCeaseFire, kStanceCeaseFire};
+    PerGang<std::uint8_t> pending_stance = per_gang<std::uint8_t>(kStanceCeaseFire);
     // Rolling hostility-EVENT window (gang+0x52C u8[4 weeks][4 rivals];
     // ): the weekly AI think
     // re-adds ALL FOUR window weeks into the live hostility (floor 106
@@ -167,7 +166,7 @@ struct GangDef {
     // writer; the old +16 echo was invented and is gone. Serialized
     // in GOCS v14 (a v14..v51 save may still carry echo bytes from the
     // retired feed — they fold out within 4 weeks).
-    std::array<std::array<std::uint8_t, 4>, 4> hostility_window{};
+    std::array<PerGang<std::uint8_t>, 4> hostility_window{};
     // Week the gang was eliminated (0 = still standing) — the
     // digest tombstone row. Serialized with `active` in the GOCS v15
     // tombstone tail (scene-rebuilding load topologies otherwise
@@ -181,10 +180,10 @@ struct GangDef {
     // Perceived rival power (+0x594; stop-them-winning inputs). Serialized
     // in GOCS v14 with the window (recomputed by each weekly think anyway —
     // carried so the whole strategic-AI input block rides the save).
-    std::array<std::int64_t, 4> perceived_power{};
+    PerGang<std::int64_t> perceived_power{};
     // Per-stance aggression value (+0x4C7+i): the tactical
     // layer's crew-size input, {0:2, 1:7, 2:12, 3:17, 4:22} by stance.
-    std::array<std::uint8_t, 4> stance_aggr{2, 2, 2, 2};
+    PerGang<std::uint8_t> stance_aggr = per_gang<std::uint8_t>(2);
     // Failed-order-kind bitmask (+0x828): set when a planned
     // order could not be staffed (meeting crew prune); consumed by the
     // weekly recruiting skill-target pass, then cleared.
@@ -251,6 +250,11 @@ struct GangDef {
     std::int8_t hq_sub_x = 48, hq_sub_y = 48;
 };
 
+// What one gang of a custom game has on the first day.
+struct GangStart {
+    int cash = 0, hoods = 0, businesses = 0, cars = 0;
+};
+
 // Scenario victory objective (section-25 40-byte blob → city+0x25A8;).
 // +24/+28/+32 feed only the sandbox
 // new-game path; economy_strength is applied only there too (the scenario
@@ -283,6 +287,10 @@ struct VictoryInfo {
     // start).
     int starting_revolvers = -1;
     int starting_dynamite = -1;
+    // A custom game's gangs may start unequal: one entry per gang, in place of the common values
+    // above. Empty in every other game. Not saved: the generator sets it.
+    std::vector<GangStart> starts;
+    const GangStart* start_of(std::size_t g) const { return g < starts.size() ? &starts[g] : nullptr; }
     std::string briefing;      // optional embedded string -> city[8630]
     bool has_briefing = false; // The flag byte was set (a flagged empty string is non-null)
 };
@@ -297,6 +305,7 @@ enum class Outcome : std::uint8_t {
     WinTerritory = 6, WinPower = 7,
     LoseKilled = 8, LoseBankrupt = 9, LosePrison = 10, LoseChair = 11,
     LoseElection = 12, LoseMoney = 13, LoseTerritory = 14, LosePower = 15,
+    LoseGaveUp = 16,   // (recode): left a multiplayer match; no reel
 };
 
 inline bool outcome_is_win(Outcome o) {
@@ -381,7 +390,7 @@ inline constexpr std::uint8_t kGangCtorProfiles[24][7] = {
 // fixed w/i order above is therefore part of the contract.
 inline void gang_fold_hostility_window(GangDef& me, std::size_t g) {
     for (int w = 0; w < 4; ++w) {
-        for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < kMaxGangs; ++i) {
             if (i == g) continue;
             const int add = me.hostility_window[static_cast<std::size_t>(w)][i];
             int h = static_cast<int>(me.hostility[i]) + add;
@@ -424,7 +433,7 @@ inline int task25_power_bump(std::int64_t theirs, std::int64_t mine,
 inline void gang_hostility_direct(std::vector<GangDef>& gangs, int victim_gang,
                                   int perp_gang, int delta,
                                   const char* cause) {
-    if (victim_gang < 0 || victim_gang > 3 || perp_gang < 0 || perp_gang > 3)
+    if (victim_gang < 0 || victim_gang >= kMaxGangs || perp_gang < 0 || perp_gang >= kMaxGangs)
         return;
     if (victim_gang == perp_gang || delta <= 0) return;
     const auto v = static_cast<std::size_t>(victim_gang);
@@ -447,7 +456,7 @@ inline void gang_hostility_direct(std::vector<GangDef>& gangs, int victim_gang,
 inline void gang_hostility_raw_add(std::vector<GangDef>& gangs,
                                    int victim_gang, int perp_gang, int delta,
                                    const char* cause) {
-    if (victim_gang < 0 || victim_gang > 3 || perp_gang < 0 || perp_gang > 3)
+    if (victim_gang < 0 || victim_gang >= kMaxGangs || perp_gang < 0 || perp_gang >= kMaxGangs)
         return;
     if (victim_gang == perp_gang) return;
     const auto v = static_cast<std::size_t>(victim_gang);

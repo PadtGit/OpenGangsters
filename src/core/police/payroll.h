@@ -66,14 +66,20 @@ void person_set_fear(Entity& p, int g, int value);
 // 0x5A2BB0: fear[g] += the int16 delta, clamped 0..255 (consumers).
 void person_add_fear(Entity& p, int g, int delta);
 
+// The two bits a gang has in the byte: paid by it, and investigating it. The original's four gangs keep its layout
+// (paid bits 0-3, investigating bits 4-7); a custom game's further gangs use the second byte the same way.
+constexpr unsigned payroll_bit(int g) { return g < kGangs ? 1u << g : 0x100u << (g - kGangs); }
+constexpr unsigned payroll_watch_bit(int g) { return payroll_bit(g) << 4; }
+inline constexpr unsigned kPayrollPaidBits = 0x0F0F;
+
 // Police +0x90 flag A accessors (0x51B2C0 get / 0x51B320 set / 0x51B390 clear).
 inline bool on_payroll_of(const Entity& officer, int g) {
-    return g >= 0 && g < 4 && (officer.payroll_flags & (1u << g)) != 0;
+    return g >= 0 && g < kMaxGangs && (officer.payroll_flags & payroll_bit(g)) != 0;
 }
 
 // 0x760690 L30/40 -> 0x51B610. Test the occupant before resolving +0x88.
 inline bool police_offer_blocked(const Entity& p, int g) {
-    return g >= 0 && g < 4 && (p.police_offer_mask & (1u << g)) != 0;
+    return g >= 0 && g < kMaxGangs && (p.police_offer_mask & (1u << g)) != 0;
 }
 
 // vt+0x104: a direct offer to a constable marks him BEFORE forwarding to

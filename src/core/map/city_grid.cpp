@@ -441,7 +441,7 @@ CityGrid CityGrid::from_generated(std::uint32_t w, std::uint32_t h,
     g.cells_ = std::move(cells);
     const std::size_t blocks = static_cast<std::size_t>(w) * h;
     g.block_claims_.assign(blocks, {});
-    g.block_prot_.assign(blocks, {2, 2, 2, 2});
+    g.block_prot_.assign(blocks, per_gang<std::uint8_t>(2));
     g.block_zone_ = std::move(block_zones);
     g.block_zone_.resize(blocks, 58);
     g.block_min_lv_.assign(blocks, 0);

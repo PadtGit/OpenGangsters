@@ -54,6 +54,8 @@ public:
         kCivilianHostilityBase = 39,   // (20)
         kHoodHostilityRange = 42,      // dword_902830 (256)
         kHoodHostilityBase = 43,       // dword_902B44 (0)
+        kPoliceHostilityRange = 44,    // POLICE_HOSTILITY_RANGE (256): constables and agents
+        kPoliceHostilityBase = 45,     // POLICE_HOSTILITY_BASE (0)
         kJudgeFearRange = 28,          // dword_902AB4 (128): 0x4870E0
         kJudgeFearBase = 29,           // dword_902ABC (0)
         kJudgeHostilityRange = 54,     // dword_9028C0 (128): 0x4870E0
@@ -121,6 +123,10 @@ public:
     // original's failed-read contract writes 0 — callers pass the stock value).
     std::int32_t at(std::size_t i, std::int32_t fallback = 0) const {
         return i < values_.size() ? values_[i] : fallback;
+    }
+    // For a custom game's own copy. A value the file did not have stays the callers' stock value.
+    void set(std::size_t i, std::int32_t v) {
+        if (i < values_.size()) values_[i] = v;
     }
 
 private:

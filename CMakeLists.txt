@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(OpenGangsters
-    VERSION 1.4
+    VERSION 1.6
     DESCRIPTION "Faithful C++/x64 reimplementation of Gangsters: Organised Crime"
     LANGUAGES C CXX)   # C: the vendored libsmacker decoder
 
@@ -30,6 +30,10 @@ endif()
 
 option(GOC_BUILD_TESTS "Build the test suite" ON)
 option(GOC_FETCH_SDL "Fetch SDL3 via FetchContent if not found" ON)
+# Off: no network library is fetched or linked, and the game has no multiplayer.
+# macOS has no OpenSSL of its own: name one with OPENSSL_ROOT_DIR (Homebrew's openssl@3 does for this Mac's
+# processor; installer/package_macos.sh builds one for both).
+option(GOC_MULTIPLAYER "Build multiplayer (fetches GameNetworkingSockets and protobuf)" ON)
 # Release packaging: link the MSVC runtime statically so the shipped exe
 # needs no Visual C++ redistributable (the setup build turns this on).
 option(GOC_STATIC_CRT "Link the MSVC C/C++ runtime statically" OFF)
@@ -39,7 +43,7 @@ endif()
 # Release packaging: drop the build machine's folders from __FILE__ (the
 # assert / error strings libsmacker and SDL compile in), so the shipped
 # binaries carry no local paths. Set before the SDL fetch so SDL gets it too.
-option(GOC_TRIM_PATHS "Strip the source / build folder prefix from __FILE__ (MSVC)" OFF)
+option(GOC_TRIM_PATHS "Strip the source / build folder prefix from __FILE__ (MSVC; elsewhere the network libraries' only)" OFF)
 # Release packaging: build OpenGangsters.exe as a windowed program, so no
 # console window opens beside the game (the setup build turns this on; dev
 # builds keep the console the tools read).

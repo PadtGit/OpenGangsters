@@ -1,5 +1,6 @@
 // wiring: see traffic_mover.h.
 #include "core/move/traffic_mover.h"
+#include "core/move/rail.h"
 
 #include <algorithm>
 
@@ -217,9 +218,18 @@ void TrafficMoverWorld::select_car(TrafficSystem& ts, EntityStore& es, IRng& rng
     type_ = &type_of(e0);
 }
 
-void TrafficMoverWorld::tick(TrafficSystem& ts, EntityStore& es, IRng& rng, int scale) {
+void TrafficMoverWorld::tick(TrafficSystem& ts, EntityStore& es, IRng& rng, int scale, RailSystem* trams) {
     scale_ = scale;
-    for (const std::uint32_t k32 : ts.step_order_) step_car(ts, es, rng, k32);
+    // 0x663EF0. On the shared stream the tram list sits
+    // between the gang/police lists and the ambient vans and cars.
+    for (const std::uint32_t k : ts.step_order_) {
+        if (trams && k < ts.cars_.size() && !ts.cars_[k].listed()) {
+            trams->step_trams(es, *ts.grid_, scale, &rng);
+            trams = nullptr;
+        }
+        step_car(ts, es, rng, k);
+    }
+    if (trams) trams->step_trams(es, *ts.grid_, scale, &rng);
     body_ = nullptr;
 }
 
@@ -380,9 +390,9 @@ void TrafficMoverWorld::reseat_615B90(TrafficSystem& ts, EntityStore& es, IRng& 
 
 // Round 21: the van's vt+0x30 (060/00605FE0.txt -> 061/00610F50.txt) on car `k`, a van not on the
 // map (0x41DB30's new 0x605EB0). @ = 0x610F50's pseudocode lines.
-void TrafficMoverWorld::place_610F50(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k,
+bool TrafficMoverWorld::place_610F50(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k,
                                      const MoverPos6& at) {
-    if (k >= ts.cars_.size() || ts.cars_[k].entity_index >= es.all().size()) return;
+    if (k >= ts.cars_.size() || ts.cars_[k].entity_index >= es.all().size()) return false;
     select_car(ts, es, rng, k);
     TrafficSystem::Car& car = ts.cars_[k];
     Entity& e = es.all_mutable()[car.entity_index];
@@ -392,7 +402,10 @@ void TrafficMoverWorld::place_610F50(TrafficSystem& ts, EntityStore& es, IRng& r
     // L45: 0x408D2D = 0x6161E0(a2, &v33, &v31, 1); the return is not read (v33 is written either way).
     MoverPos6 seat = at;
     bool v31 = false;
-    (void)resolve_6161E0(at, seat, v31, 1);
+    if (!resolve_6161E0(at, seat, v31, 1) && ts.fix_original_bugs()) {
+        body_ = nullptr;
+        return false;
+    }
     // the seat's code (+0x29) sets +0x158 bits 3-6, the heading +0x4A and v33's subs; any
     // other code keeps them. GUARD: retail reads the cell unchecked (0x402851 off the map is null).
     const Cell* c = cell_at(static_cast<std::int16_t>(seat.col), static_cast<std::int16_t>(seat.row));
@@ -470,6 +483,7 @@ void TrafficMoverWorld::place_610F50(TrafficSystem& ts, EntityStore& es, IRng& r
     car.dest_row = m.target.row;
     car.stop_bit = (m.flags60 & 0x80u) != 0;
     body_ = nullptr;
+    return true;
 }
 
 // Round 21: 0x618A20 (061/00618A20.txt; thunk 0x4082DD, called by 0x41FA80 per ledger item).
@@ -481,7 +495,7 @@ void TrafficMoverWorld::send_618A20(TrafficSystem& ts, EntityStore& es, IRng& rn
     {
         const Entity& e0 = es.all()[ts.cars_[k].entity_index];
         if (e0.fine_col == 0xFFFF && e0.fine_row == 0xFFFF) {
-            place_610F50(ts, es, rng, k, from);
+            if (!place_610F50(ts, es, rng, k, from)) return;
         } else {
             select_car(ts, es, rng, k);
             MoverPos6 v17;
@@ -943,7 +957,8 @@ const Cell* TrafficMoverWorld::cell_at(int col, int row) const {
 // The kind-2 arm at 0x6162A5 (0x5F2670 on a kind-2 node) is dead code: the walk above it stops
 // only on a kind-0 node.
 bool TrafficMoverWorld::resolve_6161E0(const MoverPos6& from, MoverPos6& out, bool& flag, int a5) {
-    constexpr int kWalkW = 200, kWalkH = 320;   // city[180] / city[181]
+    // city[180] / city[181]; a custom game's wider city is walked to its edge.
+    const int kWalkW = std::max(200, static_cast<int>(fw_)), kWalkH = 320;
     VehicleMoverState& m = mv();
     std::vector<MoverNode>& list = m.nodes;
     const MoverPos6 car = body_ ? body_->pos : pos_of(es_->all()[ts_->cars_[cur_].entity_index]);

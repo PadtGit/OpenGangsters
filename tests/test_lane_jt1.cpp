@@ -181,8 +181,8 @@ GOC_TEST(jt1_constable_remembers_wanted_man_in_sight) {
     EXPECT_EQ(w->debug_police_look_pick(cop), 0u);
     all[man].arrested = false;
     // The constable on the man's gang's payroll (+0x90 bit g): not kept.
-    const std::uint8_t pf = all[cop].payroll_flags;
-    all[cop].payroll_flags = static_cast<std::uint8_t>(pf | (1u << hg));
+    const auto pf = all[cop].payroll_flags;
+    all[cop].payroll_flags = static_cast<decltype(all[cop].payroll_flags)>(pf | (1u << hg));
     reset();
     EXPECT_EQ(w->debug_police_look_pick(cop), 0u);
     all[cop].payroll_flags = pf;

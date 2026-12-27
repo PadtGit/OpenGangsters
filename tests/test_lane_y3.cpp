@@ -110,7 +110,7 @@ GOC_TEST(y3_nibble_setter_caps_at_four) {
     Cell c;
     goc::core::set_gang_nibble(c, 1, 7);
     goc::core::set_gang_nibble(c, 3, 2);
-    goc::core::set_gang_nibble(c, 5, 3);
+    goc::core::set_gang_nibble(c, goc::kMaxGangs, 3);
     EXPECT_EQ(goc::core::gang_nibble(c, 0), 0);
     EXPECT_EQ(goc::core::gang_nibble(c, 1), 4);
     EXPECT_EQ(goc::core::gang_nibble(c, 2), 0);

@@ -164,7 +164,8 @@ public:
     static int footprint_w(int client_w, bool street);
     static int footprint_h(int client_h, bool street);
     // The lowborders frame of an off-map block (-1 = black fill).
-    static int border_frame(int col, int row);
+    // `bw` x `bh`: a custom game's bigger city moves the ring out to its own edge.
+    static int border_frame(int col, int row, int bw = kRingCols, int bh = kRingRows);
     // 0x4EC3D0: the click label of a block zone (block+0x64); "" = none.
     static const char* zone_label(std::uint32_t zone);
     // The HQ-marker frame of block (bc, br) for the local gang (-1 = none),

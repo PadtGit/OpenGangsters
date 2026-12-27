@@ -58,7 +58,9 @@ RoadVertexAssign road_vertex_assign(int x, int y, const std::array<int, 4>& ave_
     }
     RoadVertexAssign a;
     a.code = static_cast<std::uint32_t>(code);
-    a.index = static_cast<std::uint32_t>((vc + stride * vr) & 0x7FF);   // LOWORD(..) << 5 & 0xFFE0
+    // LOWORD(..) << 5 & 0xFFE0 keeps 11 bits, enough for the original's 1353 junctions. A custom game's
+    // city has up to 2704, so one more bit is kept; the smaller numbers are not changed by it.
+    a.index = static_cast<std::uint32_t>((vc + stride * vr) & 0xFFF);
     const bool right = 5 * w - 1 <= x;    // 0x404CEB -> 0x664E10 = city[178]
     const bool bottom = 5 * h - 1 <= y;   // city[179]
     if (on_x) {

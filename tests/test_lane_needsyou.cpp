@@ -162,7 +162,7 @@ GOC_TEST(needsyou_w51_188b_returned_gang_skips_the_finance_core) {
     goc::core::EntityStore em = w->entities();
     goc::core::EntityStore ep = w->entities();
     goc::core::PoliticsState pm, pp;
-    std::array<bool, 4> mask{};
+    goc::PerGang<bool> mask{};
     mask[h] = true;
     goc::core::weekly_finance_pass(masked, em, nullptr, &pm, nullptr, nullptr, 0, 4, &mask);
     goc::core::weekly_finance_pass(plain, ep, nullptr, &pp, nullptr, nullptr, 0, 4, nullptr);

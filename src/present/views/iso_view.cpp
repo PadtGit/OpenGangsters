@@ -23,6 +23,7 @@
 #include "core/fire/fire_system.h"   // core::Projectile
 #include "core/move/vehicle_aux.h"   // 9d
 #include "data/xtx/actions_table.h"
+#include "present/views/gang_art.h"
 
 namespace goc::present {
 using goc::assets::Rgba;
@@ -1457,10 +1458,34 @@ void IsoView::draw_marker(Framebuffer& fb, const Camera& cam, std::size_t didx,
         draw_prop_sprite(fb, cam, idx, ax, ay);
 }
 
+void IsoView::draw_gang_marker(Framebuffer& fb, const Camera& cam, std::size_t first, int row, std::size_t pidx,
+                               int ax, int ay) const {
+    if (row < kGangs) return draw_marker(fb, cam, first + static_cast<std::size_t>(row), pidx, ax, ay);
+    // The original has no ring for a fifth gang: the red one in its colour.
+    constexpr int kMarkerType = 33;
+    if (!furniture_ || !furniture_->valid_type(kMarkerType)) return;
+    const auto& details = furniture_->type(kMarkerType).details;
+    if (first + 2 >= details.size()) return;
+    const goc::assets::FurnitureDetail& red = details[first];
+    const goc::assets::FurnitureDetail& blue = details[first + 2];
+    if (red.empty() || blue.empty() || pidx >= red[0].parts.size() || pidx >= blue[0].parts.size()) return;
+    const auto& a = red[0].parts[pidx];
+    const auto& b = blue[0].parts[pidx];
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        if (!furniture_->valid_sprite(a[i]) || !furniture_->valid_sprite(b[i])) continue;
+        const auto [it, fresh] = gang_markers_.try_emplace(static_cast<std::uint32_t>(row) << 16 | a[i]);
+        if (fresh) {
+            it->second = furniture_->sprite(a[i]).tile;
+            it->second.pixels = in_gang_colour(it->second.pixels, furniture_->sprite(b[i]).tile.pixels, row);
+        }
+        draw_prop_sprite(fb, cam, a[i], ax, ay, &it->second);
+    }
+}
+
 // Sprite blit placement (sub_5CBB00): the anchor is the bottom-centre of the
 // wsel x ybase composite box; slice top-left = (X + xoff - (sel>>1), Y + yoff - ybase).
 void IsoView::draw_prop_sprite(Framebuffer& fb, const Camera& cam, std::size_t sprite_idx,
-                               int anchor_x, int anchor_y) const {
+                               int anchor_x, int anchor_y, const goc::assets::Tile* art) const {
     if (!furniture_->valid_sprite(static_cast<int>(sprite_idx))) return;
     const goc::assets::FurnitureSprite& s = furniture_->sprite(sprite_idx);
     if (s.tile.w <= 0 || s.tile.h <= 0) return;
@@ -1470,7 +1495,7 @@ void IsoView::draw_prop_sprite(Framebuffer& fb, const Camera& cam, std::size_t s
     float fx, fy;
     cam.world_to_screen(static_cast<float>(ix), static_cast<float>(iy),
                         static_cast<float>(fb.w), static_cast<float>(fb.h), fx, fy);
-    fb.blit_scaled(s.tile, fx, fy, cam.zoom());
+    fb.blit_scaled(art ? *art : s.tile, fx, fy, cam.zoom());
 }
 
 // (item 1): the cut-away wedge, integer for integer as retail builds
@@ -1825,9 +1850,9 @@ bool IsoView::draw_person(Framebuffer& fb, const Camera& cam,
         const bool law = e.raw_tag >= 17 && e.raw_tag <= 20;
         // 0x5C8F80: kinds 0x1A..0x1F return when the life state is not 0, so a
         // dead (or burning) gang man draws no ring, guard hand or incident marker.
-        if (!law && e.gang >= 0 && e.gang <= 3 && e.alive) {
+        if (!law && is_gang(e.gang) && e.alive) {
             // D[map+0x214[gang]] (0x5C8F80 @L1427).
-            const std::size_t p = static_cast<std::size_t>(poi::row_of(gang_rows_, e.gang));
+            const int p = poi::row_of(gang_rows_, e.gang);
             if (e.gang == local_gang_) {
                 // The incident marker takes precedence over
                 // the D[11] guard / stand hand (an else-if, @).
@@ -1837,15 +1862,15 @@ bool IsoView::draw_person(Framebuffer& fb, const Camera& cam,
                                             guard_ids_.end(), e.id))
                     draw_marker(fb, cam, 11, 0, ax, ay);
                 if (is_selected(e.id))
-                    draw_marker(fb, cam, p + 6, pulse_part(e.id), ax, ay);
+                    draw_gang_marker(fb, cam, 6, p, pulse_part(e.id), ax, ay);
                 else
-                    draw_marker(fb, cam, p, 0, ax, ay);
+                    draw_gang_marker(fb, cam, 0, p, 0, ax, ay);
             } else if (seen_by_local(e)) {
                 // 0x5C8F80 L1528 - a rival unit rings while its
                 // visible-to-me byte +0x5C+local (Entity::seen_cooldown,
                 // 166 when one of my men slots him, -1 per person tick;
                 // the street look) is non-zero.
-                draw_marker(fb, cam, p, 0, ax, ay);
+                draw_gang_marker(fb, cam, 0, p, 0, ax, ay);
             }
         }
         if (e.raw_tag == 19 || e.raw_tag == 20)
@@ -1946,19 +1971,19 @@ bool IsoView::draw_vehicle(Framebuffer& fb, const Camera& cam,
         e.driver_index1 > 0 &&
         static_cast<std::size_t>(e.driver_index1) <= entities_->size()) {
         const goc::core::Entity& drv = entities_->all()[e.driver_index1 - 1];
-        if (drv.gang >= 0 && drv.gang <= 3) {
+        if (is_gang(drv.gang)) {
             // D[map+0x214[gang] + 12] (0x5C8F80 @L973).
-            const std::size_t p = static_cast<std::size_t>(poi::row_of(gang_rows_, drv.gang));
+            const int p = poi::row_of(gang_rows_, drv.gang);
             const bool sel = is_selected(e.id) || is_selected(drv.id);
             if (drv.gang == local_gang_) {
                 if (sel)
-                    draw_marker(fb, cam, p + 16, pulse_part(e.id), ax, ay);
+                    draw_gang_marker(fb, cam, 16, p, pulse_part(e.id), ax, ay);
                 else
-                    draw_marker(fb, cam, p + 12, 0, ax, ay);
+                    draw_gang_marker(fb, cam, 12, p, 0, ax, ay);
             } else if (seen_by_local(drv)) {
                 // 0x5C8F80 L1209 - a rival car rings while its
                 // occupant's visible-to-me byte +0x5C+local is non-zero.
-                draw_marker(fb, cam, p + 12, 0, ax, ay);
+                draw_gang_marker(fb, cam, 12, p, 0, ax, ay);
             }
         }
     }

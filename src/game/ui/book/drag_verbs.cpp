@@ -42,7 +42,7 @@ void DragVerbs::drag_promote_member(std::size_t ent_idx) const {
     // the dialog asks for "an extra $%i each week" with q - d. The apply
     // (World::promote_member, 0x67DC90) re-quotes, so q rides the command for
     // the log only.
-    const int quote = core::wage_quote_for_class(e, 31);
+    const int quote = core::wage_quote_for_class(e, 31, world.wage_percent());
     const int demand = static_cast<std::int16_t>(e.wage_demand);
     const auto commit = [this_idx = ent_idx, quote, &cmd = cmd]() {
         if (!cmd.promote({static_cast<std::uint32_t>(this_idx), quote}).ok)

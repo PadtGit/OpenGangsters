@@ -91,10 +91,9 @@ namespace goc::core {
 // city+0x86E8 (12000 sim-ms) — the per-team order-time budget
 // GroupTime and 0x5679E0 compare against; a GoTo takes all of it.
 inline constexpr int kGroupTimeBudget = 12000;
-// dword_7C4750 / dword_7C4754 (0x450F80): the bin grid's slots per
-// person row and the slot length in sim-ms.
+// dword_7C4750 (0x450F80): the bin grid's slots per person row. A slot lasts the week over
+// this, 500 sim-ms (dword_7C4754).
 inline constexpr int kGroupTimeSlots = 24;
-inline constexpr int kGroupTimeSlotMs = kGroupTimeBudget / kGroupTimeSlots;
 
 // The shared list quicksort (moved here from group_time.cpp for the AI's
 // team binding).
@@ -168,6 +167,13 @@ struct OrderTimeEnv {
     // a type-0 cell with +0x28 bit 0, shape != 54 and a walkable city+0x1220
     // quadrant row. Unset = no cell passes (the snap keeps its input).
     std::function<bool(int, int)> walkable;
+    // Resolve compound parts before counting visits to a block (0x568080).
+    std::function<bool(int, int)> is_anchor;
+    // The player's Extort card selects whole shop footprints. Rival planning
+    // retains the original per-cell price used by its fill and priority calculations.
+    bool extort_by_business = false;
+    // The team's week: kGroupTimeBudget, or a custom game's own length.
+    int week() const { return crimes ? crimes->week() : kGroupTimeBudget; }
 };
 
 // One team as 0x4917D0 sees it.

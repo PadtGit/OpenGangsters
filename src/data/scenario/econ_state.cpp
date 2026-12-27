@@ -5,6 +5,8 @@
 namespace goc::data {
 namespace {
 
+constexpr GangSlots kFileGangs{};   // the original's files have four
+
 struct Cursor {
     const std::uint8_t* p;
     std::size_t n;
@@ -93,8 +95,8 @@ std::optional<EconState> EconState::parse_section1(const Bytes& payload,
         rec.number_present = r.i32();
         rec.float_max = r.i32();
         rec.setup_cost = r.i32();
-        for (auto& w : rec.owned_per_gang) w = r.u16();
-        for (auto& w : rec.racket_per_gang) w = r.u16();   // +0x78 (0x669390's racket tally)
+        for (auto& w : first_gangs(rec.owned_per_gang, kFileGangs)) w = r.u16();
+        for (auto& w : first_gangs(rec.racket_per_gang, kFileGangs)) w = r.u16();   // +0x78 (0x669390's racket tally)
         rec.liquor = r.u8();
         rec.stolen = r.u8();
         rec.cfeit = r.u8();
@@ -149,8 +151,8 @@ std::optional<EconState> EconState::parse_section1(const Bytes& payload,
         rec.bref = r.u8();
         rec.union_flag = r.u8();
         rec.capacity = r.u8();
-        for (auto& v : rec.owned_per_gang) v = r.u16();
-        for (auto& v : rec.racket_per_gang) v = r.u16();
+        for (auto& v : first_gangs(rec.owned_per_gang, kFileGangs)) v = r.u16();
+        for (auto& v : first_gangs(rec.racket_per_gang, kFileGangs)) v = r.u16();
         rec.setup_cost = r.u16();
         rec.number_present = r.u16();
         rec.liquor = r.u8();

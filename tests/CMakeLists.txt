@@ -458,7 +458,30 @@ add_executable(goc_tests
     test_lane_gaps1to1_r14.cpp
     test_lane_gaps1to1_r15.cpp
     test_lane_trucks.cpp
+    test_net_session.cpp
+    test_mp_game.cpp
+    test_mp_lobby.cpp
+    test_online_list.cpp
+    test_online_room.cpp
+    test_same_everywhere.cpp
+    test_web_openssl.cpp
+    test_bug_fix_list.cpp
+    test_custom_game.cpp
+    test_custom_mp.cpp
+    test_custom_scene.cpp
+    test_custom_setup.cpp
+    test_custom_effects.cpp
+    test_custom_extremes.cpp
+    test_custom_mods.cpp
+    test_custom_map.cpp
+    test_many_gangs.cpp
     sha256.cpp)
+# A quick build for work on a few tests: -DGOC_ONLY_TESTS="test_custom_game.cpp;test_rng.cpp" leaves the
+# others out. For a build folder of its own, never for a full run.
+set(GOC_ONLY_TESTS "" CACHE STRING "Build goc_tests from these test files only")
+if(GOC_ONLY_TESTS)
+    set_property(TARGET goc_tests PROPERTY SOURCES test_main.cpp sha256.cpp ${GOC_ONLY_TESTS})
+endif()
 target_include_directories(goc_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/src")
@@ -470,6 +493,12 @@ target_compile_definitions(goc_tests PRIVATE
     GOC_GAME_ROOT="${GOC_GAME_ROOT}"
     # Committed fixtures (legacy-save headers etc.) — install-free.
     GOC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+# test_net_session unplugs the real library's cable through its own fault settings.
+if(GOC_MULTIPLAYER)
+    target_link_libraries(goc_tests PRIVATE goc_gns)
+    target_compile_definitions(goc_tests PRIVATE GOC_MULTIPLAYER=1)
+endif()
 
 # Precompiled header (build speed only): STL + World + dat_codec + the harness.
 if(GOC_USE_PCH)

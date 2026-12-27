@@ -39,7 +39,7 @@ inline constexpr std::array<std::array<std::uint8_t, 10>, 3> kPickMasks = {{
 // `pool` or -1 (retail's *out = 0).
 inline int pool_pick_position(const Entity& team, int tier, const std::vector<std::uint32_t>& pool,
                               const std::vector<Entity>& all, IRng& rng) {
-    const int g = (team.gang >= 0 && team.gang < 4) ? team.gang : 0;
+    const int g = (team.gang >= 0 && team.gang < kMaxGangs) ? team.gang : 0;
     const auto& sk = team.hood_skills();
     int spread = (static_cast<int>(team.attitude_hostility[static_cast<std::size_t>(g)]) -
                   static_cast<int>(team.attitude_fear[static_cast<std::size_t>(g)])) / 16 +

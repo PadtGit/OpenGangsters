@@ -1,4 +1,5 @@
 #include "game/ui/book/gang_page.h"
+#include "game/ui/book/gang_tabs.h"
 #include "game/ui/book/saveload_page.h"
 #include "game/ui/book/hire_page.h"
 
@@ -446,6 +447,7 @@ constexpr ui::B kRepToldPlace{59, 187, 76, 236};     // +1136
 // The right-page strips: t+5064+238 (deaths, gang tabs) and +270 (the prisoner's
 // actions), both at (324,43) / (410,51), tab-3 offsets, ids 743-746.
 constexpr ui::B kRepStrip{324, 43, 410, 51};
+constexpr ui::B kRepSwitch{356, 190, 444, 236};   // the switch to the other gangs, under the four
 constexpr ui::B kRepStripItem[4] = {{350, 49, 437, 60}, {350, 83, 437, 103},
                                     {350, 117, 437, 146}, {350, 151, 437, 189}};
 
@@ -505,6 +507,10 @@ std::vector<std::size_t> report_seen(const core::World& w, int gang_tab) {
     for (std::size_t i = 0; i < log.size(); ++i) {
         const std::uint32_t s1 = log[i].seen_index1;
         if (s1 == 0 || s1 > all.size() || all[s1 - 1].gang < 0) continue;
+        // The log holds every player's sightings; his own men's are his report.
+        const std::uint32_t l1 = log[i].looker_index1;
+        if (w.multiplayer() &&
+            (l1 == 0 || l1 > all.size() || all[l1 - 1].gang != w.local_gang())) continue;
         if (w.gangs()[static_cast<std::size_t>(all[s1 - 1].gang)].colour_index == gang_tab)
             out.push_back(i);
     }
@@ -654,7 +660,7 @@ ReportCard report_card(const BookContext& bx) {
             person_rows(di, c.deserted ? "(DESERTED)" : "(DEAD)");   // 0x4ADD10
             // the pin is the node's own cell (none when -1), not his cell now.
             c.fc = c.fr = -1;
-            if (node.col >= 0 && node.row >= 0) {
+            if (node.col >= 0 && node.row >= 0 && (node.hidden & (1u << h)) == 0) {
                 c.fc = node.col;
                 c.fr = node.row;
             }
@@ -808,12 +814,12 @@ bool gang_report_enabled(const BookContext& bx, const Inbox* /*inbox*/, int tab)
         return false;
     }
     if (tab == 2) {
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < w.gang_slots(); ++k)
             if (!report_deaths(w, k).empty()) return true;
         return false;
     }
     if (tab == 3) {
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < w.gang_slots(); ++k)
             if (!report_seen(w, k).empty()) return true;
         return false;
     }
@@ -908,6 +914,7 @@ std::size_t pay_clip_subject(const BookState& st, const core::World& w) {
 }
 
 std::size_t hood_port_person(const BookState& st, const core::World& w) {
+    if (w.fix_original_bugs() && st.team_sel == SIZE_MAX) return SIZE_MAX;
     if (st.left_mode != BookLeft::Gang || st.roster.empty() || st.show_skills ||
         st.order_pending >= 0)
         return SIZE_MAX;
@@ -1618,7 +1625,7 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                     if (clip.opt_repeat &&
                         kind_has_repeat(clip.order_pending))
                         o.flags |= core::kOrderWeeklyRepeat;
-                    if (clip.opt_wait)
+                    if (clip.opt_wait && !(world.fix_original_bugs() && o.kind == core::OrderKind::GoTo))
                         core::card_wait_flag(o);
                     // The crew byte +13 = +11706 + 1, as it
                     // stands (0x5B8DC0 L523; no band).
@@ -1997,10 +2004,11 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                        clip.report_idx = 0;
                        // 0x5E5E70 cases 2, 3: the first colour with a record.
                        if (t == 2 || t == 3)
-                           for (int k = 0; k < 4; ++k)
+                           for (int k = 0; k < bx_.app.world.gang_slots(); ++k)
                                if (!(t == 2 ? report_deaths(bx_.app.world, k)
                                             : report_seen(bx_.app.world, k)).empty()) {
                                    clip.report_gang = k;
+                                   show_gang_row(bx_, k);
                                    break;
                                }
                        // Re-read (0x5E5E70 = @0x5E6774-@0x5E6930): the
@@ -2042,7 +2050,7 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                                              BookRight::Personnel);
                                }
                                clip.pers_card_tab =
-                                   was6 && shown != clip.pers_tab ? shown : -1;
+                                   was6 && !bx_.app.world.fix_original_bugs() && shown != clip.pers_tab ? shown : -1;
                            }
                        }
                        bx_.cues.play(UiCue::Click);
@@ -2189,15 +2197,17 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                     });
             }
             // The right-page strips (0x471280, hit 0x58FE00).
-            if (clip.report_tab == 2 || clip.report_tab == 3)
+            if (clip.report_tab == 2 || clip.report_tab == 3) {
+                gang_switch_layout(bx_, ps, wl, kRepSwitch);
                 for (int g = 0; g < 4; ++g)
                     wl.add(kRepStripId0 + g, WidgetRect{ps.BX(kRepStripItem[g]), ps.BY(kRepStripItem[g]),
                                                         ps.W(36), ps.W(36)},
                            [this, g] {
-                               bx_.st.report_gang = g;
+                               bx_.st.report_gang = gang_tab_row(bx_, g);
                                bx_.st.report_idx = 0;
                                bx_.cues.play(UiCue::Click);
                            });
+            }
             if (clip.report_tab == 4 && rc.abduction != SIZE_MAX) {
                 const std::size_t ai = rc.abduction;
                 const int hgi4 = human_gang_idx(world);
@@ -3397,6 +3407,13 @@ void GangPage::draw_verbs(const BookPaint& p, float mx, float my) const {
             (rs.report_tab == 2 || rs.report_tab == 3 || rs.report_tab == 4)) {
             const bool gangs = rs.report_tab != 4;
             p.put_hotB(ra.mg_lr, gangs ? 19u : 10u, kRepStrip);
+            if (gangs && gang_tab_row(bx_, 0) != 0) {
+                std::array<WidgetRect, 4> tabs{};
+                for (std::size_t k = 0; k < tabs.size(); ++k)
+                    tabs[k] = picture_rect(p, ra.mg_lr, 24u + k, p.ps.BX(kRepStripItem[k]), p.ps.BY(kRepStripItem[k]));
+                second_gang_tabs(p, tabs);
+            }
+            if (gangs) gang_switch_draw(bx_, p, kRepSwitch, mx, my);
             const ReportCard rc = report_card(bx_);
             std::array<bool, 4> on{};
             if (!gangs && rc.abduction != SIZE_MAX)
@@ -3406,10 +3423,11 @@ void GangPage::draw_verbs(const BookPaint& p, float mx, float my) const {
                 const bool over = ui::point_in_rect(mx, my, p.ps.BX(b), p.ps.BY(b), p.ps.W(36), p.ps.W(36));
                 if (gangs) {
                     // 0x4ADD10 / 0x4ADFD0: a colour with no record greys.
-                    bool any = !(rs.report_tab == 2 ? report_deaths(bx_.app.world, i)
-                                                    : report_seen(bx_.app.world, i)).empty();
+                    const int row = gang_tab_row(bx_, i);
+                    bool any = !(rs.report_tab == 2 ? report_deaths(bx_.app.world, row)
+                                                    : report_seen(bx_.app.world, row)).empty();
                     if (!any) p.put_hotB(ra.mg_lr, 24u + static_cast<unsigned>(i), b);
-                    else if (rs.report_gang == i) p.put_hotB(ra.mg_lr, 20u + static_cast<unsigned>(i), b);
+                    else if (rs.report_gang == row) put_gang_picture(p, ra.mg_lr, 20u, row, p.ps.BX(b), p.ps.BY(b));
                 } else if (!on[static_cast<std::size_t>(i)]) {
                     p.put_hotB(ra.mg_lr, 15u + static_cast<unsigned>(i), b);
                 } else if (rs.lmb && over) {

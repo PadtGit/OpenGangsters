@@ -115,11 +115,11 @@ GOC_TEST(w51l21c_remake_person_reads_the_new_class_baseline) {
         e.attitude_crime[static_cast<std::size_t>(k)] = 77;
     }
     w->remake_person(i, 29);
-    const std::array<std::uint8_t, 4> hood = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> hood = all[i].attitude_crime;
     w->remake_person(i, 28);
-    const std::array<std::uint8_t, 4> head = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> head = all[i].attitude_crime;
     w->remake_person(i, 31);
-    const std::array<std::uint8_t, 4> lt = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> lt = all[i].attitude_crime;
     for (std::size_t k = 0; k < 4; ++k) {
         const int h = 40 + static_cast<int>(k), f = 30 + 2 * static_cast<int>(k);
         // off = 0 on the gang's turf, 20 off it: the person's cell decides, the same for all three.

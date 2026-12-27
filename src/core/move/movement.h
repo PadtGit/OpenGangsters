@@ -40,7 +40,10 @@ struct AnimFacingShape {
 using AnimBankShape = std::vector<std::vector<AnimFacingShape>>;  // [animId][facing]
 
 class MovementSystem {
+    bool fix_original_bugs_ = false;
 public:
+    void set_fix_original_bugs(bool enabled) { fix_original_bugs_ = enabled; }
+    bool fix_original_bugs() const { return fix_original_bugs_; }
     MovementSystem();   // seeds quad_rows_ with the stock section-11 plane
 
     // t8 facing table (city+0x94C, spec §5.4): index (sx+1)*3 + (sy+1).
@@ -320,8 +323,9 @@ public:
     // to the spot over it at a run (0x407068(.., 1, 0)), vt+0x80 (0x5D7110: rand(0x296)). The
     // draws run here; the goals, the code and the walk are the director's (take_body_join), as
     // the body join's. Round 10: the Stop's +12 is `face1`, the man (a3).
+    // `hold` = the 12000, a whole week, which a custom game may make longer.
     void record_join_5DD870(std::vector<Entity>& all, std::size_t index, std::uint32_t record1,
-                            std::uint32_t face1, IRng& rng);
+                            std::uint32_t face1, IRng& rng, int hold = 12000);
     // The fall end of a death (0x5D2740 / 0x6F22D0 / 0x516A70 / 0x425A90 case 4): the cell's
     // vt+0x38 puts the body at the head of its body list +0x24 (0x61F1B0); a 0x5D2740 death
     // (`make_marker`) then makes his body marker.
@@ -583,6 +587,8 @@ public:
     bool goto_arrived(std::size_t entity_index) const;
     // State::plan_src of the agent (0 when none).
     std::uint8_t plan_source(std::size_t entity_index) const;
+    // A walker's indoor-leg fields (the v269 save section) as one line, for the restore check.
+    std::string debug_indoor_leg(std::size_t entity_index) const;
     // The agent's walk state for the police-standing probe.
     struct WalkProbe {
         bool has_agent = false, walking = false, directed = false, done = false;
@@ -805,6 +811,9 @@ private:
     // Uniform-FIFO BFS over walkable cells (planner-class match: System B).
     std::vector<std::uint32_t> find_path(int src_col, int src_row,
                                          int dest_col, int dest_row) const;
+    // corrected: find_path's way as walk goals, for the ends 0x564850 gives up on.
+    bool way_round(int fc, int fr, int fsx, int fsy, int tc, int tr, int tsx, int tsy,
+                   std::vector<WorldGoal>& out) const;
     // The System A route (core/move/ped_router.h: 0x564060 →
     // 0x5642C0 → 0x563DB0 / 0x564850) as a cell chain in find_path's
     // format; empty when the router fails or the chain leaves the recode's

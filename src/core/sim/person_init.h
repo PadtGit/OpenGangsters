@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "data/gangs.h"
 #include "core/entity/appearance.h"
 #include "core/entity/entity.h"
 #include "core/entity/weapon_pose.h"
@@ -110,6 +111,7 @@ struct CourtPos6 {
 struct PersonInitCtx {
     IRng& rng;
     PersonInitConsts k;
+    GangSlots gangs;   // one attitude pair is rolled per gang
     const PersonLookTables* looks = nullptr;
     NameRoller* names = nullptr;
     const data::CharGenTable* chargen = nullptr;
@@ -170,7 +172,7 @@ inline std::uint32_t at_cell_row(const Entity& e) { return e.fine_row; }
 inline void mobile_init2_5A2CD0(Entity& e, PersonInitCtx& c) {
     using namespace person_init_detail;
     e.look_tick = static_cast<std::uint8_t>(c.rng.next_u32() & 0xFFu);   // rand(0x1B9) -> +0x44
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         const int h = c.k.owner_host_base + static_cast<int>(draw_mod(c, c.k.owner_host_range));
         e.attitude_hostility[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(h);
         const int f = c.k.owner_fear_base + static_cast<int>(draw_mod(c, c.k.owner_fear_range)) +
@@ -196,7 +198,7 @@ inline void civ_init2_5D1FB0(Entity& e, PersonInitCtx& c) {
     set_pose_variant(e, pose);                                             // +0x0C := (w - w % 4) + +0x60
     if (c.place_home) c.place_home(e);   // 0x606FF0(9), home := Pos
     if (c.place_pos) c.place_pos(e);     // 0x606DC0, vt+4
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         const int h = c.k.civ_host_base + static_cast<int>(draw_mod(c, c.k.civ_host_range));
         e.attitude_hostility[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(h);
         const int f = c.k.civ_fear_base + e.attitude_hostility[static_cast<std::size_t>(k)] +
@@ -215,7 +217,7 @@ inline void person_init2_460640(Entity& e, PersonInitCtx& c) {
     const bool female = c.rng.next_u32() % 10u < 1u;   // rand(0x18C)
     e.gender = female ? 2 : 1;
     if (c.looks) (void)pick_appearance(e, *c.looks, c.rng);   // pick #2
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         const int h = c.k.ill_host_base + static_cast<int>(draw_mod(c, c.k.ill_host_range));
         const int f = static_cast<int>(draw_mod(c, c.k.ill_fear_range)) + c.k.ill_fear_base;
         set_pair(e, k, h, f);
@@ -288,10 +290,10 @@ inline void chief_init_56D040_identity(Entity& e, PersonInitCtx& c) {
 // rand(0x2E0) % 32 / 86 + .., other -> 118 + rand(0x2E1) % 32 / 86 + ... Hostility through vt+0x68
 // (0x5A2C50, a byte store), fear through 0x5A42E0 (saturating). `next` is one rand() draw.
 template <class Next>
-inline void press_pairs_702710(Next&& next, const std::array<bool, 4>& ai, int difficulty,
-                               std::array<std::uint8_t, 4>& hostility,
-                               std::array<std::uint8_t, 4>& fear) {
-    for (std::size_t k = 0; k < 4; ++k) {
+inline void press_pairs_702710(Next&& next, const PerGang<bool>& ai, int difficulty,
+                               PerGang<std::uint8_t>& hostility,
+                               PerGang<std::uint8_t>& fear, GangSlots slots) {
+    for (std::size_t k = 0; k < slots; ++k) {
         const auto r32 = [&]() { return static_cast<int>(next() % 32u); };
         int h = 0, fbase = 86;
         if (ai[k]) {
@@ -314,7 +316,7 @@ inline void press_pairs_702710(Next&& next, const std::array<bool, 4>& ai, int d
 // 0x5D1FB0 in full (the ctor 0x702640 already set +0x0A := 25), +0x28 &= ~1 (a man), the names
 // re-rolled for a man (0x58DD20 on city+0x1210), 0x666CC0 again, the pairs above with the +0x20
 // baseline vt+0x78 = 0x7029B0 at the Pos 0x5D1FB0 placed, then +0x58 := 6.
-inline void reporter_init_702710(Entity& e, PersonInitCtx& c, const std::array<bool, 4>& ai,
+inline void reporter_init_702710(Entity& e, PersonInitCtx& c, const PerGang<bool>& ai,
                                  int difficulty) {
     using namespace person_init_detail;
     e.raw_tag = 25;
@@ -323,8 +325,8 @@ inline void reporter_init_702710(Entity& e, PersonInitCtx& c, const std::array<b
     if (c.names) (void)c.names->roll(e.ethnic, false, c.rng, e.first_name, e.second_name);
     if (c.looks) (void)pick_appearance(e, *c.looks, c.rng);
     press_pairs_702710([&c]() { return c.rng.next_u32(); }, ai, difficulty, e.attitude_hostility,
-                       e.attitude_fear);
-    for (int k = 0; k < 4; ++k)
+                       e.attitude_fear, c.gangs);
+    for (int k = 0; k < c.gangs; ++k)
         e.attitude_crime[static_cast<std::size_t>(k)] =
             baseline(c, e, k, at_cell_col(e), at_cell_row(e));
     e.anim_set = 6;
@@ -337,12 +339,12 @@ inline void hood_init2_6F1BE0(Entity& e, PersonInitCtx& c, int archetype = -1) {
     if (c.looks) (void)pick_appearance(e, *c.looks, c.rng);   // pick #3
     hood_chargen_fill(e, c, archetype);                         // 0x4F2730
     hood_roll_pose(e, c.rng);                                  // rand(0x184) % 3 + 1, the fold
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         const int h = c.k.hood_host_base + static_cast<int>(draw_mod(c, c.k.hood_host_range));
         const int f = static_cast<int>(draw_mod(c, c.k.hood_fear_range)) + c.k.hood_fear_base;
         set_pair(e, k, h, f);
     }
-    for (int k = 0; k < 4; ++k)   // vt+0x9C = 0x6F96F0: 0x5A43B0(k, 0x6F9720(k))
+    for (int k = 0; k < c.gangs; ++k)   // vt+0x9C = 0x6F96F0: 0x5A43B0(k, 0x6F9720(k))
         e.attitude_crime[static_cast<std::size_t>(k)] =
             baseline(c, e, k, at_cell_col(e), at_cell_row(e));
 }
@@ -364,7 +366,7 @@ inline void official_init2(Entity& e, PersonInitCtx& c, const CourtPos6& court, 
         e.home_row = static_cast<std::uint8_t>(court.row & 0xFF);
         e.has_home = true;
     }
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         const int h = host_base + static_cast<int>(draw_mod(c, host_range));
         const int f = static_cast<int>(draw_mod(c, fear_range)) + fear_base;
         set_pair(e, k, h, f);
@@ -395,9 +397,9 @@ namespace person_init_detail {
 // (@0x468CC5-@0x468E2C): the hostility draw by AI flag / AI level, vt+0x68, the fear draw
 // rand(0x1FD), 0x5A42E0, then +0x20 := u8(squeal + h + (turf ? 0 : 20) - f) (the class's vt+0x78
 // at the Pos 0x5D1FB0 left: 0x7029B0 with C[85], 0x468E30 with C[87]) through 0x5A43B0.
-inline void level_pairs(Entity& e, PersonInitCtx& c, const std::array<bool, 4>& ai, int ai_level,
+inline void level_pairs(Entity& e, PersonInitCtx& c, const PerGang<bool>& ai, int ai_level,
                         int squeal) {
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < c.gangs; ++k) {
         int h = 0, fear_base = 86;
         if (ai[static_cast<std::size_t>(k)]) {
             h = static_cast<int>(draw_mod(c, 32)) + 118;   // rand(0x2E2) / rand(0x2DC)
@@ -428,7 +430,7 @@ inline void level_pairs(Entity& e, PersonInitCtx& c, const std::array<bool, 4>& 
 // rand(0x2E1) % 32 + 118; fear rand(0x1FD) % 64 + 86 where not named. Hostility by vt+0x68 (a
 // byte store), fear by 0x405E7F (0x5A42E0, saturating), then +0x20 := 0x5A43B0(vt+0x78 =
 // 0x7029B0: u8(C[85] + h + (turf ? 0 : 20) - f), at the 0x5D1FB0 pick position). Last +0x58 := 6.
-inline void reporter_init2_702710(Entity& e, PersonInitCtx& c, const std::array<bool, 4>& ai,
+inline void reporter_init2_702710(Entity& e, PersonInitCtx& c, const PerGang<bool>& ai,
                                   int ai_level, int reporter_squeal) {
     using namespace person_init_detail;
     civ_init2_5D1FB0(e, c);
@@ -451,7 +453,7 @@ inline void reporter_init2_702710(Entity& e, PersonInitCtx& c, const std::array<
 // (0x5A2C50, a byte store), fear by 0x405E7F (0x5A42E0, saturating), then +0x20 := 0x5A43B0
 // (vt+0x78 = 0x468E30: u8(C[87] + h + (turf ? 0 : 20) - f), at the 0x5D1FB0 pick). Nothing after
 // the loop (no +0x58 store).
-inline void keeper_init2_468C80(Entity& e, PersonInitCtx& c, const std::array<bool, 4>& ai,
+inline void keeper_init2_468C80(Entity& e, PersonInitCtx& c, const PerGang<bool>& ai,
                                 int ai_level) {
     using namespace person_init_detail;
     e.raw_tag = 24;

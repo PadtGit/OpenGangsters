@@ -13,14 +13,18 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <memory>
 #include <string>
 
 #include "core/map/city_gen.h"
+#include "core/rules/rule_tables.h"
 #include "core/sim/save_state.h"
 #include "data/xtx/scenario_manifest.h"
 #include "game/app_context.h"
+#include "game/mp/match_save.h"
+#include "game/mp/match_setup.h"
 #include "present/views/iso_view.h"
 
 namespace goc::core {
@@ -45,6 +49,11 @@ public:
         : world_(ctx.sim_world), cmd_(ctx.cmd), vfs_(ctx.vfs),
           assets_(ctx.assets), settings_(ctx.settings), cfg_(ctx.cfg) {}
 
+    // What makes a game custom, or null for a normal one (core/rules/custom_rules.h).
+    using CustomGamePtr = std::shared_ptr<const core::CustomGame>;
+    // The one the current world was started with; "Play this city again" hands it back.
+    const CustomGamePtr& custom_game() const { return played_; }
+
     // The session's world view (rebuilt with every world build: the grid's
     // cell storage is reallocated on load and the view pre-sorts cell
     // pointers), the loaded scene's title ("New City #<seed>" for generated
@@ -63,14 +72,17 @@ public:
     // "save:<file>" loads an original savegame, "tutorial:<stem>" a
     // Tutorials\<stem>.dat, anything else Scenarios\<name>.dat (the dialect
     // is sniffed per stream). false = unreadable / corrupt / refused.
-    bool load_scene(const std::string& name);
+    // `custom` = the custom game to start, null for a normal one; a save's `ident` brings its own.
+    bool load_scene(const std::string& name, const core::SaveGenIdentity* ident = nullptr,
+                    CustomGamePtr custom = nullptr);
     // Procedural New Game (core/map/city_gen — the 0x5330C0/0x654C50
     // port). `ai_difficulty` = the opponents byte the personality band roll
     // keys on; `ident` = a save's v24 generation identity (nullptr
     // for fresh starts / pre-v24 files).
     bool generate_scene(std::uint32_t seed, int difficulty, int ai_difficulty,
                         const std::string& player_name,
-                        const core::SaveGenIdentity* ident = nullptr);
+                        const core::SaveGenIdentity* ident = nullptr,
+                        CustomGamePtr custom = nullptr);
     // G2B: the New Game identity blob a fresh generated city's human command
     // takes (0x6CBE10's named arm); the app sets it from the Change Details page.
     // Also the menu copy of the session start block's identity[0] (dword_902910 +0x34,
@@ -126,8 +138,9 @@ public:
     // The session's two knobs are settled here for every pick: a
     // generated city has the menu's (generate_scene), a scenario the menu's
     // economy and opponents AI 0, a save its own.
+    // A custom game's settings replace the menu's; a save has its own and ignores `custom`.
     StartResult start_pick(const std::string& pick, int economy,
-                           int opponents, const std::string& leader);
+                           int opponents, const std::string& leader, CustomGamePtr custom = nullptr);
     // The GOCS file load every topology shares (the menu's "gocsave:" pick,
     // the cold Continue): the gates that need no world run before
     // the scene is rebuilt; a v62 file brings its own knobs,
@@ -136,7 +149,27 @@ public:
     StartResult start_save(const std::string& file, int economy,
                            int opponents, const std::string& leader);
 
+    // A multiplayer start: the host's setup and nothing of this PC's settings. Leaves the
+    // world parked in the first planning window. false = `error` says why, in the player's words.
+    // With `copy` the city goes on from there instead; a file of it stands in `saves/` meanwhile.
+    bool start_match(const mp::MatchSetup& m, int local_seat, std::string& error,
+                     const mp::CityCopy* copy = nullptr);
+
 private:
+    bool put_copy(const mp::CityCopy& copy, std::uint8_t mask, int local_seat, std::string& error);
+    // A session rule: the match's while start_match runs, otherwise this PC's setting.
+    int rule(const char* key, int fallback) const;
+    std::map<std::string, int> match_rules_;
+    // The gangs that get a player's start in a custom new city; a match's while start_match runs.
+    std::uint8_t player_gangs_ = 1;
+    // The tables of a game with changed settings, null when the player's own files serve as they are.
+    std::shared_ptr<const core::CustomTables> tables_for(const CustomGamePtr& custom) const;
+    // False when a data file of the custom game's mod cannot be used: says which and why on stderr, and keeps
+    // both for StartResult.
+    bool check_mod(const CustomGamePtr& custom);
+    std::string mod_problem_;
+    CustomGamePtr played_;
+    std::shared_ptr<const core::CustomTables> custom_;
     core::World& world_;
     SimCommands& cmd_;
     const platform::Vfs& vfs_;

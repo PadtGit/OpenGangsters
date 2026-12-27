@@ -62,7 +62,7 @@ void face(BirdPart& p, int dx, int dy) {
 
 }  // namespace
 
-BirdFlock BirdSystem::make(IRng& rng) {
+BirdFlock BirdSystem::make(IRng& rng, int w, int h) {
     BirdFlock f;
     f.lead = new_part(rng);   // 0x6240C0: rand(0x245) % n -> +0x0F
     // 0x624220: rand(0x248) % 3. 0: +0x2C; 1: +0x30; 2: +0x2C then +0x30. Each new part's vt+0xC
@@ -83,14 +83,14 @@ BirdFlock BirdSystem::make(IRng& rng) {
             f.b = new_part(rng);
             break;
     }
-    respawn(f, rng);   // 0x624220's tail: 0x404C69 -> 0x624550
+    respawn(f, rng, w, h);   // 0x624220's tail: 0x404C69 -> 0x624550
     return f;
 }
 
-void BirdSystem::respawn(BirdFlock& f, IRng& rng) {
+void BirdSystem::respawn(BirdFlock& f, IRng& rng, int w, int h) {
     // 0x606340 (thunk 0x40253B): the Pos6 at -1 / -1, subs 48 / 48; then.
-    const auto col = static_cast<std::int16_t>(draw(rng) % 200);   // rand(0x249)
-    const auto row = static_cast<std::int16_t>(draw(rng) % 160);   // rand(0x24A)
+    const auto col = static_cast<std::int16_t>(draw(rng) % w);   // rand(0x249)
+    const auto row = static_cast<std::int16_t>(draw(rng) % h);   // rand(0x24A)
     f.dx = (draw(rng) & 1) == 0 ? -1 : 1;   // rand(0x24B)
     f.dy = (draw(rng) & 1) == 0 ? -1 : 1;   // rand(0x24C)
     face(f.lead, f.dx, f.dy);
@@ -171,15 +171,15 @@ bool BirdSystem::fly(BirdFlock& f, const CityGrid* grid, int speed, IRng& rng) {
         if (!move_part(p, speed, f.dx, f.dy, oc, orow) || on_map(grid, p.col, p.row))
             gone = false;
     }
-    if (gone) respawn(f, rng);   // 0x404C69 -> 0x624550
+    if (gone) respawn(f, rng, grid ? grid->search_w() : 200, grid ? grid->search_h() : 160);   // 0x404C69 -> 0x624550
     return gone;
 }
 
-void BirdSystem::generate(IRng& rng) {
+void BirdSystem::generate(IRng& rng, int w, int h) {
     // 0x654C50: new(0x34) + 0x404331 -> 0x6240C0, vt+0xC, appended at the tail of
     // the city's list +0xC4 (dword 49, tail 53), fifty times.
     flocks_.clear();
-    for (int i = 0; i < kFlocks; ++i) flocks_.push_back(make(rng));
+    for (int i = 0; i < kFlocks; ++i) flocks_.push_back(make(rng, w, h));
 }
 
 void BirdSystem::tick(const CityGrid* grid, int speed, IRng& rng) {

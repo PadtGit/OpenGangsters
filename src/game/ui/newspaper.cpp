@@ -54,7 +54,7 @@ const char* Newspaper::masthead(int& ear1, int& ear2) const {
     const core::World& world = app_.world;
     int hc = 0, hr = 0;
     for (const core::GangDef& g : world.gangs())
-        if (g.human) { hc = g.hq_col; hr = g.hq_row; break; }
+        if (&g == local_gang_def(world)) { hc = g.hq_col; hr = g.hq_row; break; }
     // The newspaper blocks: the recode has no per-block content id; the
     // class-35 newspaper orgs sit one per newspaper POI block (#18), so
     // block = office cell / 5, deduped, row-major.
@@ -375,10 +375,10 @@ std::vector<std::string> Newspaper::section_stories(
         }
         // n: the week's type-12 records summed per gang.
         {
-            std::array<long long, 4> given{};
+            PerGang<long long> given{};
             for (const auto& ev : world.news_closed_events())
-                if (ev.type == 12 && ev.gang < 4) given[ev.gang] += ev.amount;
-            for (std::size_t g = 0; g < 4; ++g)
+                if (ev.type == 12 && ev.gang < world.gang_slots()) given[ev.gang] += ev.amount;
+            for (std::size_t g = 0; g < world.gang_slots(); ++g)
                 // S5: 0x596640 f.652-f.742 `if (i)` - a gang without a command
                 // (city[127+g] null) prints nothing.
                 if (given[g] != 0 && world.designated_boss_index1(g) != 0)
@@ -436,7 +436,7 @@ std::vector<std::string> Newspaper::section_stories(
                               : 0;
             };
             const int n = core::election::candidate_count(pol);
-            for (int s = 1; s <= n && s <= 6; ++s)
+            for (int s = 1; s <= n && s <= core::election::kSlots; ++s)
                 if (const std::uint32_t p = person_of(s))
                     cands.push_back(
                         {p, pol.tallies[static_cast<std::size_t>(s - 1)]});
@@ -477,7 +477,7 @@ std::vector<std::string> Newspaper::section_stories(
                               "ceremony held at the City Hall");
         }
         // e: the type-15 / type-17 records, gang order (city[127+g]).
-        for (std::size_t g = 0; g < 4; ++g)
+        for (std::size_t g = 0; g < world.gang_slots(); ++g)
             if (d.camp_in & (1u << g))
                 stories.push_back(   // 0x59AD30
                     world.news_command_display_name(g) +
@@ -485,10 +485,10 @@ std::vector<std::string> Newspaper::section_stories(
                     "change is now\"");
         // gapai: the type-16 records (0x596640's class-16 pass, 0x59AFD0), booking order.
         for (const auto& ev : world.news_closed_events())
-            if (ev.type == 16 && ev.gang < 4)
+            if (ev.type == 16 && ev.gang < world.gang_slots())
                 stories.push_back(world.news_command_display_name(ev.gang) +
                                   " declares \"I've had enough of crime!\"");
-        for (std::size_t g = 0; g < 4; ++g)
+        for (std::size_t g = 0; g < world.gang_slots(); ++g)
             if (d.camp_out & (1u << g))
                 stories.push_back(   // 0x59B270
                     world.news_command_display_name(g) +

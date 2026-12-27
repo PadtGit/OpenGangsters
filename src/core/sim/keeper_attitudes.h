@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
 
@@ -35,7 +36,7 @@ void priest_opinion_spread(const Entity& priest, CityGrid& grid);
 // The loop itself, centred on (ax, ay) with the spreader's hostility bytes: shared by the priests
 // (0x4692D0) and the class-35 newspaper orgs (0x6F0320 @0x6F04A6-@0x6F0599, centre +0xCC / +0xCE,
 // the same tests and the same (org - keeper) / 10 add; lane GAPMISC).
-void opinion_spread(int ax, int ay, const std::array<std::uint8_t, 4>& hostility,
+void opinion_spread(int ax, int ay, const PerGang<std::uint8_t>& hostility,
                     CityGrid& grid);
 
 // 0x527640's racket stanza (the business-master weekly 0x6272B0 calls it first on its

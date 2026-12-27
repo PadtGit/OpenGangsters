@@ -526,7 +526,7 @@ GOC_TEST(flow9_hof_fields_are_weekly_high_water_marks) {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> added;
     for (std::uint32_t br = 0; br < grid.height() && added.size() < 30; ++br)
         for (std::uint32_t bc = 0; bc < grid.width() && added.size() < 30; ++bc) {
-            auto* cl = const_cast<std::array<std::uint8_t, 4>*>(
+            auto* cl = const_cast<goc::PerGang<std::uint8_t>*>(
                 grid.block_claims(bc, br));
             if (!cl || (*cl)[0] || (*cl)[1] || (*cl)[2] || (*cl)[3]) continue;
             (*cl)[human] = 1;
@@ -544,7 +544,7 @@ GOC_TEST(flow9_hof_fields_are_weekly_high_water_marks) {
     EXPECT(w->hof_base_wealth(human) >= 800000);
     // Drop the claims again: the high-water mark does not fall.
     for (const auto& [bc, br] : added) {
-        auto* cl = const_cast<std::array<std::uint8_t, 4>*>(
+        auto* cl = const_cast<goc::PerGang<std::uint8_t>*>(
             grid.block_claims(bc, br));
         (*cl)[human] = 0;
     }

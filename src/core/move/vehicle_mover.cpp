@@ -632,7 +632,7 @@ void write_slot(VehicleMoverState& m, MoverWorld& w, std::size_t i, const LookWa
     std::uint32_t word30 = 0;
     std::uint32_t* claims = w.cell_claims(k.col, k.row, type, word30);
     if (claims && type == 0 && (*claims & 0x10u) != 0) {   // a gated junction cell
-        const int vt = w.vertex_type((word30 & 0xFFE0u) >> 5);
+        const int vt = w.vertex_type((word30 & 0x1FFE0u) >> 5);
         if (vt >= 0 && vt <= 6 && m.b144 < 9) m.b144 = 9;
     }
 }
@@ -1037,7 +1037,7 @@ void mover_tick_611300(VehicleMoverState& m, MoverBody& b, MoverTickWorld& w, co
         if (turn_cls == 0) m.flags140 = (m.flags140 & ~3u) | 1u;
         else if (turn_cls == 1) m.flags140 = (m.flags140 & ~3u) | 2u;
         else if (turn_cls == 2) m.flags140 &= ~3u;
-        const std::uint32_t vi = (w30 & 0xFFE0u) >> 5;
+        const std::uint32_t vi = (w30 & 0x1FFE0u) >> 5;
         VertexQueue* q = w.vertex(static_cast<std::int32_t>(vi));
         if (q) lane_phase(m, b, q->type);   // retail dereferences the slot unchecked
         m.vertex = static_cast<std::int32_t>(vi);

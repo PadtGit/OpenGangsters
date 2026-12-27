@@ -22,7 +22,7 @@ void rebuild_territory_planes(const CityGrid& grid, int local) {
     const int bw = static_cast<int>(grid.width());
     const int bh = static_cast<int>(grid.height());
     auto& planes = grid.territory_planes_mutable();
-    for (int g = 0; g < 4; ++g) {
+    for (int g = 0; g < grid.gang_slots(); ++g) {
         std::vector<std::uint8_t>& plane = planes[static_cast<std::size_t>(g)];
         plane.assign(static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh), 0);
         const auto claim = [&](int x, int y) {

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "data/gangs.h"
 #include "data/xtx/constants.h"
 
 namespace goc::core {
@@ -30,7 +31,7 @@ struct FbiAgent {
     std::uint8_t home_col = 0, home_row = 0;   // +0x3E / +0x3F
     std::array<std::uint8_t, 4> quartet{};     // +0x70 skill, +0x71, +0x72, +0x73 weapon
     std::uint8_t anim_set = 0;                 // +0x58
-    std::array<std::uint8_t, 4> hostility{}, fear{}, crime{};   // +0x18 / +0x1C / +0x20 per gang
+    PerGang<std::uint8_t> hostility{}, fear{}, crime{};   // +0x18 / +0x1C / +0x20 per gang
 };
 
 // One live investigation detail (+0xB8 list, class 20), in list order: the crime it works (+0xBC)
@@ -76,7 +77,7 @@ inline void fbi_agent_copy_quartet(FbiAgent& a) {
 // Eleven draws in this order: `stat` takes the first three, `attitude` the eight after them.
 template <class StatNext, class AttitudeNext>
 void roll_fbi_agent(FbiAgent& a, int difficulty, const data::GameConstants* constants,
-                    StatNext&& stat, AttitudeNext&& attitude) {
+                    StatNext&& stat, AttitudeNext&& attitude, GangSlots slots) {
     const std::uint32_t base = difficulty == 2 ? 128u : (difficulty != 0 ? 100u : 80u);
     const std::uint8_t melee = static_cast<std::uint8_t>(stat() % 128u + base);
     a.quartet[0] = melee;
@@ -97,7 +98,7 @@ void roll_fbi_agent(FbiAgent& a, int difficulty, const data::GameConstants* cons
     const std::int32_t fear_base = data::constant_or(constants, 23, 0);
     const std::int32_t squeal_base =
         data::constant_or(constants, data::GameConstants::kFbiSquealBase, 250);
-    for (std::size_t k = 0; k < 4; ++k) {
+    for (std::size_t k = 0; k < slots; ++k) {
         const std::int32_t h =
             (host_base + static_cast<std::int32_t>(attitude() % host_range)) & 0xFF;
         std::int32_t f = static_cast<std::int32_t>(attitude() % fear_range) + fear_base;

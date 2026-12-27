@@ -110,9 +110,11 @@ public:
         std::uint8_t frame = 0;
         std::uint8_t detail = 0;
     };
+    // `trams_per_line`: the original's 4, more in a custom game's bigger city.
     static std::size_t spawn_stock(EntityStore& entities, const CityGrid& grid,
                                    bool synth_fleet,
-                                   const std::vector<CarriageSeed>* car_seeds = nullptr);
+                                   const std::vector<CarriageSeed>* car_seeds = nullptr,
+                                   int trams_per_line = kTramsPerRail);
 
     // The part-count byte 0x725DB0 / 0x52B940 read from the
     // VehicleAndStreetFurnitureSprites record (rec.details[detail].facings[
@@ -155,7 +157,7 @@ public:
 
     void scenario_start(int count, IRng& rng);
     void step_train(EntityStore& entities, const CityGrid& grid, IRng* rng);
-    void step_trams(EntityStore& entities, const CityGrid& grid, int tick_scale);
+    void step_trams(EntityStore& entities, const CityGrid& grid, int tick_scale, IRng* rng = nullptr);
     // Standalone rail fixtures advance without a world.
 
     void tick(EntityStore& entities, const CityGrid& grid, int tick_scale = 1);
@@ -259,7 +261,7 @@ private:
         return (flicker_rng_ >> 16) & 0x7FFFu;
     }
     const Tram* queue_pred(const Tram& t) const;
-    void tick_tram(Tram& t, std::vector<Entity>& ents);
+    void tick_tram(Tram& t, std::vector<Entity>& ents, int scale, IRng* rng);
     void tick_train(EntityStore& entities, IRng* rng);
     // Pre-v30 loads (save_state.cpp): directions from the rail each tram is
     // on and queues in store order — the fresh-bind rules, re-applied so an

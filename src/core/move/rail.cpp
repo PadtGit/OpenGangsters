@@ -87,7 +87,7 @@ bool overlay_column(const CityGrid& grid, int& col, int& row_lo, int& row_hi) {
 // ---------------------------------------------------------------------------
 std::size_t RailSystem::spawn_stock(EntityStore& entities,
                                     const CityGrid& grid, bool synth_fleet,
-                                    const std::vector<CarriageSeed>* car_seeds) {
+                                    const std::vector<CarriageSeed>* car_seeds, int trams_per_line) {
     std::size_t added = 0;
     // Census of what the store already carries (scenario path: s14 adoption
     // added the master + trams; generated path: nothing).
@@ -175,19 +175,40 @@ std::size_t RailSystem::spawn_stock(EntityStore& entities,
         median_lines(grid, rows, cols);
         const int W = static_cast<int>(grid.width());
         const int H = static_cast<int>(grid.height());
+        // The original's four stand W / 2 + kW along a line. A bigger city's more are spread evenly.
+        // No more than a line has room for: the re-entry hold keeps them kTramGapCols or
+        // kTramGapRows apart, and any more would stand waiting off the map.
+        const auto per_rail = [&](int blocks, int gap) {
+            return std::min(trams_per_line, std::max(kTramsPerRail, 5 * blocks / gap));
+        };
+        const int ew = per_rail(W, kTramGapCols), ns = per_rail(H, kTramGapRows);
+        const auto along = [](int k, int n, int blocks) {
+            return n == kTramsPerRail ? blocks / 2 + k * blocks : (2 * k + 1) * 5 * blocks / (2 * n);
+        };
+        // On a crossing a tram cannot be told from one on the other line (resolve_tram_run), so a
+        // custom game's bigger city starts such a tram at the next square along its own.
+        const bool bigger = grid.searched_whole() && (W > 40 || H > 32);
+        const auto clear = [&](int at, int fixed, bool vertical) {
+            for (const int end = 5 * (vertical ? H : W) - 1; bigger && at < end; ++at) {
+                const Cell* c = grid.at(static_cast<std::uint32_t>(vertical ? fixed : at),
+                                        static_cast<std::uint32_t>(vertical ? at : fixed));
+                if (median_shape(c) && (c->shape == 38) == vertical) break;
+            }
+            return at;
+        };
         for (std::size_t L = 0; L < rows.size() && L < 4; ++L) {
             if (rows[L] < 0) continue;
-            for (int k = 0; k < kTramsPerRail; ++k)
-                add_unit(8, W / 2 + k * W, rows[L], 48, 72, 7, tram_facing(false));
-            for (int k = 0; k < kTramsPerRail; ++k)
-                add_unit(8, W / 2 + k * W, rows[L], 48, 24, 7, tram_facing(false));
+            for (int k = 0; k < ew; ++k)
+                add_unit(8, clear(along(k, ew, W), rows[L], false), rows[L], 48, 72, 7, tram_facing(false));
+            for (int k = 0; k < ew; ++k)
+                add_unit(8, clear(along(k, ew, W), rows[L], false), rows[L], 48, 24, 7, tram_facing(false));
         }
         for (std::size_t L = 0; L < cols.size() && L < 4; ++L) {
             if (cols[L] < 0) continue;
-            for (int k = 0; k < kTramsPerRail; ++k)
-                add_unit(8, cols[L], H / 2 + k * H, 24, 48, 7, tram_facing(true));
-            for (int k = 0; k < kTramsPerRail; ++k)
-                add_unit(8, cols[L], H / 2 + k * H, 72, 48, 7, tram_facing(true));
+            for (int k = 0; k < ns; ++k)
+                add_unit(8, cols[L], clear(along(k, ns, H), cols[L], true), 24, 48, 7, tram_facing(true));
+            for (int k = 0; k < ns; ++k)
+                add_unit(8, cols[L], clear(along(k, ns, H), cols[L], true), 72, 48, 7, tram_facing(true));
         }
     }
     return added;
@@ -470,7 +491,7 @@ const RailSystem::Tram* RailSystem::queue_pred(const Tram& t) const {
 
 // One tram, one tick (0x621020): the re-entry hold, the 3 px waypoint step,
 // and the end-of-line rail switch.
-void RailSystem::tick_tram(Tram& t, std::vector<Entity>& ents) {
+void RailSystem::tick_tram(Tram& t, std::vector<Entity>& ents, int scale, IRng* rng) {
     Entity& e = ents[t.entity_index];
     const int along_cell = t.vertical ? sgn16(e.fine_row) : sgn16(e.fine_col);
     const int along_sub = t.vertical ? e.sub_y : e.sub_x;
@@ -490,6 +511,10 @@ void RailSystem::tick_tram(Tram& t, std::vector<Entity>& ents) {
             }
         }
     }
+    // 0x621020 L379 calls 0x611300 after the re-entry hold. The
+    // movement budget gets one jitter draw per update, even at 10x.
+    int budget = kTramSpeed * scale;
+    if (rng && (rng->next_u32() & 31u) == 0) ++budget;
     // The waypoint: one cell past the edge, travel-axis sub 48.
     const int target = (t.dir > 0) ? 96 * t.span + 48 : -96 + 48;
     int w = 96 * along_cell + along_sub;
@@ -497,7 +522,7 @@ void RailSystem::tick_tram(Tram& t, std::vector<Entity>& ents) {
     if (room <= 0)
         w = target;   // at (or a corrupt pose past) the waypoint: arrive
     else
-        w += t.dir * std::min(room, kTramSpeed);
+        w += t.dir * std::min(room, budget);
     if (w == target) {
         // Arrival: the other rail, the opposite waypoint, the tail of that
         // direction's queue (0x621020 :895-950 / :1065-1078).
@@ -508,6 +533,9 @@ void RailSystem::tick_tram(Tram& t, std::vector<Entity>& ents) {
     }
     int cell = 0, sub = 0;
     split_floor(w, cell, sub);
+    // 0x6145C0 L-end, rand(0x2F2). An unobstructed tram entering
+    // a new cell refreshes its gap. The rail queues maintain spacing.
+    if (rng && cell != along_cell) (void)rng->next_u32();
     if (t.vertical) {
         e.fine_col = u16(t.fixed);
         e.fine_row = u16(cell);
@@ -701,7 +729,7 @@ void RailSystem::tick(EntityStore& entities, const CityGrid& grid, int tick_scal
     step_trams(entities, grid, tick_scale);
 }
 
-void RailSystem::step_trams(EntityStore& entities, const CityGrid& grid, int tick_scale) {
+void RailSystem::step_trams(EntityStore& entities, const CityGrid& grid, int tick_scale, IRng* rng) {
     auto& ents = entities.all_mutable();
     const int scale = std::max(1, tick_scale);
     for (Tram& t : trams_) {
@@ -710,9 +738,11 @@ void RailSystem::step_trams(EntityStore& entities, const CityGrid& grid, int tic
         resolve_tram_run(t, ents[t.entity_index], grid);
         if (t.valid && t.dir == 0) t.dir = tram_dir_for(t.vertical, t.rail);
     }
-    for (int s = 0; s < scale; ++s)
+    // Native saves retain their original per-pixel-time update order.
+    const int step = rng ? scale : 1;
+    for (int s = 0; s < scale; s += step)
         for (Tram& t : trams_)
-            if (t.valid && t.entity_index < ents.size()) tick_tram(t, ents);
+            if (t.valid && t.entity_index < ents.size()) tick_tram(t, ents, step, rng);
 }
 
 }  // namespace goc::core

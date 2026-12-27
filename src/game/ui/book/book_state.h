@@ -46,6 +46,7 @@ struct OptionsState {
     // +16952: the slot list's mode (1 = load list, 4 = save list).
     int slot_mode = 0;
     bool objectives = false;     // +17037 the Objectives popup is up
+    int objectives_scroll = 0;
     bool objectives_enter = false;   // 0x4A6060: type-14 +388
     // +16970..+16972: the Quit button (106/107/108) whose confirm is up —
     // lit until the dialog slot +5312 is gone again (0 = none).
@@ -207,7 +208,13 @@ struct BookState {
     std::array<std::uint32_t, 3> dip_tab_spy{};
     std::array<std::uint8_t, 3> dip_tab_state{2, 2, 2};
     bool dip_card_shown = true;
-    std::array<bool, 5> dip_toggle{};
+    // The five toggles: the four colours, then the hoods; behind them a custom game's other colours (dip_toggle_of).
+    std::array<bool, kMaxGangs + 1> dip_toggle{};
+    static constexpr std::size_t kHoodsToggle = 4;
+    static constexpr std::size_t dip_toggle_of(int row) {
+        return static_cast<std::size_t>(row < kGangs ? row : row + 1);
+    }
+    bool second_gangs = false;   // the pages' gang tabs show colours 5 to 8 (gang_tabs.h)
     int dip_price = 0;
     bool dip_clip = false;
     std::uint8_t dip_accept = 2;

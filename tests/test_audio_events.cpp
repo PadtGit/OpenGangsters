@@ -1990,34 +1990,15 @@ GOC_TEST(audio_aud1_one_gunshot_per_released_shot) {
     EXPECT_EQ(mismatched_frames, 0);
 }
 
-GOC_TEST(audio_construction_timer_702470_plays_the_fifteen_handles) {
-    // ConstructionSounds_Load 0x702270 loads the five raws
-    // (Bulldozer / Saw / Hammering / Excavator / Jackhammer) and two copies of each, 15
-    // handles; its 1000 ms timer 0x7023F0 runs 0x702470: per handle, rand() & 7 >= 3 and not
-    // playing (0x733BB0) -> volume -(rand() & 0x1FFF), pan (rand() & 0x3FFF) - 0x2000, one
-    // Play. No site, no position, no game state (the old positional loops at works_state-4
-    // cells were the recode's).
-    for (int i = 0; i < kConstructionRawCount; ++i) {
-        const std::string rel = construction_raw_rel(i);
-        EXPECT(!rel.empty());
-    }
-    EXPECT(construction_raw_rel(0) == "Sound/Bulldozer.raw");
-    EXPECT(construction_raw_rel(1) == "Sound/Saw.raw");
-    EXPECT(construction_raw_rel(2) == "Sound/Hammering.raw");
-    EXPECT(construction_raw_rel(3) == "Sound/Excavator.raw");
-    EXPECT(construction_raw_rel(4) == "Sound/Jackhammer.raw");
-    EXPECT(construction_raw_rel(5).empty());
-    EXPECT(is_construction_sample(kSampleConstructionBase));
-    EXPECT(!is_construction_sample(74));
-
+GOC_TEST(audio_construction_sounds_stay_out_of_play_702520) {
+    // The construction sounds (0x702270, the 1000 ms timer 0x7023F0) are the loading screen's: all
+    // four loads (0x72BA90, 0x703BC0, 0x7045F0, 0x7047D0) stop the timer (0x702520) and free the
+    // handles (0x702230) before the session runs. RE-PIN: this test used to expect them in play,
+    // from a misreading of 0x702520 as "before a reload". So: two minutes of a street frame, running,
+    // paused and fast, ask for no clip outside Sound.dat (they were samples 0x100..0x104) and no loop.
     std::error_code ec;
     const fs::path scene = fs::path(GOC_GAME_ROOT) / "Scenarios" / "Scene1.dat";
     if (!fs::exists(scene, ec)) { std::printf("  (skipped: no install)\n"); return; }
-    for (int i = 0; i < kConstructionRawCount; ++i) {
-        const fs::path p = fs::path(GOC_GAME_ROOT) / "Sound" /
-                           fs::path(construction_raw_rel(i)).filename();
-        EXPECT(fs::exists(p, ec));
-    }
     std::ifstream f(scene, std::ios::binary);
     goc::data::Bytes raw{std::istreambuf_iterator<char>(f),
                          std::istreambuf_iterator<char>()};
@@ -2029,43 +2010,17 @@ GOC_TEST(audio_construction_timer_702470_plays_the_fifteen_handles) {
 
     SoundEventService svc;
     svc.set_pan_curve(PanCurve::synthetic());
-    std::vector<int> busy(SoundEventService::kConstructionHandles, 0);
-    svc.set_instance_probe([&busy](int, int inst) {
-        return inst >= 0 && inst < static_cast<int>(busy.size()) && busy[inst] != 0;
-    });
     SoundListener lis;
-    const auto build_events = [](const std::vector<AudioEvent>& v) {
-        std::vector<AudioEvent> out;
-        for (const AudioEvent& e : v)
-            if (e.type == AudioEvent::Type::Clip && is_construction_sample(e.sample))
-                out.push_back(e);
-        return out;
-    };
-    // Before the first second: nothing.
-    EXPECT(build_events(svc.update(*w, lis, 0.5)).empty());
-    // The first tick: each handle at most once, raw k for k < 5, else (k - 5) / 2; a volume at
-    // or under 0 dB; about 5 / 8 of the 15 fire.
-    int fired = 0;
-    for (int t = 0; t < 40; ++t) {
-        const auto ev = build_events(svc.update(*w, lis, 1.0));
-        std::vector<int> seen(SoundEventService::kConstructionHandles, 0);
-        for (const AudioEvent& e : ev) {
-            EXPECT(e.inst >= 0 && e.inst < SoundEventService::kConstructionHandles);
-            if (e.inst < 0 || e.inst >= SoundEventService::kConstructionHandles) continue;
-            EXPECT_EQ(seen[e.inst]++, 0);
-            const int raw_k = e.inst < 5 ? e.inst : (e.inst - 5) / 2;
-            EXPECT_EQ(e.sample, kSampleConstructionBase + raw_k);
-            EXPECT(e.left <= 1.0f && e.right <= 1.0f);   // attenuation only
-        }
-        fired += static_cast<int>(ev.size());
+    int foreign = 0;
+    for (int t = 0; t < 120; ++t) {
+        lis.paused = t >= 40 && t < 80;
+        lis.speed_mult = t < 80 ? 1 : 4;
+        for (const AudioEvent& e : svc.update(*w, lis, 1.0))
+            if (e.type == AudioEvent::Type::Clip && e.sample >= 0x100) ++foreign;
+        for (const LoopWant& lw : svc.loops())
+            if (lw.sample >= 0x100) ++foreign;
     }
-    std::printf("  40 ticks: %d plays (5/8 of 600 = 375)\n", fired);
-    EXPECT(fired > 300 && fired < 450);
-    // A playing handle is skipped (0x733BB0).
-    std::fill(busy.begin(), busy.end(), 1);
-    for (int t = 0; t < 5; ++t) EXPECT(build_events(svc.update(*w, lis, 1.0)).empty());
-    // No looping site voices any more.
-    for (const LoopWant& lw : svc.loops()) EXPECT(!is_construction_sample(lw.sample));
+    EXPECT_EQ(foreign, 0);
 }
 
 GOC_TEST(audio_assault_resolution_voices) {

@@ -7,6 +7,7 @@
 // ContentTable_Generate (0x726C40) level-array machinery.
 #include "core/map/city_gen.h"
 #include "core/sim/recruit_site.h"
+#include "core/move/rail.h"
 #include "core/move/traffic.h"
 #include "data/xtx/data_file.h"
 
@@ -27,6 +28,7 @@
 #include "core/move/walk_quads.h"
 #include "core/police/police_roll.h"
 #include "core/police/fbi_pool.h"
+#include "core/rules/rule_tables.h"
 #include "core/sim/keeper_attitudes.h"
 #include "core/sim/keeper_record.h"   // The kitchen's M occupier
 #include "core/sim/name_roll.h"
@@ -148,7 +150,7 @@ struct Gen {
     CityGenResult out;
     int warehouse_blocks = 0;   // build_warehouse_cells calls (tests)
 
-    std::array<DistrictSeed, 12> seeds{};
+    std::array<DistrictSeed, 32> seeds{};   // the original registers 12; a bigger city more
     int n_seeds = 0;
     std::vector<RoadVertexRecord> road_vertices;   // S4: 0x673970's city+0x86FC records
 
@@ -675,7 +677,7 @@ struct Gen {
         if (cand.empty()) {
             build_warehouse_cells(bx, by);   // the content stays for the roll
         } else {
-            const int kind = cand[D() % static_cast<std::uint32_t>(cand.size())];
+            const int kind = cand[pick_of(cand, false)];
             if (split_rng) build_estate(bx, by, kind, 3);
             else if (kind == kRecRadio) radio_estate(bx, by);
             else industrial_estate(bx, by, kind);
@@ -786,6 +788,7 @@ struct Gen {
     // record: new(0x54) 0x40166D, vt+12 = 0x5A2CD0, the install. Same stream, same name grids.
     void shop_keeper_6268D0(Cell& c) {
         PersonInitCtx ctx{decor};
+        ctx.gangs = p.gang_slots();
         ctx.k = PersonInitConsts::from(constants);
         if (p.person_looks && p.person_looks->ready()) ctx.looks = p.person_looks;
         if (names && !names->groups().empty()) ctx.names = &keeper_names;
@@ -794,6 +797,7 @@ struct Gen {
     void kitchen_keeper_55E8B0(Cell& c) {
         if (p.generator_pre_v276) return;
         PersonInitCtx ctx{decor};
+        ctx.gangs = p.gang_slots();
         ctx.k = PersonInitConsts::from(constants);
         if (p.person_looks && p.person_looks->ready()) ctx.looks = p.person_looks;
         if (names && !names->groups().empty()) ctx.names = &keeper_names;
@@ -857,7 +861,7 @@ struct Gen {
         int list[8] = {kRecBank, 0, 0, 0, 0, 0, 0, 0};
         int n = 1;
         while (!cand.empty() && n < 8) {
-            const std::size_t r = D() % static_cast<std::uint32_t>(cand.size());   // rng(0xE7)
+            const std::size_t r = pick_of(cand, true);   // rng(0xE7)
             list[n++] = cand[r];
             cand.erase(cand.begin() + static_cast<std::ptrdiff_t>(r));
         }
@@ -876,7 +880,7 @@ struct Gen {
             const int sz = size_of(rec);
             if (sz == 1) {
                 Cell& c = master(bx, by, sx, sy, rec);
-                gen726(c, 3, rec, 2, stale_flag & 0xFF, nullptr);
+                gen726(c, 3, rec, 2, p.fix_original_bugs ? static_cast<int>(D() & 1u) : (stale_flag & 0xFF), nullptr);
                 finish_master(c);
                 taken[sx][sy] = true;
                 pos += dir;
@@ -1031,7 +1035,7 @@ struct Gen {
                 if (!(cc && band) || k == kRecBank || k == 31 || k == 67) continue;
                 const std::size_t n = kinds.size();
                 kinds.push_back(k);
-                if (pass == 0) tags[n] = 0;
+                if (pass == 0 || p.fix_original_bugs) tags[n] = pass;
                 else tags[n + 1] = pass;       // Stored after the increment
             }
         }
@@ -1077,7 +1081,7 @@ struct Gen {
         }
         std::vector<int> list, ltag;
         while (!kinds.empty() && list.size() < 8) {
-            const std::size_t r = D() % static_cast<std::uint32_t>(kinds.size());   // rng(0xE3)
+            const std::size_t r = pick_of(kinds, true);   // rng(0xE3)
             list.push_back(kinds[r]);
             ltag.push_back(tags[r]);
             kinds.erase(kinds.begin() + static_cast<std::ptrdiff_t>(r));
@@ -2609,6 +2613,25 @@ struct Gen {
         if ((mask & 12) == 12) wall(bx, by, 3, 3, 62);
     }
 
+    // Which of these kinds the block takes: each as likely as the next (0xDF, 0xE3, 0xE7). In a custom game with
+    // changed amounts by how many places the city still wants to give it. There is seldom room for all that such a
+    // game asks for, and then the kinds keep the proportions the player gave them.
+    std::size_t pick_of(const std::vector<int>& kinds, bool by_size) {
+        if (!p.rules || p.rules->amounts().empty()) return D() % static_cast<std::uint32_t>(kinds.size());
+        std::vector<std::uint32_t> upto;
+        std::uint32_t sum = 0;
+        for (const int k : kinds) {
+            const data::EconRecord& r = econ.records[static_cast<std::size_t>(k)];
+            const std::int32_t missing = (r.city_capacity != 0 ? r.city_capacity : r.cc_max) - r.number_present;
+            const std::int32_t places = by_size ? std::max<int>(1, static_cast<std::uint8_t>(r.size)) : 1;
+            sum += static_cast<std::uint32_t>(std::clamp(missing / 64, 1, 10000) * places);
+            upto.push_back(sum);
+        }
+        const std::uint32_t high = D(), low = D();   // 15 bits each
+        const std::uint32_t at = (high << 15 | low) % sum;
+        return static_cast<std::size_t>(std::upper_bound(upto.begin(), upto.end(), at) - upto.begin());
+    }
+
     // Eligible business pick (0x54D3E0/0x54D850 gates, decor stream):
     // NP+64 <= CC, LV window contains block LV, exclude 102/31/67 for
     // commercial mixes; fallback = rows with NP == 0.
@@ -2657,6 +2680,7 @@ struct Gen {
     void phase_centre_downtown();
     void phase_corner_pois();
     void phase_orphanage_inner_civics();
+    void phase_more_landmarks();
     void phase_industrial();
     void add_seed(int bx, int by, int lv, int budget, int floor_lv, int content_id);
     void phase_districts();
@@ -2689,7 +2713,9 @@ struct Gen {
             if (std::abs(q.bx - bx) + std::abs(q.by - by) < dist) return false;
         return true;
     }
-    void place_quadrant_minipark(int quadrant, int& obx, int& oby);
+    bool place_quadrant_minipark(int quadrant, int& obx, int& oby);
+    // `n` of something in a 40 x 32 city; in a custom game's bigger one, in proportion.
+    int grown(int n) const { return p.rules ? grown_with_city(n, W * H) : n; }
 };
 
 bool Gen::build(int bx, int by, int id) {
@@ -2762,6 +2788,14 @@ void Gen::phase_block_ctors() {
 void Gen::phase_terrain() {
     const std::uint32_t v = R() % 20u;
     out.layout = (v == 0) ? 1 : (v == 1) ? 2 : 3;
+    if (p.rules) {   // 1 is yes and 2 is no; the draw above is made either way
+        const auto want = [this](Rule id, int bit) {
+            const std::int32_t w = p.rules->get(id);
+            if (w != 0) out.layout = w == 1 ? (out.layout | bit) : (out.layout & ~bit);
+        };
+        want(Rule::River, 1);
+        want(Rule::Railway, 2);
+    }
     out.has_river = (out.layout & 1) != 0;
     out.has_rail = (out.layout & 2) != 0;
 }
@@ -3223,7 +3257,7 @@ static const int kParkMaskContent[16] = {26, 33, 25, 28, 29, 66, 31, 62,
 // content (a pair is 62|63 horizontally, 64|65 vertically). The mini-park
 // writes no scratch-grid slot; the church loop blocks the pair. Returns the
 // LAST try's origin either way (the church loop reads it).
-void Gen::place_quadrant_minipark(int quadrant, int& obx, int& oby) {
+bool Gen::place_quadrant_minipark(int quadrant, int& obx, int& oby) {
     const int qx = (quadrant == 1 || quadrant == 3) ? W / 2 + 1 : 0;
     const int qy = (quadrant >= 2) ? H / 2 + 1 : 0;
     int pw = 1, ph = 2, x = 0, y = 0, tries = 0, freec = 0;
@@ -3246,7 +3280,7 @@ void Gen::place_quadrant_minipark(int quadrant, int& obx, int& oby) {
     } while (pw * ph > freec && tries < 1000);
     obx = x;
     oby = y;
-    if (tries >= 1000) return;
+    if (tries >= 1000) return false;
     // Per block (x outer, 00539F60.txt:226-305): 0x54AE60(mask & 0xF),
     // 0x554D50(mask & 0xF), 0x54A970 / 0x553C70(mask >> 4), the LV, the
     // 0x545A40 park case, then every type-0 cell with lane code 0x29 takes
@@ -3262,7 +3296,7 @@ void Gen::place_quadrant_minipark(int quadrant, int& obx, int& oby) {
                 blk(x + i, y + j).lv = static_cast<std::uint8_t>(R() % 8u + 67);
                 build_park_block_pre_v204(x + i, y + j, kParkMaskContent[mask & 15], mask);
             }
-        return;
+        return true;
     }
     for (int i = 0; i < pw; ++i)
         for (int j = 0; j < ph; ++j) {
@@ -3280,6 +3314,7 @@ void Gen::place_quadrant_minipark(int quadrant, int& obx, int& oby) {
                     if (c.type == 0 && c.shape == 41) c.attr = 0;
                 }
         }
+    return true;
 }
 
 // ---- §3.8 ring POIs around the outer avenue corners -------------------------
@@ -3360,9 +3395,10 @@ void Gen::phase_corner_pois() {
                 if (c.type == 0) c.attr = 0;
             }
     };
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < grown(4); ++k) {
         int x = 0, y = 0;
-        place_quadrant_minipark(k, x, y);
+        // The original builds on a failed try too; a bigger city's extra church is left out then.
+        if (!place_quadrant_minipark(k % 4, x, y) && k >= 4) continue;
         const int right = in_map(x + 1, y) ? content(x + 1, y) : kFree;
         int cbx = x, cby = y, cid = kChurchB;
         if (is_park(right)) {
@@ -3404,12 +3440,12 @@ void Gen::phase_corner_pois() {
         }
     }
     // schools (LV rng 0x9E), +-1..8 each axis
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < grown(4); ++k) {
         for (int t = 0; t < kSpinCap; ++t) {
             const int dx = pm8();
             const int dy = pm8();
-            const int bx = corner_x[k] + dx;
-            const int by = corner_y[k] + dy;
+            const int bx = corner_x[k % 4] + dx;
+            const int by = corner_y[k % 4] + dy;
             if (!free_block(bx, by)) continue;
             const std::uint8_t lv = static_cast<std::uint8_t>(R() % 11u + 70);
             blk(bx, by).lv = lv;
@@ -3480,12 +3516,33 @@ void Gen::phase_orphanage_inner_civics() {
     }
 }
 
+// The department stores and premium corners a bigger city has beyond the original's six and four,
+// anywhere free and apart. Each gets its own district, so shops spread over the whole city.
+void Gen::phase_more_landmarks() {
+    const auto place = [&](int cid, int stock, int lv_lo) {
+        for (int i = stock; i < grown(stock); ++i)
+            for (int t = 0; t < 4096; ++t) {
+                const int bx = 1 + static_cast<int>(R() % static_cast<std::uint32_t>(W - 2));
+                const int by = 1 + static_cast<int>(R() % static_cast<std::uint32_t>(H - 2));
+                if (!free_block(bx, by) || !min_poi_distance(bx, by, 4)) continue;
+                const std::uint8_t lv = static_cast<std::uint8_t>(R() % 11u + lv_lo);
+                blk(bx, by).lv = lv;
+                build(bx, by, cid);
+                claim_grid(bx, by, lv);
+                out.pois.push_back({cid, bx, by});
+                break;
+            }
+    };
+    place(kDeptStore, 6, 195);
+    place(kPremium, 4, 145);
+}
+
 // ---- §3.12 district seed registrar (0x5370B0) -------------------------------
 // (005370B0.txt): at most 12 seeds; the record starts radius 1 and
 // claimed 0 — the seed's own slot, written {lv, index} only when its id is
 // 0xFF, is NOT counted (every landmark seed sits on a 0xFE slot anyway).
 void Gen::add_seed(int bx, int by, int lv, int budget, int floor_lv, int content_id) {
-    if (n_seeds >= 12) return;
+    if (n_seeds >= static_cast<int>(seeds.size())) return;
     DistrictSeed& s = seeds[static_cast<std::size_t>(n_seeds)];
     s = DistrictSeed{};
     s.x = bx;
@@ -3512,25 +3569,28 @@ void Gen::add_seed(int bx, int by, int lv, int budget, int floor_lv, int content
 // result, the water plant (rng 0xB3 [0xB4] + LV 0xB5), the power plant
 // (0x12C [0xB6] + LV 0xB7) and seed 11 AT the spiral result (budget 0xB9).
 void Gen::phase_industrial() {
-    const int total = static_cast<int>(R() % 51u) + 200;      // 200..250 blocks
-    const int b = total + static_cast<int>(R() % 41u) - 64;   // commercial share
+    int total = static_cast<int>(R() % 51u) + 200;      // 200..250 blocks
+    int b = total + static_cast<int>(R() % 41u) - 64;   // commercial share
+    const int districts = p.rules ? p.rules->get(Rule::BusinessBlocks) : 100;
+    total = total * districts / 100;
+    b = b * districts / 100;
     const int share = (total - b) >> 2;
     // seed 0: city centre
     add_seed(out.centre_bx, out.centre_by, static_cast<int>(R() % 11u + 195),
-             b - 6 * (b >> 3), 80, 15);
+             grown(b - 6 * (b >> 3)), 80, 15);
     // seeds 1..6: department-store landmarks (placement order)
     int lm = 0;
     for (const CityGenPoi& q : out.pois) {
-        if (q.content != kDeptStore || lm >= 6) continue;
+        if (q.content != kDeptStore || lm >= grown(6)) continue;
         add_seed(q.bx, q.by, blk(q.bx, q.by).lv, b >> 3, 80, 15);
         ++lm;
     }
     // seeds 7..10: premium corners; the fourth takes the residual remainder
     int pc = 0;
     for (const CityGenPoi& q : out.pois) {
-        if (q.content != kPremium || pc >= 4) continue;
+        if (q.content != kPremium || pc >= grown(4)) continue;
         add_seed(q.bx, q.by, blk(q.bx, q.by).lv,
-                 pc < 3 ? share : total - 3 * share - b, 80, 15);
+                 pc != 3 ? share : total - 3 * share - b, 80, 15);
         ++pc;
     }
 
@@ -3554,7 +3614,7 @@ void Gen::phase_industrial() {
     }
     const bool mirror = (R() & 1u) != 0;
     bool found = false;
-    for (int n = 0, seg = 1, step = 0, half = 0; n < 1280; ++n) {
+    for (int n = 0, seg = 1, step = 0, half = 0; n < grown(1280); ++n) {
         if (mirror) { ax -= dx; ay -= dy; } else { ax += dx; ay += dy; }
         if (in_map(ax, ay) && grid_id(ax, ay) == 0xFF) {
             if (!out.has_river) {
@@ -3624,7 +3684,7 @@ void Gen::phase_industrial() {
     place_near(kPowerPlant);
     // seed 11: the industrial district AT the spiral result, LV = its grid
     // value (the docks roll), budget rng(0xB9)%10+46, floor 64, content 11.
-    add_seed(ax, ay, grid_val(ax, ay), static_cast<int>(R() % 10u) + 46, 64, 11);
+    add_seed(ax, ay, grid_val(ax, ay), grown((static_cast<int>(R() % 10u) + 46) * districts / 100), 64, 11);
 }
 
 // ---- §4 districts ------------------------------------------------------------
@@ -3822,7 +3882,8 @@ void Gen::phase_districts() {
 void Gen::phase_parks() {
     const int qx[4] = {0, W / 2 + 1, 0, W / 2 + 1};
     const int qy[4] = {0, 0, H / 2 + 1, H / 2 + 1};
-    for (int q = 0; q < 4; ++q) {
+    for (int k = 0; k < grown(4); ++k) {
+        const int q = k % 4;
         int w = 2, h = 2, bx = 0, by = 0, tries = 0;
         bool ok = false;
         do {
@@ -4143,7 +4204,7 @@ void Gen::phase_seams_and_vertices() {
             p->vertex_gate = true;
             p->claims |= 0x10u;
             const RoadVertexAssign a = road_vertex_assign(x, y, out.avenue_cols, out.avenue_rows, W, H, vstride);
-            p->word30 = (p->word30 & 0xFFFF0000u) | (a.code << 2) | (a.index << 5);
+            p->word30 = (p->word30 & 0xFFFE0000u) | (a.code << 2) | (a.index << 5);
             if (a.index < road_vertices.size() && !road_vertices[a.index].present) {
                 RoadVertexRecord& v = road_vertices[a.index];   // 0x47C390, then 0x47C7C0
                 v.present = true;
@@ -4702,6 +4763,19 @@ bool Gen::run() {
     live.assign(static_cast<std::size_t>(W) * H, 0u);
 
     econ = econ_state_from_tables(tables);
+    if (p.rules) apply_rules(*p.rules, econ, &tables.economics, true);
+    // A bigger city wants more businesses: every kind it may hold several of may appear more often, in
+    // proportion. A kind it holds once (the City Hall, the docks) stays single, and the newspapers and
+    // radio stations stay four, one for each quarter.
+    for (std::size_t k = 0; k < econ.records.size(); ++k) {
+        data::EconRecord& r = econ.records[k];
+        const int kind = static_cast<int>(k);
+        const bool factory = r.group == 1 && kind != kRecDocks;
+        if (kind == kRecNewspaper || kind == kRecRadio || (r.city_capacity <= 64 && !factory)) continue;
+        r.city_capacity = grown(r.city_capacity);
+        r.cc_min = grown(r.cc_min);
+        r.cc_max = grown(r.cc_max);
+    }
 
     phase_block_ctors();
     phase_terrain();
@@ -4715,6 +4789,7 @@ bool Gen::run() {
     phase_centre_downtown();
     phase_corner_pois();
     phase_orphanage_inner_civics();
+    phase_more_landmarks();
     phase_industrial();
     phase_districts();
     phase_parks();
@@ -5056,6 +5131,22 @@ void finish_generated_city(CityGrid& grid, data::EconState& econ, const Generate
     grid.set_street_names(std::move(vertical), std::move(horizontal));
 }
 
+namespace {
+// `cars` is the number in the player's Constants, for a setting nobody changed.
+GangStart custom_start(const CustomRules& r, bool player, int cars) {
+    const auto start = [&](Rule money, Rule hoods, Rule businesses, Rule own_cars) {
+        return GangStart{r.get(money), r.get(hoods), r.get(businesses), r.is_stock(own_cars) ? cars : r.get(own_cars)};
+    };
+    return player ? start(Rule::Money, Rule::Hoods, Rule::Businesses, Rule::Cars)
+                  : start(Rule::RivalMoney, Rule::RivalHoods, Rule::RivalBusinesses, Rule::RivalCars);
+}
+}  // namespace
+
+bool city_plan_sets_number(int kind) {
+    return kind == kRecDeptStore || kind == kRecBankLarge || kind == kRecBank || kind == kRecDocks ||
+           kind == kRecNewspaper || kind == kRecRadio;
+}
+
 std::optional<CityGenResult> generate_city(
     const CityGenParams& params, const data::EconomyTables& tables,
     const AppearanceTables* appearance, const data::NamesDat* names,
@@ -5093,10 +5184,14 @@ std::optional<CityGenResult> generate_city(
                     }
                 }
         }
+    const GangSlots slots = params.gang_slots();
     out.grid = CityGrid::from_generated(static_cast<std::uint32_t>(W),
                                         static_cast<std::uint32_t>(H),
                                         std::move(g.cells), std::move(zones),
                                         std::move(lvs));
+    out.grid.set_fix_original_bugs(params.fix_original_bugs);
+    out.grid.set_searched_whole(params.rules != nullptr);
+    out.grid.set_gang_slots(slots);
     // ((a)): the generator's avenue records (city+800+68i /
     // +1072+68i, dword +0) and river band bytes (city+5336 / +5337; 0x5330C0
     // 5 * min row and 5 * max row + 4, the
@@ -5126,19 +5221,19 @@ std::optional<CityGenResult> generate_city(
                 // init's 0x5A2CD0 at block (0, 0), seeded here with the grid's keeper
                 // table (the gangs do not exist yet: 0x6096B0 false for every g, +0x14).
                 if (c.occupied)
-                    for (int i = 0; i < 4; ++i)
+                    for (int i = 0; i < slots; ++i)
                         c.occ_crime[i] = keeper_crime_baseline(out.grid, c, i, 0, 0, false);
                 continue;
             }
             c.occupied = 1;
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < slots; ++i) {
                 c.occ_hostility[i] = static_cast<std::uint8_t>(96 + g.D() % 64u);
                 c.occ_fear[i] = static_cast<std::uint8_t>(96 + g.D() % 64u);
             }
             // 0x5330C0 runs the keeper's init 0x5A2CD0 the same
             // way: +0x20 := baseline at block (0, 0). The gangs do not exist yet in a generated
             // city, so 0x6096B0 is false for every g (+0x14), as the roster mint's note records.
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < slots; ++i)
                 c.occ_crime[i] = keeper_crime_baseline(out.grid, c, i, 0, 0, false);
         }
     }
@@ -5149,7 +5244,7 @@ std::optional<CityGenResult> generate_city(
     if (!params.generator_pre_v276)
         for (Cell& c : out.grid.cells_mutable())
             if (c.type == 7 && c.civic_kind == 0 && c.occupied)
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < slots; ++i)
                     c.occ_crime[i] = keeper_crime_baseline(out.grid, c, i, 0, 0, false);
 
     if (out.boot) {
@@ -5157,11 +5252,19 @@ std::optional<CityGenResult> generate_city(
         // the gang cars do not exist yet. Bind the unmodified map so
         // doors, vacant lots and search retries match the original.
         auto& boot = *out.boot;
+        // Four lines each way, each with trams both ways: 16 times the trams on one line. The
+        // original has 4 on a line (64 in all). A bigger city's lines may not have room for all of
+        // theirs (RailSystem::spawn_stock), and the rolls left over are unused.
+        boot.tram_gaps.resize(16 * static_cast<std::size_t>(g.grown(RailSystem::kTramsPerRail)));
         for (auto& gap : boot.tram_gaps) gap = ctor_gap54_of(g.R());
         EntityStore cars;
         TrafficSystem traffic;
         MovementSystem movement;
         CivilianDirector civilians;
+        traffic.set_fix_original_bugs(params.fix_original_bugs);
+        traffic.set_max_cars(static_cast<std::size_t>(g.grown(static_cast<int>(TrafficSystem::kMaxCars))));
+        movement.set_fix_original_bugs(params.fix_original_bugs);
+        civilians.set_fix_original_bugs(params.fix_original_bugs);
         movement.set_grid(&out.grid);
         civilians.set_grid(&out.grid);
         traffic.set_grid(&out.grid);
@@ -5201,11 +5304,33 @@ std::optional<CityGenResult> generate_city(
     }
 
     // ---- gangs: identity + diplomacy + treasury (§6.2) --------------------
-    const int n_gangs = std::clamp(params.opponents, 1, 3) + 1;
-    const int crew_n = std::clamp(params.starting_crew, 2, 50);
+    const int n_gangs = params.gang_count();
+    // Every gang starts alike (0x654C50), except in a custom game.
+    std::vector<GangStart> starts(
+        static_cast<std::size_t>(n_gangs),
+        {params.starting_cash, std::clamp(params.starting_crew, 2, 50), 1,
+         std::max(0, data::constant_or(constants, data::GameConstants::kStartingVehicles, 1))});
+    if (params.rules)
+        for (int gi = 0; gi < n_gangs; ++gi) {
+            GangStart& s = starts[static_cast<std::size_t>(gi)];
+            s = custom_start(*params.rules, ((params.player_gangs >> gi) & 1) != 0, s.cars);
+        }
     out.gangs.clear();
     std::uint32_t next_id = 1;
+    // Each gang's headquarters stands in its own part of the city: a quarter in the original. A custom game with five or
+    // six gangs cuts the city into six parts, with seven or eight into eight, more of them along the longer side.
+    const int parts = n_gangs <= kGangs ? kGangs : n_gangs <= 6 ? 6 : 8;
+    const int part_cols = parts == kGangs ? 2 : W >= H ? parts / 2 : 2;
+    const int part_rows = parts / part_cols;
     auto hq_quadrant_rect = [&](int q, int& x0, int& y0, int& x1, int& y1) {
+        if (parts != kGangs) {
+            const int col = q % part_cols, row = q / part_cols;
+            x0 = col * W / part_cols;
+            x1 = (col + 1) * W / part_cols;
+            y0 = row * H / part_rows;
+            y1 = (row + 1) * H / part_rows;
+            return;
+        }
         x0 = (q == 1 || q == 3) ? W / 2 : 0;
         y0 = (q >= 2) ? H / 2 : 0;
         // 0x413020 fills an inclusive rectangle. The middle block
@@ -5215,13 +5340,16 @@ std::optional<CityGenResult> generate_city(
     };
     const bool late_hosts = params.generator_pre_v294 || params.generator_pre_v288 ||
                             params.generator_pre_v165 || params.merged_roster_pre_v80;
-    std::array<Entity, 4> hosts;
+    PerGang<Entity> hosts;
     MovementSystem host_movement;
     CivilianDirector host_picks;
+    host_movement.set_fix_original_bugs(params.fix_original_bugs);
+    host_picks.set_fix_original_bugs(params.fix_original_bugs);
     host_movement.set_grid(&out.grid);
     host_picks.set_grid(&out.grid);
     const auto setup_person = [&](IRng& rng, NameRoller& roller) {
         PersonInitCtx ctx{rng};
+        ctx.gangs = slots;
         ctx.k = PersonInitConsts::from(constants);
         if (!params.generator_pre_v105 && params.person_looks && params.person_looks->ready())
             ctx.looks = params.person_looks;
@@ -5257,7 +5385,7 @@ std::optional<CityGenResult> generate_city(
     // 0x654C50 creates people against the city before the HQ offices
     // replace lots. Preserve the results for the existing store order.
     std::vector<Entity> residents, officers, church_staff;
-    std::array<std::uint32_t, 4> profiles{};
+    PerGang<std::uint32_t> profiles{};
     if (out.boot) {
         using GC = data::GameConstants;
         auto& boot = *out.boot;
@@ -5267,7 +5395,7 @@ std::optional<CityGenResult> generate_city(
             return std::max(0, data::constant_or(constants, index, fallback));
         };
         const int diff = params.ai_difficulty;
-        const std::array<bool, 4> ai = {false, true, true, true};
+        PerGang<bool> ai = per_gang(true);  ai[0] = false;
         const auto person = [](int tag) {
             Entity e;
             e.kind = EntityKind::Person;
@@ -5296,9 +5424,9 @@ std::optional<CityGenResult> generate_city(
             out.press_orgs.push_back(r);
         }
         BirdSystem birds;
-        birds.generate(g.rng);
+        birds.generate(g.rng, std::max(200, 5 * W), std::max(160, 5 * H));
         boot.birds = std::move(birds.flocks());
-        residents.resize(count(GC::kCiviliansInCity, 2000));
+        residents.resize(g.grown(count(GC::kCiviliansInCity, 2000)));
         for (auto& e : residents) {
             e = person(16);
             e.source_section = 15;
@@ -5331,7 +5459,7 @@ std::optional<CityGenResult> generate_city(
                        roll(data::constant_or(constants, GC::kMayorHostilityRange, 128));
         const int mf = data::constant_or(constants, GC::kMayorFearBase, 0) +
                        roll(data::constant_or(constants, GC::kMayorFearRange, 128));
-        for (int j = 0; j < 4; ++j) {
+        for (int j = 0; j < slots; ++j) {
             const int h = std::clamp(mh + roll(64) - 32, 0, 255);
             const int f = std::clamp(mf + roll(64) - 32, 0, 255);
             pair(boot.mayor, j, h, f, data::constant_or(constants, GC::kMayorSquealBase, 250));
@@ -5343,16 +5471,16 @@ std::optional<CityGenResult> generate_city(
         boot.chief = person(33);
         chief_init_56D040_identity(boot.chief, ctx);
         boot.police_zeal = static_cast<std::uint8_t>(128 + roll(128));
-        officers.resize(count(GC::kPoliceInCity, 400));
+        officers.resize(g.grown(count(GC::kPoliceInCity, 400)));
         for (auto& e : officers) {
             e = person(17);
             constable_init_516240_identity(e, ctx);
-            roll_police_officer(e, diff, constants, false, draw, draw);
+            roll_police_officer(e, diff, constants, false, draw, draw, slots);
             e.source_section = 15;
             e.has_home = true;
             e.facing = e.frame = 0;
         }
-        for (int j = 0; j < 4; ++j) {
+        for (int j = 0; j < slots; ++j) {
             int h, f;
             if (ai[j] || diff >= 3) { h = 128 + roll(128); f = roll(128); }
             else if (diff == 0) { h = roll(128); f = 64 + roll(128); }
@@ -5376,9 +5504,9 @@ std::optional<CityGenResult> generate_city(
             a.fine_row = a.home_row = static_cast<std::uint8_t>(out.civic_door[2][1]);
             a.sprite_row = e.sprite_row;
             a.anim_id = 16;
-            roll_fbi_agent(a, diff, constants, draw, draw);
+            roll_fbi_agent(a, diff, constants, draw, draw, slots);
         }
-        for (int j = 0; j < 4; ++j) {
+        for (int j = 0; j < slots; ++j) {
             const int h = data::constant_or(constants, 51, 128) + roll(data::constant_or(constants, 50, 128));
             const int range = data::constant_or(constants, 24, 128);
             const int f = range + roll(range);
@@ -5390,19 +5518,19 @@ std::optional<CityGenResult> generate_city(
             keeper_init2_468C80(e, ctx, ai, diff);
             church_staff.push_back(e);
         }
-        for (auto& profile : profiles) profile = draw();  // 0x6CAB20, all four constructors
+        for (auto& profile : first_gangs(profiles, slots)) profile = draw();  // 0x6CAB20, all four constructors
         g.rng.capture_state(state);
         boot.population_rng_state = static_cast<std::uint32_t>(state);
     }
     // quadrant assignment order starts at rand()%4 (§6.1).
-    int q_start = g.split_rng ? static_cast<int>(g.R() % 4u) : 0;
+    int q_start = g.split_rng ? static_cast<int>(g.R() % static_cast<unsigned>(parts)) : 0;
     for (int gi = 0; gi < n_gangs; ++gi) {
         GangDef gd;
         gd.human = (gi == 0);
         gd.active = true;
         gd.colour_index = gi;
-        gd.cash = params.starting_cash;
-        gd.ledger.ai_budget = params.starting_cash / 2;
+        gd.cash = starts[static_cast<std::size_t>(gi)].cash;
+        gd.ledger.ai_budget = gd.cash / 2;
         // AI personality profile: the GangCommand ctor's band roll from the
         // 24x7 table at city+0x1628
         // generated-city gangs have no scenario override, so they MUST roll
@@ -5446,9 +5574,9 @@ std::optional<CityGenResult> generate_city(
     // with no aggr write. Slots past the generated gang count stay at the
     // computer-gang 122 (the stance pass skips inactive gangs).
     if (!out.gangs.empty() && out.gangs[0].human) out.gangs[0].profile[4] = 126;
-    for (std::size_t gi = 0; gi < out.gangs.size() && gi < 4; ++gi) {
+    for (std::size_t gi = 0; gi < out.gangs.size() && gi < slots; ++gi) {
         GangDef& gd = out.gangs[gi];
-        for (std::size_t j = 0; j < 4; ++j) {
+        for (std::size_t j = 0; j < slots; ++j) {
             const bool other_exists = j < out.gangs.size();
             const bool other_human = other_exists && out.gangs[j].human;
             int att = 122;
@@ -5569,10 +5697,10 @@ std::optional<CityGenResult> generate_city(
     // 0x6566A0 at L1362, including slots without an active opponent.
     // 0x6CBE10 L39 -> 0x460640 takes the entire person roll
     // before either identity arm. Copy the surviving bytes below.
-    std::array<Entity, 4> commands;
+    PerGang<Entity> commands;
     if (!late_hosts) {
         auto ctx = setup_person(g.decor, g.keeper_names);
-        for (auto& c : commands) {
+        for (auto& c : first_gangs(commands, slots)) {
             c.kind = EntityKind::Person;
             c.raw_tag = 31;
             c.sprite_row = 3;
@@ -5590,7 +5718,9 @@ std::optional<CityGenResult> generate_city(
         e.gender = 1;
         if (ctx.looks) (void)pick_appearance(e, *ctx.looks, rng);
         if (ctx.names) (void)roller.roll(e.ethnic, false, rng, e.first_name, e.second_name);
-        e.loyalty = static_cast<std::uint8_t>(64 + rng.next_u32() % 128u);
+        // A custom game's loyalty moves the table the other men are rolled from; this roll does not read it.
+        const int more = params.rules ? params.rules->get(Rule::Loyalty) : 0;
+        e.loyalty = static_cast<std::uint8_t>(std::clamp(64 + static_cast<int>(rng.next_u32() % 128u) + more, 0, 255));
     };
     std::vector<std::uint8_t> cand_block(static_cast<std::size_t>(W) * H, 0);
     for (std::size_t bi = 0; bi < cand_block.size(); ++bi) {
@@ -5600,9 +5730,11 @@ std::optional<CityGenResult> generate_city(
                           (z >= 15 && z <= 18 && lv > 0x50 && lv < 0x5F))
                              ? 1 : 0;
     }
-    if (out.boot) q_start = static_cast<int>(g.R() % 4u);
+    if (out.boot) q_start = static_cast<int>(g.R() % static_cast<unsigned>(parts));
+    // No later headquarters within this many blocks of one: ten in the original, less where the parts are small.
+    const int hq_reach = parts == kGangs ? 10 : std::clamp((std::min(W / part_cols, H / part_rows) - 1) / 2, 1, 10);
     for (int gi = 0; gi < n_gangs; ++gi) {
-        const int q = (gi - q_start + 4) & 3;
+        const int q = (gi - q_start + parts) % parts;
         int x0, y0, x1, y1;
         hq_quadrant_rect(q, x0, y0, x1, y1);
         auto in_rect = [&](int fx, int fy) {
@@ -5627,8 +5759,9 @@ std::optional<CityGenResult> generate_city(
                 sum_y += static_cast<std::uint64_t>(fy);
                 ++n;
             }
-        int px = n ? static_cast<int>(sum_x / n) : FW;
-        int py = n ? static_cast<int>(sum_y / n) : FH;
+        // Without a hangout the original starts at the city's far corner; one of six or eight parts starts at its middle.
+        int px = n ? static_cast<int>(sum_x / n) : parts == kGangs ? FW : (x0 + x1) * 5 / 2;
+        int py = n ? static_cast<int>(sum_y / n) : parts == kGangs ? FH : (y0 + y1) * 5 / 2;
         // 2. jitter (0x60B040)
         int radius = params.ai_difficulty == 2 ? 50
                      : (params.ai_difficulty == 1 || params.ai_difficulty == 3) ? 20 : 0;
@@ -5719,8 +5852,8 @@ std::optional<CityGenResult> generate_city(
         if (out.boot) {
             // 0x6566A0 clears a 21 by 21 square on the
             // candidate mask (0x413090), shared by all four searches.
-            for (int by = std::max(0, hy / 5 - 10); by <= std::min(H - 1, hy / 5 + 10); ++by)
-                for (int bx = std::max(0, hx / 5 - 10); bx <= std::min(W - 1, hx / 5 + 10); ++bx)
+            for (int by = std::max(0, hy / 5 - hq_reach); by <= std::min(H - 1, hy / 5 + hq_reach); ++by)
+                for (int bx = std::max(0, hx / 5 - hq_reach); bx <= std::min(W - 1, hx / 5 + hq_reach); ++bx)
                     cand_block[static_cast<std::size_t>(by) * W + bx] = 0;
         }
         const std::pair<int, int> pickp{hx, hy};
@@ -5856,9 +5989,11 @@ std::optional<CityGenResult> generate_city(
             const int gw = static_cast<int>(out.grid.fine_width());
             const int gh = static_cast<int>(out.grid.fine_height());
             const bool v165 = !params.generator_pre_v165;
-            const int cmax = v165 ? std::min(gw, 200) : gw;
-            const int rmax = v165 ? std::min(gh, 160) : gh;
-            for (int col = 0; G < 4 && col < cmax; ++col) {
+            // The original's pass stops at its 200 x 160; a custom game's bigger city is covered whole.
+            const bool stock_bound = v165 && !params.rules;
+            const int cmax = stock_bound ? std::min(gw, 200) : gw;
+            const int rmax = stock_bound ? std::min(gh, 160) : gh;
+            for (int col = 0; G < slots && col < cmax; ++col) {
                 for (int row = 0; row < rmax; ++row) {
                     Cell* c = out.grid.at_mutable(static_cast<std::uint32_t>(col),
                                                   static_cast<std::uint32_t>(row));
@@ -5909,7 +6044,7 @@ std::optional<CityGenResult> generate_city(
             e.sub_x = e.sub_y = 48;
             hood_init2_6F1BE0(e, ctx);
         }
-        visit_recruit_sites(out.grid, host_picks, host_movement, g.rng, constants,
+        visit_recruit_sites(out.grid, host_picks, host_movement, g.rng, constants, params.gang_slots(),
             [&](const Cell& site, std::uint8_t tag, int keep, bool, const auto& install) {
                 // 0x660E60 pass three counts all unassigned men here,
                 // including a Hoods.xtx man placed by the opening ten.
@@ -5956,7 +6091,7 @@ std::optional<CityGenResult> generate_city(
         // authored rosters' source, sections 6-9 (World::load). Source 15 is the recode's
         // mark of a Scene1 section-15 owner, on no list (ai_field_units, 0x6D8B80's
         // gang_list_strength_of): a promoted roster man left the pool +0x148 for good.
-        e.source_section = static_cast<std::uint8_t>(6 + gi);
+        e.source_section = roster_section(gi);
         e.gang = gi;
         e.fine_col = static_cast<std::uint16_t>(fc);
         e.fine_row = static_cast<std::uint16_t>(fr);
@@ -6001,7 +6136,7 @@ std::optional<CityGenResult> generate_city(
     // bits 8-11, his identity known to every gang (the register's own L31 call is gang's
     // bit). Not for the pre-v88 generator.
     const auto known_to_every_gang = [&](Entity& e) {
-        if (!params.generator_pre_v88) e.identity_known_mask = 0x0F;
+        if (!params.generator_pre_v88) e.identity_known_mask = static_cast<std::uint8_t>(slots.mask());
     };
     const auto hire_quote = [&](Entity& e) {
         if (params.merged_roster_pre_v80) return;
@@ -6009,7 +6144,7 @@ std::optional<CityGenResult> generate_city(
         // changes only +0x84, leaving both attitude pairs intact.
         if (!params.generator_pre_v88)
             e.identity_known_mask |= static_cast<std::uint8_t>(1u << e.gang);
-        const int q = wage_quote(e);
+        const int q = wage_quote(e, params.rules ? params.rules->get(Rule::Wages) : 100);
         e.wage_demand = static_cast<std::uint16_t>(q < 0 ? 0 : q);
         e.wage = e.wage_demand;
     };
@@ -6026,12 +6161,12 @@ std::optional<CityGenResult> generate_city(
         if (params.generator_pre_v165 || params.generator_pre_v91 || params.merged_roster_pre_v80)
             return;
         const GangDef& hq = out.gangs[static_cast<std::size_t>(gang)];
-        const std::array<std::uint8_t, 4>* cl =
+        const PerGang<std::uint8_t>* cl =
             hq.hq_col >= 0 && hq.hq_row >= 0
                 ? out.grid.block_claims(static_cast<std::uint32_t>(hq.hq_col) / 5u,
                                         static_cast<std::uint32_t>(hq.hq_row) / 5u)
                 : nullptr;
-        for (std::size_t k = 0; k < 4; ++k) {
+        for (std::size_t k = 0; k < slots; ++k) {
             const bool turf = cl && (*cl)[k] > 0;
             e.attitude_crime[k] = static_cast<std::uint8_t>(
                 (base + e.attitude_hostility[k] - e.attitude_fear[k] + (turf ? 0 : 20)) & 0xFF);
@@ -6109,7 +6244,7 @@ std::optional<CityGenResult> generate_city(
             (void)pick_appearance_fn(e, *params.person_looks, name_draw);
         }
         if (roster_squeal >= 0 && !params.generator_pre_v91) {
-            for (std::size_t k = 0; k < 4; ++k) {
+            for (std::size_t k = 0; k < slots; ++k) {
                 const int h = (static_cast<int>(name_rng.next_u32() %
                                                 static_cast<std::uint32_t>(ill_host_range)) +
                                data::constant_or(constants, 41, 0)) &
@@ -6123,7 +6258,7 @@ std::optional<CityGenResult> generate_city(
             }
         }
         if (command_draws && !params.generator_pre_v88) {
-            for (std::size_t k = 0; k < 4; ++k) {
+            for (std::size_t k = 0; k < slots; ++k) {
                 (void)(name_rng.next_u32() % static_cast<std::uint32_t>(ill_host_range));
                 const int fr = static_cast<int>(name_rng.next_u32() %
                                                 static_cast<std::uint32_t>(ill_fear_range)) +
@@ -6172,7 +6307,7 @@ std::optional<CityGenResult> generate_city(
         data::constant_or(constants, data::GameConstants::kHoodFearBase, 0);
     const auto roll_hood_attitudes = [&](Entity& e) {
         if (params.merged_roster_pre_v80) return;
-        for (std::size_t k = 0; k < 4; ++k) {
+        for (std::size_t k = 0; k < slots; ++k) {
             const int h = static_cast<int>(name_rng.next_u32() %
                                            static_cast<std::uint32_t>(hood_host_range)) +
                           hood_host_base;
@@ -6189,7 +6324,7 @@ std::optional<CityGenResult> generate_city(
     const int assoc_slot =
         data::constant_or(constants, data::GameConstants::kStartingVehicles, 1);
     const auto neutral_toward_assoc_slot = [&](Entity& e) {
-        if (params.merged_roster_pre_v80 || assoc_slot < 0 || assoc_slot > 3) return;
+        if (params.merged_roster_pre_v80 || assoc_slot < 0 || assoc_slot >= slots) return;
         e.attitude_hostility[static_cast<std::size_t>(assoc_slot)] = 128;
         e.attitude_fear[static_cast<std::size_t>(assoc_slot)] = 128;
     };
@@ -6221,7 +6356,7 @@ std::optional<CityGenResult> generate_city(
             c.kind = EntityKind::Person;
             c.raw_tag = 31;
             c.type_index = 30;   // 0x6CBE10: this[10] = 30
-            c.source_section = static_cast<std::uint8_t>(6 + gi);
+            c.source_section = roster_section(gi);
             c.gang = gi;
             c.fine_col = static_cast<std::uint16_t>(gd.hq_col >= 0 ? gd.hq_col : W * 5 / 2);
             c.fine_row = static_cast<std::uint16_t>(gd.hq_row >= 0 ? gd.hq_row : H * 5 / 2);
@@ -6336,8 +6471,7 @@ std::optional<CityGenResult> generate_city(
     };
     for (int gi = 0; gi < n_gangs; ++gi) {
         if (out.boot) {
-            const int cars = data::constant_or(constants, data::GameConstants::kStartingVehicles, 1);
-            for (int k = 0; k < cars; ++k) {
+            for (int k = 0; k < starts[static_cast<std::size_t>(gi)].cars; ++k) {
                 out.boot->garage_gaps[gi].push_back(ctor_gap54_of(g.R()));
                 (void)g.R();   // 0x614E10 L170, placement flag bit 7
             }
@@ -6429,7 +6563,7 @@ std::optional<CityGenResult> generate_city(
         hire_quote(v73);   // 0x6D8D10 at L483
         refresh_crime(v73, gi, hood_squeal_base);   // vt+0x9C: 0x6F9720
         known_to_every_gang(v73);
-        for (int m = 0; m < crew_n - 3; ++m) {
+        for (int m = 0; m < starts[static_cast<std::size_t>(gi)].hoods - 3; ++m) {
             // The crew come from the hood factories: the first seven
             // 0x6F1CD0(class), the rest 0x6F1BE0 (class -1). Both end in the
             // Character Generation fill 0x4F2730: the row is the class, or
@@ -6593,7 +6727,7 @@ std::optional<CityGenResult> generate_city(
                 roll_police_officer(
                     e, police_difficulty, constants, e.raw_tag == 18,
                     [&g]() { return static_cast<std::uint32_t>(g.D()); },
-                    [&police_rng]() { return police_rng.next_u32(); });
+                    [&police_rng]() { return police_rng.next_u32(); }, slots);
                 out.entities.push_back(e);
             }
         }
@@ -6628,7 +6762,7 @@ std::optional<CityGenResult> generate_city(
                         roll_fbi_agent(
                             a, diff, constants,
                             [&g]() { return static_cast<std::uint32_t>(g.D()); },
-                            [&police_rng]() { return police_rng.next_u32(); });
+                            [&police_rng]() { return police_rng.next_u32(); }, slots);
                         out.fbi_pool.push_back(a);
                     }
                     break;
@@ -6641,14 +6775,14 @@ std::optional<CityGenResult> generate_city(
         {
             Msvc1998Rng press_rng((params.seed ? params.seed : 1u) * 1103515245u +
                                   0x50524553u);   // 'PRES'
-            std::array<bool, 4> ai{};
-            for (std::size_t k = 0; k < 4; ++k)
+            PerGang<bool> ai{};
+            for (std::size_t k = 0; k < slots; ++k)
                 ai[k] = !(k < out.gangs.size() && out.gangs[k].human);   // world+0x5FC + g
             const int diff = params.ai_difficulty;   // city+0x25BD
             const auto next = [&press_rng]() { return press_rng.next_u32(); };
-            const auto init_702710 = [&](std::array<std::uint8_t, 4>& h,
-                                         std::array<std::uint8_t, 4>& f) {
-                press_pairs_702710(next, ai, diff, h, f);   // core/sim/person_init.h
+            const auto init_702710 = [&](PerGang<std::uint8_t>& h,
+                                         PerGang<std::uint8_t>& f) {
+                press_pairs_702710(next, ai, diff, h, f, slots);   // core/sim/person_init.h
             };
             for (const CityGenPoi& q : out.pois) {
                 if (q.content != kNewspaper) continue;
@@ -6871,7 +7005,7 @@ std::optional<CityGenResult> generate_city(
             // at the command's initial (-1,-1) (0x6CAB20 L419 ->
             // 0x606340). Its block (0,0) has no HQ claim.
             // 0x4DB6A0 therefore adds 20 in all four slots.
-            for (std::size_t k = 0; k < 4; ++k)
+            for (std::size_t k = 0; k < slots; ++k)
                 e.attitude_crime[k] = static_cast<std::uint8_t>(
                     50 + e.attitude_hostility[k] - e.attitude_fear[k] + 20);
         }
@@ -6923,20 +7057,21 @@ std::optional<CityGenResult> generate_city(
     // blob's +21 = city+0x25BD, the byte 0x6CAB20 bands the gangs' profile
     // roll on above), not the number of rival gangs it was filled from.
     out.victory.opponents_ai = std::clamp(params.ai_difficulty, 0, 3);
-    out.victory.starting_cash = params.starting_cash;
-    out.victory.starting_hoods = crew_n;
+    out.victory.starting_cash = starts[0].cash;
+    out.victory.starting_hoods = starts[0].hoods;
     // G2B: 0x6CC190's starting cars, Constants[6] a gang (World::finalize_load).
     out.victory.starting_vehicles =
         params.generator_pre_v88
             ? -1
-            : std::max(0, data::constant_or(constants, data::GameConstants::kStartingVehicles, 1));
-    // KIT1 (G1, GOCS v109): 0x6CC190(hoods - 1) on every command: +0x330 = hoods - 1 (the
-    // 0x654C50 clamp 2..50 is crew_n's), +0x340 = Constants[4] (World::finalize_load).
-    out.victory.starting_revolvers = crew_n - 1;
+            : starts[0].cars;
+    // KIT1 (G1, GOCS v109): 0x6CC190(hoods - 1) on every command: +0x330 = hoods - 1 (after the
+    // 0x654C50 clamp 2..50), +0x340 = Constants[4] (World::finalize_load).
+    out.victory.starting_revolvers = starts[0].hoods - 1;
     out.victory.starting_dynamite =
         std::max(0, data::constant_or(constants, data::GameConstants::kStartingExplosives, 3));
     // Y4 ((3)): parked by 0x6161E0's spiral from the HQ (World::finalize_load).
     out.victory.starting_cars_at_hq = !params.generator_pre_v88 && !params.generator_pre_v93;
+    if (params.rules) out.victory.starts = starts;
     // No briefing - a New City has no session description (0x654C50 L280 sets city[8630]
     // only from dword_902940, which a mode-2 start never fills); the invented text is gone.
 
@@ -6955,6 +7090,19 @@ std::optional<CityGenResult> generate_city(
     if (static_cast<std::size_t>(g.econ.group_starts[4]) < g.econ.records.size())
         out.warehouse_np_built =
             g.econ.records[static_cast<std::size_t>(g.econ.group_starts[4])].number_present;
+    // A usual city holds about as many of each kind as it has customers for. With changed amounts or districts
+    // there is often room for fewer than were asked for, and with the customers of the missing ones the rest would
+    // earn several times more. So the customers, too, are as many as the city has businesses.
+    if (params.rules && (!params.rules->is_stock(Rule::BusinessBlocks) || !params.rules->amounts().empty()))
+        for (auto& rec : g.econ.records) {
+            if (rec.group != 0 && rec.group != 1) continue;
+            const std::int64_t asked = rec.city_capacity != 0 ? rec.city_capacity : (rec.cc_min + rec.cc_max) / 2;
+            const std::int64_t built = std::max(64, rec.number_present);
+            if (built >= asked) continue;
+            rec.cc_min = static_cast<std::int32_t>(rec.cc_min * built / asked);
+            rec.cc_max = static_cast<std::int32_t>(rec.cc_max * built / asked);
+            if (rec.city_capacity != 0) rec.city_capacity = static_cast<std::int32_t>(built);
+        }
     // step 14: random-capacity rows get their generated count as capacity.
     for (auto& rec : g.econ.records)
         if (rec.city_capacity == 0) rec.city_capacity = rec.number_present;
@@ -7026,9 +7174,13 @@ void square_ring_spiral(int sx, int sy, int w, int h, Pred&& pred) {   // 0x60AD
 }  // namespace
 
 int grant_starting_businesses(CityGrid& grid, const std::vector<GangDef>& gangs,
-                              int businesses) {
-    const int count = std::clamp(businesses, 1, 50) - 1;
-    if (count <= 0) return 0;
+                              int businesses, const std::vector<GangStart>& starts) {
+    const auto wanted = [&](std::size_t gi) {
+        return std::clamp(gi < starts.size() ? starts[gi].businesses : businesses, 1, 50) - 1;
+    };
+    int most = 0;
+    for (std::size_t gi = 0; gi < gangs.size(); ++gi) most = std::max(most, wanted(gi));
+    if (most <= 0) return 0;
     const int FW = static_cast<int>(grid.fine_width());
     const int FH = static_cast<int>(grid.fine_height());
     auto& cells = grid.cells_mutable();
@@ -7046,8 +7198,9 @@ int grant_starting_businesses(CityGrid& grid, const std::vector<GangDef>& gangs,
             front[gi] = grid.at(oc->premises->tile_col, oc->premises->tile_row);
     }
     int granted = 0;
-    for (std::size_t gi = 0; gi < gangs.size() && gi < 4; ++gi) {
+    for (std::size_t gi = 0; gi < gangs.size() && gi < kMaxGangs; ++gi) {
         if (gangs[gi].hq_col < 0) continue;
+        const int count = wanted(gi);
         int counter = 0;
         square_ring_spiral(gangs[gi].hq_col, gangs[gi].hq_row, FW, FH, [&](int x, int y) {
             if (counter >= count) return false;   // 0x657BE0: *a4 >= a3

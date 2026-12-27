@@ -33,6 +33,9 @@ void strand_payroll_nodes(EntityStore& ents, std::uint32_t index1, const Entity&
     if (!named) return;
     Entity clone = old;
     clone.detached = true;
+    // A runtime record: the save must make it again before it reads the records by position. Under the
+    // constable's own mark every save written after this was refused at the entity count.
+    if (clone.source_section < 0xFE) clone.source_section = 0xFE;
     clone.squad_index1 = 0;
     clone.payroll.clear();
     clone.id = 0xFFC00000u + static_cast<std::uint32_t>(ents.id_size());
@@ -68,7 +71,7 @@ void PoliceSquads::clear() {
 }
 
 bool promote_to_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t man_index,
-                           SquadList list) {
+                           SquadList list, GangSlots gangs) {
     auto& all = ents.all_mutable();
     if (man_index >= all.size()) return false;
     Entity& m = all[man_index];
@@ -86,7 +89,7 @@ bool promote_to_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t man_
     h.payroll_flags = 0;                   // the ctor's zero (0x5160D0)
     h.police_offer_mask = 0;   // 0x5160D0 L37
     h.squad_index1 = 0;                    // 0x748A60 L8
-    for (std::size_t k = 0; k < 4; ++k) h.attitude_crime[k] = crime_byte_head(h, k);   // 0x74A8D0
+    for (std::size_t k = 0; k < gangs; ++k) h.attitude_crime[k] = crime_byte_head(h, k);   // 0x74A8D0
     pool_remove(sq, i1);
     PoliceSquad s;
     s.head_index1 = i1;
@@ -120,7 +123,8 @@ std::uint32_t squad_trim_member(EntityStore& ents, PoliceSquads& sq, std::size_t
     return mi1;
 }
 
-bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_index) {
+bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_index,
+                       GangSlots gangs) {
     auto& all = ents.all_mutable();
     if (head_index >= all.size()) return false;
     const auto hi1 = static_cast<std::uint32_t>(head_index) + 1;
@@ -139,7 +143,7 @@ bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_ind
     h.payroll_flags = 0;
     h.police_offer_mask = 0;   // 0x5160D0 L37
     h.squad_index1 = 0;
-    for (std::size_t k = 0; k < 4; ++k) h.attitude_crime[k] = crime_byte_constable(h, k);
+    for (std::size_t k = 0; k < gangs; ++k) h.attitude_crime[k] = crime_byte_constable(h, k);
     sq.pool().push_back(hi1);              // the new constable goes to the pool tail
     for (const std::uint32_t mi1 : gone.members) {
         if (mi1 == 0 || mi1 > ents.size()) continue;
@@ -188,7 +192,7 @@ static bool beat_contains(const OrderQueue& q, std::uint16_t region) {
 }
 
 std::uint32_t squad_head_died(EntityStore& ents, PoliceSquads& sq, std::size_t head_index,
-                              const OrderQueue* orders) {
+                              const OrderQueue* orders, GangSlots gangs) {
     auto& all = ents.all_mutable();
     if (head_index >= all.size()) return 0;
     const auto hi1 = static_cast<std::uint32_t>(head_index) + 1;
@@ -245,7 +249,7 @@ std::uint32_t squad_head_died(EntityStore& ents, PoliceSquads& sq, std::size_t h
     n.payroll_flags = 0;
     n.police_offer_mask = 0;   // 0x5160D0 L37
     n.squad_index1 = 0;
-    for (std::size_t k = 0; k < 4; ++k) n.attitude_crime[k] = crime_byte_head(n, k);
+    for (std::size_t k = 0; k < gangs; ++k) n.attitude_crime[k] = crime_byte_head(n, k);
     for (const std::uint32_t mi1 : moved.members)
         if (mi1 != 0 && mi1 <= all.size()) all[mi1 - 1].squad_index1 = ni1;
     lst[slot] = std::move(moved);               // it takes the old one's list slot

@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "core/sim/world.h"
+#include "game/playing_tables.h"
 #include "game/spr_font.h"
 #include "game/pixel_font.h"
 #include "game/ui/chrome.h"
@@ -319,8 +320,8 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
     const int sh = screen_h / std::max(1, S);
     screen_h_ = sh;
     local_gang_ = local_gang;
-    if (all_kinds_.empty() && assets_.econ) {
-        build_kind_list(*assets_.econ, all_names_, all_kinds_);
+    if (const data::EconomicsTable* econ = playing_economics(world, assets_); all_kinds_.empty() && econ) {
+        build_kind_list(*econ, all_names_, all_kinds_);
     }
     const bool want_lt = (layers & 8u) != 0;
     if (want_lt && !lt_open_) {
@@ -379,7 +380,7 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
         const int run = world.census_run_total(g);
         const int prot = world.census_racket_total(g) - run;
         legend_strip_run(control_.strip, run, prot,
-                         [&](bool retain) { rebuild(control_, world, sh, retain); });
+                         [&](bool retain) { rebuild(control_, world, sh, retain); }, world.fix_original_bugs());
     }
 }
 

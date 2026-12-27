@@ -270,7 +270,7 @@ GOC_TEST(sweep15_value_score_prices_witnesses_police_and_keepers) {
     EXPECT_EQ(goc::core::value_score_person(p, 5, 0, &js, nullptr),
               1000 + 1000 * (60 + 178) / 510);
     // An invalid gang takes the plain arm (0x405FE7 fails).
-    EXPECT_EQ(goc::core::value_score_person(p, 5, 7, &js, nullptr), 300 + 300 * 128 / 255);
+    EXPECT_EQ(goc::core::value_score_person(p, 5, goc::kMaxGangs, &js, nullptr), 300 + 300 * 128 / 255);
     // Police (0x51B290): POLICE 500 + 500 * res / 255 even as a witness.
     p.raw_tag = 17;
     EXPECT_EQ(goc::core::value_score_person(p, 5, 0, &js, nullptr), 500 + 500 * 178 / 255);

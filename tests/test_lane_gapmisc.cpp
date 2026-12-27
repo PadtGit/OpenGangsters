@@ -398,8 +398,7 @@ GOC_TEST(gapmisc_press_generated_orgs_take_their_0x702710_init_draws) {
             else if (diff == 1) { lo[g] = 120; hi[g] = 151; flo[g] = 86; fhi[g] = 149; }
             else { lo[g] = 180; hi[g] = 211; flo[g] = 40; fhi[g] = 103; }
         }
-        const auto in = [&](const std::array<std::uint8_t, 4>& h,
-                            const std::array<std::uint8_t, 4>& fe) {
+        const auto in = [&](const auto& h, const auto& fe) {
             for (std::size_t g = 0; g < 4; ++g) {
                 EXPECT(h[g] >= lo[g] && h[g] <= hi[g]);
                 EXPECT(fe[g] >= flo[g] && fe[g] <= fhi[g]);

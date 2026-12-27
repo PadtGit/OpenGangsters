@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
 #include "core/move/movement.h"
@@ -95,7 +96,10 @@ struct Meeting {
 };
 
 class MeetingSystem {
+    bool fix_original_bugs_ = false;
 public:
+    void set_fix_original_bugs(bool enabled) { fix_original_bugs_ = enabled; }
+    bool fix_original_bugs() const { return fix_original_bugs_; }
     // The regroup's unlisted meetings take recode ids above this (retail's carry serial
     // 0; a listed meeting's id is its 0x5214F0 serial + 1).
     static constexpr std::uint32_t kUnlistedIdBase = 0x80000000u;
@@ -160,7 +164,7 @@ public:
     void set_telemetry(SimTelemetry* t) { telemetry_ = t; }
     // Each gang's command object (entity index + 1), retail's
     // class 30, which 0x5226D0's class switches send to their exits.
-    void set_gang_commands(const std::array<std::uint32_t, 4>& c) { commands_ = c; }
+    void set_gang_commands(const PerGang<std::uint32_t>& c) { commands_ = c; }
     // U7: the Crime.xtx table the crew prune reads (0x522EA0 tests
     // the order kind's authored manpower, game+0x16F8 + 32 * kind + 4).
     void set_crime_table(const data::CrimeTable* t) { crimes_ = t; }
@@ -236,7 +240,8 @@ private:
     void walk_to_meeting(Meeting& m, std::uint32_t leader1, EntityStore& entities,
                          OrderSystem& orders, MovementSystem& movement, IRng& rng);
     // 0x4DC340: the leader's +0x114 regrouped by their meetings.
-    void regroup_4DC340(std::uint32_t leader1, EntityStore& entities, OrderSystem& orders);
+    void regroup_4DC340(std::uint32_t leader1, EntityStore& entities, OrderSystem& orders,
+                        MovementSystem& movement, IRng& rng);
     std::vector<Meeting> direct_;   // direct_releases()
     // finish's release half: the kept orders to their men (or the host), the squads.
     void release_kept(Meeting& m, std::vector<CapturedOrder>& kept, EntityStore& entities,
@@ -253,7 +258,7 @@ private:
     std::vector<GangDef>* gangs_scratch_ = nullptr;   // finish() banking ctx
     const CityGrid* grid_scratch_ = nullptr;
     SimTelemetry* telemetry_ = nullptr;               // Event counters
-    std::array<std::uint32_t, 4> commands_{};   // set_gang_commands (a copy: a moved World keeps it)
+    PerGang<std::uint32_t> commands_{};   // set_gang_commands (a copy: a moved World keeps it)
     const data::CrimeTable* crimes_ = nullptr;        // U7: the prune's manpower column
 };
 

@@ -233,7 +233,7 @@ GOC_TEST(s16_mayor_pulls_the_chief_a_tenth_a_week) {
     wire_app_combat_tables(*w);
     w->set_opponents_ai(0);
     w->mayor_sentiment().hostility = {170, 255, 239, 255};
-    const std::array<std::uint8_t, 4> a0 = w->police_chief().a;
+    const goc::PerGang<std::uint8_t> a0 = w->police_chief().a;
     int guard = 0;
     while (w->week() < 1 && ++guard < 20000) w->advance(0.25);
     const goc::core::PoliceChief& c = w->police_chief();

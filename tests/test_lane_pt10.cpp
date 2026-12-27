@@ -108,7 +108,7 @@ GOC_TEST(pt10_roll_draw_order_and_bytes) {
     const auto next = [&]() { return script[at++ % script.size()]; };
     Entity e;
     e.raw_tag = 17;
-    goc::core::roll_police_officer(e, 0, nullptr, false, next, next);
+    goc::core::roll_police_officer(e, 0, nullptr, false, next, next, goc::GangSlots{});
     EXPECT_EQ(static_cast<int>(at), 11);
     EXPECT_EQ(static_cast<int>(e.police_stats[0]), 100);   // 100 % 192
     EXPECT_EQ(static_cast<int>(e.police_stats[3]), 2);     // 0x3F <= 100 < 0x9F: shotgun
@@ -125,13 +125,13 @@ GOC_TEST(pt10_roll_draw_order_and_bytes) {
     at = 0;
     Entity s;
     s.raw_tag = 18;
-    goc::core::roll_police_officer(s, 0, nullptr, true, next, next);
+    goc::core::roll_police_officer(s, 0, nullptr, true, next, next, goc::GangSlots{});
     for (std::size_t k = 0; k < 4; ++k)
         EXPECT_EQ(static_cast<int>(s.attitude_crime[k]), (h[k] - f[k] - 6) & 0xFF);
     // Difficulty 2: |rand| & 0xFF, then % 41 + 15; 1 and 3: % 220, % 36 + 5.
     at = 0;
     Entity d2;
-    goc::core::roll_police_officer(d2, 2, nullptr, false, next, next);
+    goc::core::roll_police_officer(d2, 2, nullptr, false, next, next, goc::GangSlots{});
     EXPECT_EQ(static_cast<int>(d2.police_stats[0]), 100);
     EXPECT_EQ(static_cast<int>(d2.police_stats[1]), 22);   // 7 % 41 + 15
     for (int d : {1, 3}) {
@@ -139,7 +139,7 @@ GOC_TEST(pt10_roll_draw_order_and_bytes) {
         std::size_t j = 0;
         const auto n2 = [&]() { return j < 3 ? hi[j++] : 0u; };
         Entity x;
-        goc::core::roll_police_officer(x, d, nullptr, false, n2, n2);
+        goc::core::roll_police_officer(x, d, nullptr, false, n2, n2, goc::GangSlots{});
         EXPECT_EQ(static_cast<int>(x.police_stats[0]), 219);
         EXPECT_EQ(static_cast<int>(x.police_stats[3]), 1);   // >= 0x9F: rifle
         EXPECT_EQ(static_cast<int>(x.police_stats[1]), 9);   // 40 % 36 + 5
@@ -164,7 +164,7 @@ GOC_TEST(pt10_roll_distribution_per_difficulty) {
             for (int i = 0; i < kN; ++i) {
                 Entity e;
                 e.raw_tag = static_cast<std::uint8_t>(i % 50 == 0 ? 18 : 17);
-                goc::core::roll_police_officer(e, d, c, e.raw_tag == 18, next, next);
+                goc::core::roll_police_officer(e, d, c, e.raw_tag == 18, next, next, goc::GangSlots{});
                 ++weapons[e.police_stats[3]];
                 bad += pt10_bad_man(e, d, true);
             }

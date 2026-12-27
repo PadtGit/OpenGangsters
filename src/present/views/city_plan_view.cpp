@@ -164,9 +164,9 @@ int CityPlanView::footprint_h(int client_h, bool street) {
     return (kBlock * ((client_h << 12) / 100)) >> 12;
 }
 
-int CityPlanView::border_frame(int col, int row) {
+int CityPlanView::border_frame(int col, int row, int bw, int bh) {
     // 0x4EE5B0: the ring ladder with the hard-coded 40 x 32.
-    return RooftopView::border_frame(col, row, kRingCols, kRingRows);
+    return RooftopView::border_frame(col, row, std::max(kRingCols, bw), std::max(kRingRows, bh));
 }
 
 const char* CityPlanView::zone_label(std::uint32_t zone) {
@@ -227,7 +227,7 @@ int CityPlanView::hq_marker_frame(int bc, int br, int local,
     const int owner = (m->premises && m->premises->owner_gang >= 0)
                           ? m->premises->owner_gang
                           : m->runner_gang;
-    if (owner < 0 || owner > 3) return -1;
+    if (!is_gang(owner)) return -1;
     const bool office = m->premises && m->premises->ill_type == 10;
     const int row = poi::row_of(rows, owner);   // map+0x214[owner]
     return office ? poi::hq_circle_row(row, true) : poi::gang_star_row(row, true);
@@ -259,7 +259,7 @@ void CityPlanView::render(Framebuffer& fb, int x0, int y0, int w, int h,
             const int col = col0 + j;
             const int sx = x0 + kBlock * j - remx;
             if (col < 0 || row < 0 || col >= bw || row >= bh) {
-                const int bf = border_frame(col, row);
+                const int bf = border_frame(col, row, bw, bh);
                 if (bf >= 0 && art_.borders &&
                     static_cast<std::size_t>(bf) < art_.borders->size())
                     tile(fb, clip, (*art_.borders)[static_cast<std::size_t>(bf)],
@@ -312,7 +312,7 @@ void CityPlanView::render(Framebuffer& fb, int x0, int y0, int w, int h,
                 (f.layers & kLayerSelection)) {
                 const auto* pl = grid_.block_prot_levels(static_cast<std::uint32_t>(col),
                                                          static_cast<std::uint32_t>(row));
-                const int lv = (pl && lg >= 0 && lg < 4)
+                const int lv = (pl && is_gang(lg))
                                    ? (*pl)[static_cast<std::size_t>(lg)]
                                    : 0;
                 tint = RooftopView::kRamp[std::min(lv + 1, 7)];
@@ -401,14 +401,15 @@ void CityPlanView::render(Framebuffer& fb, int x0, int y0, int w, int h,
             // Layer 0x800: the territory planes.
             if (f.layers & kLayerTerritory) {
                 // The stored planes city[610..613] (0x5C3C80).
-                int bits[4];
-                for (int g = 0; g < 4; ++g) bits[g] = grid_.zone_plane_at(g, col, row);
+                const int planes = grid_.gang_slots().n;
+                PerGang<int> bits{};
+                for (int g = 0; g < planes; ++g) bits[static_cast<std::size_t>(g)] = grid_.zone_plane_at(g, col, row);
                 const auto edge = [&](int bit, int ex, int ey, int ew, int eh) {
-                    for (int k = 0; k < 4; ++k) {
-                        const int g = (f.plane_phase + k) & 3;
-                        if (bits[g] & bit) {
+                    for (int k = 0; k < planes; ++k) {
+                        const int g = (f.plane_phase + k) % planes;
+                        if (bits[static_cast<std::size_t>(g)] & bit) {
                             fill(fb, clip, ex, ey, ew, eh,
-                                 pal[RooftopView::kGangLut[poi::row_of(f.gang_rows, g)]]);
+                                 RooftopView::border_colour(pal, poi::row_of(f.gang_rows, g)));
                             return;
                         }
                     }

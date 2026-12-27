@@ -15,11 +15,16 @@
 #include "game/ui/tip_surface.h"
 #include "game/spr_font.h"
 #include "present/camera/camera.h"
+#include "present/views/gang_text.h"
 #include "present/views/iso_view.h"
+#include "present/views/poi_icons.h"
 
 namespace goc::game::ui {
 
 using assets::Rgba;
+
+// Hints of the lower halves of the gangs' buttons: numbers behind every row of Tooltips.dat.
+constexpr int kMoreMuteTip = 10001;
 
 int msg_category(std::uint8_t type) {
     if (type <= 2) return 0;
@@ -109,7 +114,9 @@ void MsgReader::enqueue(std::uint8_t type, std::string title,
         // Message-arrival auto-slam (0x74E470 via 0x481C20): the
         // clock brakes to speed 1 so the player can react. Not in autoplay
         // soaks — they need the fast-forward held.
-        if (!app_.cfg.autoplay) app_.cmd.set_speed({0});
+        // Between players only where they share the clock: there it takes back this player's
+        // agreement to a faster one, as his own click would.
+        if (!app_.cfg.autoplay && (!app_.world.multiplayer() || app_.cmd.shared_clock())) app_.cmd.set_speed({0});
     }
 }
 
@@ -472,13 +479,21 @@ void MsgReader::layout(const FrameContext& fc) {
                      });
     // The generation mutes write the sim-side build gates
     // (inbox+146..151).
-    for (int c = 0; c < 6; ++c)
-        widgets_.add(kRdGenMuteId0 + c,
-                     reader_control_rect(kRdGenMuteId0 + c, S, bh), [this, c] {
-                         app_.cmd.toggle_gen_mute(
-                             {static_cast<std::uint32_t>(c)});
-                         cues_.play(UiCue::Click);
-                     });
+    const int more = app_.world.gang_slots().n - kGangs;
+    for (int c = 0; c < 6; ++c) {
+        WidgetRect r = reader_control_rect(kRdGenMuteId0 + c, S, bh);
+        const auto add = [this](int id, const WidgetRect& at, int slot) {
+            widgets_.add(id, at, [this, slot] {
+                app_.cmd.toggle_gen_mute({static_cast<std::uint32_t>(slot)});
+                cues_.play(UiCue::Click);
+            });
+        };
+        if (c < kGangs && c < more) {
+            r.h /= 2;
+            add(kRdMoreMuteId0 + c, {r.x, r.y + r.h, r.w, r.h}, core::TelegramFeed::mute_slot(kGangs + c));
+        }
+        add(kRdGenMuteId0 + c, r, c);
+    }
     // The bar: a press latches (click), the release fires (follow_drag).
     for (int i = 0; i < 6; ++i)
         widgets_.add(
@@ -606,6 +621,17 @@ void MsgReader::draw(FrameContext& fc) {
             if (gm[static_cast<std::size_t>(c)])
                 put((*wi)[static_cast<std::size_t>(82 + c)],
                     cx0 + 24 * (4 + c) * S, sy0);
+        // The lower halves of the gangs' buttons in a game with more than four.
+        for (int c = 0; c < kGangs && c < app_.world.gang_slots().n - kGangs; ++c) {
+            const bool off = gm[static_cast<std::size_t>(core::TelegramFeed::mute_slot(kGangs + c))];
+            const auto fr = static_cast<std::size_t>(present::poi::gang_filter(kGangs + c, off));
+            if (fr >= wi->size()) continue;
+            assets::Sprite half = (*wi)[fr];
+            const int top = half.h / 2;
+            half.pixels.erase(half.pixels.begin(), half.pixels.begin() + static_cast<std::ptrdiff_t>(top) * half.w);
+            half.h = static_cast<decltype(half.h)>(half.h - top);
+            draw_sprite_scaled(out, half, cx0 + 24 * (4 + c) * S, sy0 + top * S, half.w * S, half.h * S);
+        }
         if (inbox.lmb && widgets_.size() > 0) {
             const Widget* w = widgets_.at(inbox.mx, inbox.my, x, y);
             if (w != nullptr && w->id >= kRdFilterId0 && w->id < kRdGenMuteId0)
@@ -624,7 +650,7 @@ void MsgReader::draw(FrameContext& fc) {
             // palette ink (the seen person's gang colour / pal 1).
             const int pi = li < inks.size() ? inks[li] : -1;
             const assets::Rgba lnk =
-                pi >= 0 && pal ? (*pal)[static_cast<std::uint8_t>(pi)] : ink0;
+                pi >= 0 && pal ? present::ink_colour(*pal, static_cast<std::uint8_t>(pi)) : ink0;
             draw_run(out, *ui_font, cx0, ty, body_lines[li], lnk,
                      static_cast<float>(S));
             ty += lh;
@@ -691,6 +717,10 @@ int MsgReader::hover_code(int S, float mx, float my, const HoverIn& in,
         if (!in.glide) {
             const int n = code - kRdFilterId0;
             req.row = prev_code_ > 103 ? code + 436 : code - 11;
+            const int gang = code - kRdGenMuteId0;
+            if (gang >= 0 && gang < kGangs && gang < app_.world.gang_slots().n - kGangs &&
+                my >= inbox.y + static_cast<float>((21 + kRdStripH / 2) * S))
+                req.row = kMoreMuteTip + gang;
             req.ax = ix + 4 * S + 24 * n * S;
             req.ay = iy + (21 + kRdStripH + 15) * S;
         }
@@ -744,8 +774,11 @@ void MsgReader::hover_frame(int S, float mx, float my, bool topmost,
 
 void MsgReader::draw_tip(FrameContext& fc) const {
     if (tip_.shown == 0) return;
-    const auto& tips = app_.assets.tooltips;
-    const std::size_t ti = static_cast<std::size_t>(tip_.shown - 1);
+    static const std::vector<std::string> kMore{"Filter Purple gang messages", "Filter Teal gang messages",
+                                                "Filter Pink gang messages", "Filter Yellow gang messages"};
+    const bool more = tip_.shown >= kMoreMuteTip;
+    const auto& tips = more ? kMore : app_.assets.tooltips;
+    const std::size_t ti = static_cast<std::size_t>(tip_.shown - (more ? kMoreMuteTip : 1));
     if (ti >= tips.size() || tips[ti].empty() || !app_.assets.pal) return;
     const SprFont* tf = app_.assets.tip_font    ? &*app_.assets.tip_font
                         : app_.assets.ui_font   ? &*app_.assets.ui_font

@@ -54,6 +54,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
 #include "core/move/civilian_director.h"
@@ -89,7 +90,8 @@ public:
         std::uint8_t b98 = 0, b99 = 1, b9a = 0;
         // +0x9C..+0xAC: the per-target info counts 0x6317B0 writes at the book build;
         // zeroed by the ctor 0x630B30, transient (0x630E50 / 0x630D80 do not stream it).
-        std::array<std::int32_t, 5> count{};
+        // One row per buyer, each human's own book build (count[buyer][target]).
+        PerGang<std::array<std::int32_t, kMaxGangs + 1>> count{};   // the last target used: the available hoods
         std::array<Waypoint, 4> wp{};    // +0x76 / +0x7C / +0x82 / +0x88
     };
 

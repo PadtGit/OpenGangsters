@@ -199,6 +199,9 @@ bool CarPlanner::flood(const CarPos& from, const CarPos& to, std::int8_t& io_dx,
         if (s_from == -1 || s_to == -1) ymin = std::min(rc_.band_top - 5, ymin);
         // Clear the ring and the four bitmaps.
         ring_.clear();
+        // The original's ring is sized for its 200 x 160 city; a bigger one needs it in proportion.
+        const int ring_cap =
+            static_cast<int>(std::max<std::size_t>(kRingSize, kRingSize * cells / 32000));
         seen_h_.assign(cells, 0);
         seen_v_.assign(cells, 0);
         const auto idx = [&](int x, int y) {
@@ -218,7 +221,7 @@ bool CarPlanner::flood(const CarPos& from, const CarPos& to, std::int8_t& io_dx,
         };
         bool overflow = false;
         const auto push = [&](int x, int y, int dx, int dy, int parent) {
-            if (static_cast<int>(ring_.size()) >= kRingSize) {   // reduction (header)
+            if (static_cast<int>(ring_.size()) >= ring_cap) {   // reduction (header)
                 overflow = true;
                 return;
             }
@@ -248,7 +251,7 @@ bool CarPlanner::flood(const CarPos& from, const CarPos& to, std::int8_t& io_dx,
         while (found_entry < 0 && !overflow) {
             if (head == static_cast<int>(ring_.size())) break;   // dry
             const int ei = head;
-            if (++head >= kRingSize) head = 0;   // only the pop index wraps
+            if (++head >= ring_cap) head = 0;   // only the pop index wraps
             ++last_flood_pops;
             const FloodEntry e = ring_[static_cast<std::size_t>(ei)];
             int x = e.x, y = e.y;

@@ -439,10 +439,10 @@ SetupSites build_setup_sites(const core::CityGrid& grid,
     //    g); 0x406B68 = 0x5DDC60 (the D.A. witness mark, Entity::case_witness_mark).
     {
         const auto category = [&](const core::Cell& m) { return cell_category(m, human); };
-        std::array<std::size_t, 4> commands{SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        PerGang<std::size_t> commands = per_gang(SIZE_MAX);
         for (std::size_t i = 0; i < ents.size(); ++i) {
             const auto& e = ents[i];
-            if (e.kind == core::EntityKind::Person && e.raw_tag == 31 && e.gang >= 0 && e.gang < 4)
+            if (e.kind == core::EntityKind::Person && e.raw_tag == 31 && is_gang(e.gang))
                 commands[static_cast<std::size_t>(e.gang)] = i;
         }
         struct Occ {
@@ -464,7 +464,7 @@ SetupSites build_setup_sites(const core::CityGrid& grid,
                     o.rival = f.gang != human;
                 } else {
                     o.rival = g != human;
-                    if (g < 4) o.person = commands[static_cast<std::size_t>(g)];
+                    if (is_gang(g)) o.person = commands[static_cast<std::size_t>(g)];
                 }
                 if (o.person != SIZE_MAX) {
                     const auto& host = ents[o.person];
@@ -732,6 +732,7 @@ const SiteMask* ground_page_plane(const SetupSites& s, int kind) {
         case 0x00: return &s.go_to;
         case 0x0C: return &s.explore;
         case 0x07: return &s.collect;   // S37: page 4 (0x5B1D70 case 4, +0xBC)
+        case 0x12: return &s.extort;    // page 15 (0x5B1D70 case 0xF, +11912 = +0xDC)
         case 0x02: return &s.run;       // S40: page 3 (0x5B1D70 case 3, +0x19C)
         case 0x01: return &s.guard;     // S40: page 8 (0x5B1D70 case 8, +0x1AC)
         default: return nullptr;

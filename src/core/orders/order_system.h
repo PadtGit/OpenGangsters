@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/combat/bout.h"
 #include "core/combat/choreo.h"
 #include "core/combat/combat.h"
@@ -76,31 +77,31 @@ public:
 // Politics/legitimacy state (A6): tax ledger, election campaigns, the
 // go-straight mode. Owned by the World; mutated by the politics executors.
 struct PoliticsState {
-    std::array<std::int64_t, 4> tax_due{};       // accrued 10% of positive net
-    std::array<std::int64_t, 4> tax_paid{};      // lifetime paid (ledger row)
+    PerGang<std::int64_t> tax_due{};       // accrued 10% of positive net
+    PerGang<std::int64_t> tax_paid{};      // lifetime paid (ledger row)
     // NOT state any more. The toggle is the accountant's +0xF8 (Entity::evade_tax,
     // World::gang_evading). The member only carries a pre-v123 save's per-gang byte from the
     // loader to its migration (save_state.cpp), and the layout's section C still writes a byte.
-    std::array<bool, 4> tax_evading{};
-    std::array<bool, 4> campaigning{};           // RunForOffice active
-    std::array<std::int64_t, 4> campaign_spend{};
-    std::array<bool, 4> straight{};              // GoStraight mode
+    PerGang<bool> tax_evading{};
+    PerGang<bool> campaigning{};           // RunForOffice active
+    PerGang<std::int64_t> campaign_spend{};
+    PerGang<bool> straight{};              // GoStraight mode
     int mayor_gang = -1;   // latest gang winner for news and legacy saves
     // 0x4BD310 sets only the winning command's +1228.
     std::uint8_t mayor_flags = 0;
     bool has_mayor(std::size_t gang) const {
         return (mayor_gang >= 0 && static_cast<std::size_t>(mayor_gang) == gang) ||
-               (gang < 4 && (mayor_flags & (1u << gang)) != 0);
+               (gang < kMaxGangs && (mayor_flags & (1u << gang)) != 0);
     }
     void elect_gang(int gang) {
-        if (gang >= 0 && gang < 4) mayor_flags |= static_cast<std::uint8_t>(1u << gang);
+        if (gang >= 0 && gang < kMaxGangs) mayor_flags |= static_cast<std::uint8_t>(1u << gang);
         mayor_gang = gang;
     }
     // The lawyer's employed-police book (gang+0x48C lawyer +0xD8
     // officers count — the FBI corruption-purge story gates on the four
     // gangs' books exceeding 100, 0x59B9C0). One Employ Police purchase
     // greases one precinct.
-    std::array<std::int32_t, 4> employed_police{};
+    PerGang<std::int32_t> employed_police{};
     // ---- election race (16a; retail race record
     // 0x4BBD30 {principals +0xC/+0x10, extras[4], tallies[6]}): both
     // principal slots are NPC officials drawn from the judges pool
@@ -134,8 +135,8 @@ struct PoliticsState {
     std::uint8_t race_phase = 0;
     bool race_repeat = false;
     bool principal_a_is_mayor = false;
-    std::array<std::int8_t, 4> race_extras{{-1, -1, -1, -1}};
-    std::array<std::int32_t, 6> tallies{};
+    PerGang<std::int8_t> race_extras = per_gang<std::int8_t>(-1);
+    std::array<std::int32_t, 2 + kMaxGangs> tallies{};
     std::vector<std::uint32_t> drafted;
     // The mayor org (city[169]) and its official record's +0x70 counter:
     // 0x4C32F0 counts it weekly and begins a race when it passes 21 (then
@@ -165,15 +166,15 @@ inline constexpr std::size_t kOrderBombSlot = 5;
 // (0x4CC8F0) halves / lowers by 64 for the buyer. GOCS v37 tail (d).
 struct NewspaperOrg {
     std::int16_t office_col = -1, office_row = -1;
-    std::array<std::uint8_t, 4> hostility{128, 128, 128, 128};
-    std::array<std::uint8_t, 4> fear{128, 128, 128, 128};
+    PerGang<std::uint8_t> hostility = per_gang<std::uint8_t>(128);
+    PerGang<std::uint8_t> fear = per_gang<std::uint8_t>(128);
     // (2) (lane econ2): the rest of the org's M base the Bribe roll 0x4DD6A0 reads and
     // writes. crime = +0x20[g] (0x5A4380; the fail arm files the crime when it is over 200): a
     // stock org's stream bytes +22..25 or 0x702710 (vt+0x78 =
     // 0x7029B0) on the generated org before its move to the office. bribed = +0x24 bits
     // 16..19 (vt+0x34 = 0x5A3B50 @0x4DD72A); tip_marks = +0x24 bits 20..23 (0x5A4780 after the
     // fail arm's filing). GOCS v226 tail.
-    std::array<std::uint8_t, 4> crime{};
+    PerGang<std::uint8_t> crime{};
     std::uint8_t bribed = 0;
     std::uint8_t tip_marks = 0;
 };
@@ -214,13 +215,13 @@ inline constexpr int lt_armory_slot(std::uint8_t w) {
 // (Mayor_ScalePoliceAllocation 0x4C3190: n*(sumDelta/4+355)/1320) and the
 // week-end "MAYOR SLAMS THE MOB" story generator (0x599520 argmax).
 struct CivicSentiment {
-    std::array<std::uint8_t, 4> hostility{};   // +0x18[g] anti-gang anger
-    std::array<std::uint8_t, 4> counter{};     // +0x1C[g] counter channel
+    PerGang<std::uint8_t> hostility{};   // +0x18[g] anti-gang anger
+    PerGang<std::uint8_t> counter{};     // +0x1C[g] counter channel
     // +0x20[g], the crime channel (0x5A4380). The mayor's randomize 0x4C2FD0
     // stores u8(Constants[83] + hostility_pre_step - counter) per gang (0x40285B = 0x5A43B0),
     // before the opponents-byte step; a stock scene carries the stream's byte (+22..25); the
     // election copy 0x5A18C0 replaces it with the winner's. No other writer.
-    std::array<std::uint8_t, 4> crime{};
+    PerGang<std::uint8_t> crime{};
     // +0x24 bits 20..23, bit g = "he tipped the police off about gang g" (0x5A4780).
     std::uint8_t tip_marks = 0;
 };
@@ -234,14 +235,14 @@ struct CivicSentiment {
 // kind-41 bribe (0x75F940) and the 0x4DE430 cascade's police arms (A += 4 / 16 / 64
 // x a2 / 100 through vt+0x6C, @0x4DE769 / @0x4DE983 / @0x4DF3EA ...). Officials 31's gate and Bribe 36's price read him.
 struct PoliceChief {
-    std::array<std::uint8_t, 4> a{};
-    std::array<std::uint8_t, 4> b{};
-    std::array<std::uint8_t, 4> c{};
+    PerGang<std::uint8_t> a{};
+    PerGang<std::uint8_t> b{};
+    PerGang<std::uint8_t> c{};
     std::uint8_t bribed = 0;   // bit g = +0x24 bit 16+g
     std::uint8_t tip_marks = 0;   // +0x24 bits 20..23 (0x5A4780), GOCS v125
     // 0x5A4400: the resistance toward gang g.
     int res(int g) const {
-        const auto i = static_cast<std::size_t>(g & 3);
+        const auto i = static_cast<std::size_t>(g & (kMaxGangs - 1));
         return (static_cast<int>(a[i]) - static_cast<int>(b[i]) + 256) >> 1;
     }
 };
@@ -263,6 +264,7 @@ struct OrderWorldContext {
     std::vector<GangDef>* gangs = nullptr;
     const data::EconState* econ = nullptr;
     const data::HitDamageTables* combat = nullptr;
+    int wage_percent = 100;   // a custom game's wages
     // Cart.xtx melee attack->reaction rows (the
     // 0x5D2740/0x5D6B70 rows[section][rand%n] pick). Bound but currently
     // UNCONSUMED: its only consumer was the assault kill escalation that
@@ -314,7 +316,7 @@ struct OrderWorldContext {
     // Each gang's leader, entity index + 1 (0 = none): retail's class-30 command
     // object, which the enter-building collector 0x665A90 never takes as a
     // defender; optional.
-    const std::array<std::uint32_t, 4>* gang_command = nullptr;
+    const PerGang<std::uint32_t>* gang_command = nullptr;
     // The keepers' mailboxes, for the 0x5DD420 code-11 stimulus (Extort ph1);
     // optional.
     class WitnessSystem* witness = nullptr;
@@ -323,9 +325,9 @@ struct OrderWorldContext {
     class TelegramFeed* telegrams = nullptr;
     // S23: each gang's +0x27C people up for recruitment (entity index + 1). An AI
     // gang's Recruit order appends to it (0x4CF0A0); optional.
-    std::array<std::vector<std::uint32_t>, 4>* recruit_lists = nullptr;
+    PerGang<std::vector<std::uint32_t>>* recruit_lists = nullptr;
     // GAPBOOK: the accepted targeted offers for 0x4D0010 (World::recruit_wage_reports_).
-    std::array<std::vector<std::uint32_t>, 4>* recruit_wage_reports = nullptr;
+    PerGang<std::vector<std::uint32_t>>* recruit_wage_reports = nullptr;
     // S26: the city's reserve city+0x124; a listed man leaves it (0x4CF0A0).
     std::vector<std::uint32_t>* reserve_list = nullptr;
     // S34: the door points (0x607530, CivilianDirector::gang_door) the Collect walks to.
@@ -477,6 +479,9 @@ struct SeenRival {
 struct DeadLogNode {
     std::uint32_t index1 = 0;
     std::int16_t col = -1, row = -1;
+    // The human gangs (bit g) that do not know the building he died in: their report
+    // shows no place. With one human the place itself is blanked, as retail books it.
+    std::uint8_t hidden = 0;
 };
 // One order just ended (0x4C5D70), for the world's stimulus 20. Transient.
 struct EndedOrder {
@@ -517,7 +522,10 @@ struct Abduction {
 };
 
 class OrderSystem {
+    bool fix_original_bugs_ = false;
 public:
+    void set_fix_original_bugs(bool enabled) { fix_original_bugs_ = enabled; }
+    bool fix_original_bugs() const { return fix_original_bugs_; }
     // Rebuild per-entity queues. `preserve` keeps existing queues + anchors
     // for entities that already had slots (mid-game roster growth): only
     // the movement-leg state resets (executors re-issue their legs).
@@ -549,7 +557,7 @@ public:
     // gapai: 0x49C1A0's per-man step: no current order (+0x54) -> a new kind-4 one (Order_ctor
     // 0x568670, type byte +0x10 = 4); then the Stop goal 0x565C30(0, ticks) at the head of his
     // goal list (Slot::lead_stop).
-    void push_lead_stop(std::size_t entity_index, std::uint16_t ticks);
+    void push_lead_stop(std::size_t entity_index, std::uint16_t ticks, bool meeting = false);
     // Lane squads r4: 0x7496F0 case 0x1E on a challenged gang command: 0x403BF2, his
     // current order's kind byte +0x10 := 0 (its position words kept), 0x407FD1 (the goals
     // rebuilt) and 0x40124E(0, ticks), a Stop at the head of his goal list. No current order:
@@ -580,6 +588,8 @@ public:
     // the old +0x88 nodes are freed first). Nothing is reported. The caller hands the
     // meeting's list over after this (the recode's release_kept).
     void meeting_finish_522EA0(std::size_t host_index, MovementSystem* movement);
+    // The orders waiting behind the one he is on, dropped.
+    void drop_pending(std::size_t entity_index);
     // Teamsched round 10: 0x4C3DD0 (@0x4C3EF6-@0x4C3FA2), a man in mode 3 WITH a +0x54
     // whose +0x68 meeting is done (+0x1C): every +0x88 record moved to +0x140 with |= 0x40 (not
     // kept: REDUCTION), his current record re-made in place as kind 16 to 0x6E1350's spot (the
@@ -1437,6 +1447,9 @@ private:
             return (*crime_table_)[row].order_time;
         return stock;
     }
+    // The whole week in the same units (city+0x86E8): 12000 in every game but a custom one. The holds and
+    // the waits that push 2EE0h last this long.
+    int week_time() const { return crime_table_ ? crime_table_->week() : data::CrimeTable::kWeek; }
 
     const data::CrimeTable* crime_table_ = nullptr;
     std::vector<Slot> slots_;
@@ -1518,6 +1531,7 @@ private:
     void bout_beaten_react(std::size_t i, MovementSystem& movement, IRng& rng, int depth = 0);
     void bout_react_5de580(std::size_t i, MovementSystem& movement, IRng& rng);
     // a: one update of the Stop goal on top (0x5D2740 case 1); true when it ended.
+    void meeting_idle_step(Entity& e, MovementSystem& movement, IRng& rng);
     bool bout_stop_step(std::size_t i, MovementSystem& movement, IRng& rng);
     void bout_notify13(std::size_t rx, std::size_t tx);
     void bout_notify19(std::size_t rx, MovementSystem& movement, IRng& rng);
@@ -1691,7 +1705,7 @@ private:
     // 3.E: 0x4CB870's 0x100 phase-0 arm, the point the flee host walks to: his own
     // Pos6, moved 15 cells toward the gang's HQ (0x60B2D0) when it is 1440+ units off, else along the
     // heading byte rand(0x279) (0x60B470), then snapped (0x608B00).
-    void flee_host_point_4CB870(const Entity& e, const MovementSystem& movement, IRng& rng,
+    void flee_host_point_4CB870(const Entity& e, const EntityStore& entities, const MovementSystem& movement, IRng& rng,
                                 int& pc, int& pr, std::int8_t& sx, std::int8_t& sy) const;
     // Carry r12: goal 5's straight run, 0x5D2740 case 5.
     enum class FleeRun { Moved, Blocked, Done };
@@ -1742,12 +1756,14 @@ private:
     // `arm`: kLegRaid (no police test), kLegWalkIn (!0x4C6A10 at the dest), kLegThrow (the
     // throw arms: 0x60B5C0's street point; phase 1 waits Stop(0, 166) while 0x4C6A10 holds
     // at his own position, and tests nothing else).
-    // kLegAudit: the Audit's phase 1 (0x4C0780) tests 0x4046A6 =
+    // kLegSite: the Audit's phase 1 (0x4C0780) tests 0x4046A6 =
     // 0x609F40 alone: no 0x40764E danger check, no police test, no Wait arm.
-    enum : int { kLegRaid = 0, kLegWalkIn = 1, kLegThrow = 2, kLegAudit = 3 };
+    // Area Recruit uses the same site check after its Wait arm. Its caller checks danger.
+    enum : int { kLegRaid = 0, kLegWalkIn = 1, kLegThrow = 2, kLegSite = 3 };
     int business_door_leg(Slot& s, Entity& e, Order& o, MovementSystem& movement,
-                          EntityStore& entities, IRng& rng, int arm);
+                          EntityStore& entities, IRng& rng, int arm, bool depart_only = false);
     // 0x4C56E0 for the head (the walk onto the order's dest cell, vt+0x80).
+    void push_door_walk(const Slot& s, MovementSystem& movement, IRng& rng);
     void walk_in_4C56E0(Slot& s, const Order& o, MovementSystem& movement, IRng& rng);
     // Round 18: 0x4C56E0's +0x114 men loop (a2 = the faced / drawn count), after the head's walk.
     void walk_in_crew_4C56E0(Slot& s, const Order& o, MovementSystem& movement,
@@ -1983,10 +1999,10 @@ private:
     // and the walk back, on top of whatever he was doing (the goal stack runs its tail first).
     // (round 11): `goal12` makes the wait a goal 12 of the Slot
     // (kOrderStop12Stand, case 0xC: faces the target and draws) with `count` as its +8: 0x462B10's
-    // Stop(0, 300, a4). The default is the lawyer's plain 12000 timer.
+    // Stop(0, 300, a4).
     void push_employ_stand(std::size_t man, int col, int row, int sx, int sy,
                            std::uint32_t lawyer1, EntityStore& entities, MovementSystem& movement,
-                           int count = 12000, bool goal12 = false);
+                           int count, bool goal12 = false);
     // 0x4CF0A0 (the accepted Recruit offer): 0x4DD3A0 / 0x462B10 on the recruiter, each
     // of his +0x114 men (class 28 / 31 heads), then the recruit and his: a spiral spot beside the
     // recruit each, the walk there, Stop(0, 300, the recruit) and the walk back.
@@ -2004,7 +2020,7 @@ private:
                                      const EntityStore& entities) const;
     // / S16: an AI lawyer's kind-41 bribe of the police chief (0x75F940).
     bool execute_chief_bribe(Slot& s, Entity& e, Order& o, MovementSystem& movement,
-                             EntityStore& entities);
+                             EntityStore& entities, IRng& rng);
     // Collect protection (0x07) phase machine: walk the block, serve cells.
     bool execute_collect(Slot& s, Entity& e, Order& o, MovementSystem& movement,
                          EntityStore& entities, IRng& rng);
@@ -2024,7 +2040,7 @@ private:
     // cell-reveal vt+0x94). Own-gang knowledge is implied by
     // Entity::identity_known_to, so this only matters on rival reveals.
     void mark_occupier_identity(const Cell* c, int gang) {
-        if (!world_.store || !c || gang < 0 || gang > 3 ||
+        if (!world_.store || !c || gang < 0 || gang >= kMaxGangs ||
             c->runner_entity == 0)
             return;
         auto& all = world_.store->all_mutable();
@@ -2040,7 +2056,7 @@ private:
     // movement leg into a building/business cell reveals it to HIS gang
     // (+ the occupier-identity rider above).
     void reveal_arrival(const Entity& e, std::uint32_t fc, std::uint32_t fr) {
-        if (world_.grid && e.gang >= 0 && e.gang <= 3)
+        if (world_.grid && e.gang >= 0 && e.gang < kMaxGangs)
             mark_occupier_identity(
                 reveal_cell_to_gang(*world_.grid, fc, fr, e.gang), e.gang);
     }

@@ -144,7 +144,7 @@ void CityPlanWindow::tick(const core::CityGrid& grid, double dt, float mx,
         phase_t_ += dt;
         while (phase_t_ >= 0.5) {   // +412 = now + 500, +408 cycles 0..3
             phase_t_ -= 0.5;
-            phase_ = (phase_ + 1) & 3;
+            phase_ = (phase_ + 1) % 840;   // the view takes it modulo the game's gangs, 4 to 8
         }
     }
 }

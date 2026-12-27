@@ -43,6 +43,7 @@ namespace goc::core {
 struct VehicleAuxTable;
 
 class MovementSystem;
+class RailSystem;
 class TrafficMoverWorld;
 
 // TrafficSystem's handle on its retail world (traffic_mover.h): owning, and a copy of a TrafficSystem
@@ -67,7 +68,11 @@ private:
 };
 
 class TrafficSystem {
+    bool fix_original_bugs_ = false;
+    std::size_t max_cars_ = 150;   // kMaxCars, or more in a custom game's bigger city
 public:
+    void set_fix_original_bugs(bool enabled) { fix_original_bugs_ = enabled; }
+    bool fix_original_bugs() const { return fix_original_bugs_; }
     // (sec. 8): a generated city's ambient vehicles, 0x53B0A0:
     // min(blocks of the built contents / 5, 150), a coin flip tag 12 / tag 13.
     // A stock scene ships its own in section 14 and spawns none.
@@ -110,8 +115,10 @@ public:
         std::function<void(int& col, int& row, int& sub_x, int& sub_y, IRng& rng)>;
     std::size_t spawn_ambient(EntityStore& entities, IRng& rng,
                               const DoorStep6071E0& door_step) const;
-    // min(built blocks / 5, 150): 0x53B0A0's spawn count and 0x450F80's trim target.
-    static std::size_t stock_traffic_target(const CityGrid& grid);
+    // min(built blocks / 5, 150): 0x53B0A0's spawn count and 0x450F80's trim target. A custom game's
+    // bigger city raises the 150 in proportion to its blocks.
+    static std::size_t stock_traffic_target(const CityGrid& grid, std::size_t max_cars = kMaxCars);
+    void set_max_cars(std::size_t n) { max_cars_ = n; }
 
     void bind(EntityStore& entities, const CityGrid& grid);
 
@@ -224,7 +231,7 @@ public:
         if (grid != grid_) index_dirty_ = true;
         grid_ = grid;
     }
-    void tick(EntityStore& entities, IRng& rng, int tick_scale = 1);
+    void tick(EntityStore& entities, IRng& rng, int tick_scale = 1, RailSystem* trams = nullptr);
     // Retail's mover drives the ambient cars (0x611300 -> 0x6121F0 per car, TrafficMoverWorld
     // in traffic_mover.h). Call after bind(); `scripts` = VehicleScript.vs (null: scripts end at
     // once). Off = no mover at all: the cars stand (a test seam; there is no other mover).

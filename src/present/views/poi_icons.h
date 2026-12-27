@@ -44,24 +44,29 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "data/gangs.h"
+
 namespace goc::present::poi {
 
-// city+0x214: gang slot -> colour row (GangDef::colour_index & 3), filled by
-// the caller from the world. The art authors four colour rows; a
-// session with more gangs reuses the four bytes in slot order (gang & 3).
-using GangRows = std::array<std::uint8_t, 4>;
-inline constexpr GangRows kIdentityRows{0, 1, 2, 3};
+// city+0x214: gang slot -> colour row (GangDef::colour_index), filled by
+// the caller from the world. The art authors four colour rows; add_gang_frames
+// (present/views/gang_art.h) puts the pictures of rows 4 to 7 behind the bank's own.
+using GangRows = std::array<std::uint8_t, kMaxGangs>;
+inline constexpr GangRows kIdentityRows{0, 1, 2, 3, 4, 5, 6, 7};
 constexpr int row_of(const GangRows& rows, int gang) {
-    return rows[static_cast<std::size_t>(gang & 3)] & 3;
+    return rows[static_cast<std::size_t>(gang & (kMaxGangs - 1))] & (kMaxGangs - 1);
 }
+inline constexpr int kDotsFrames = 23, kHqFrames = 39, kWindowIcons = 88;   // the banks' own
+// The message window's filter button of colour row 4 to 7 (WindowIcons.spr), on or crossed out.
+constexpr int gang_filter(int row, bool off) { return kWindowIcons + (off ? 4 : 0) + row - kGangs; }
 
 // Frame picks by colour ROW (the +0x214 byte), every draw site's lookup.
-constexpr int dots_ring_row(int row) { return row & 3; }
+constexpr int dots_ring_row(int row) { return row < kGangs ? row : kDotsFrames + row - kGangs; }
 constexpr int hq_circle_row(int row, bool hot66 = false) {
-    return (hot66 ? 13 : 9) + (row & 3);
+    return row < kGangs ? (hot66 ? 13 : 9) + row : kHqFrames + (hot66 ? 4 : 0) + row - kGangs;
 }
 constexpr int gang_star_row(int row, bool hot66 = false) {
-    return (hot66 ? 17 : 34) + (row & 3);
+    return row < kGangs ? (hot66 ? 17 : 34) + row : kHqFrames + (hot66 ? 12 : 8) + row - kGangs;
 }
 
 // --- Dots.spr ------------------------------------------------------------

@@ -17,11 +17,16 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
+      # Multiplayer needs OpenSSL; Homebrew's is on the runner, for this processor.
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: |
+          brew list openssl@3 > /dev/null 2>&1 || brew install openssl@3
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)"
 
       # -k 0: go on after an error, so one run shows every file that fails.
       - name: Build
@@ -35,6 +40,7 @@ jobs:
 
   package:
     runs-on: macos-15
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 

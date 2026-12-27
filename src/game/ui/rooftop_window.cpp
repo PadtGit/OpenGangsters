@@ -142,7 +142,7 @@ void RooftopWindow::tick(const core::CityGrid& grid, double dt, float mx,
         phase_t_ += dt;
         while (phase_t_ >= 0.5) {   // +472 = now + 500, +484 cycles 0..3
             phase_t_ -= 0.5;
-            phase_ = (phase_ + 1) & 3;
+            phase_ = (phase_ + 1) % 840;   // the view takes it modulo the game's gangs, 4 to 8
         }
     }
 }
@@ -192,7 +192,7 @@ void RooftopWindow::draw(present::Framebuffer& fb, int S,
     f.kind_pick = legends.kind_pick();
     f.control_mode = legends.control_mode();
     f.lt_blocks = lt_blocks;
-    f.econ = assets_.econ ? &*assets_.econ : nullptr;
+    f.econ = econ ? econ : assets_.econ ? &*assets_.econ : nullptr;
     if (fp_x0_ != -1) {
         f.fp_x0 = fp_x0_;
         f.fp_y0 = fp_y0_;

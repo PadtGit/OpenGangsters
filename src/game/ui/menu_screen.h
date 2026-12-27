@@ -22,8 +22,10 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "assets/bmp/bmp.h"
@@ -32,6 +34,10 @@
 #include "game/app_context.h"
 #include "game/hof.h"
 #include "game/menu_flow.h"
+#include "game/mp/match_save.h"
+#include "game/mp/match_setup.h"
+#include "game/mp/online_list.h"
+#include "game/ui/custom_setup.h"
 #include "game/ui/screen.h"
 #include "game/ui/ui_cues.h"
 
@@ -47,6 +53,12 @@ class HeadsCatalog;
 namespace goc::present {
 struct Framebuffer;
 }
+
+namespace goc::game::mp {
+class MpFront;
+struct CityChoice;
+struct PlayerInfo;
+}  // namespace goc::game::mp
 
 namespace goc::game {
 class DisplayModes;
@@ -95,9 +107,27 @@ enum : int {
     kIdResPrev, kIdResNext, kIdWinMode,
     // The list pages' scrollbar track (the arrows reuse
     // kIdScrollUp / kIdScrollDown).
-    kIdScrollTrack,
-    kIdListBase = 100,     // + row index
+    kIdScrollTrack, kIdFixOriginalBugs,
+    // The Multiplayer page and the lobby (each Prev is followed by its Next).
+    kIdEditMpAddress, kIdEditMpSession, kIdMpJoinAddress, kIdMpHost,
+    kIdMpSeat0, kIdMpColour0 = kIdMpSeat0 + 4,
+    kIdMpCityPrev = kIdMpColour0 + 4, kIdMpCityNext, kIdMpEcoPrev, kIdMpEcoNext,
+    kIdMpAiPrev, kIdMpAiNext, kIdMpGoalPrev, kIdMpGoalNext,
+    kIdMpTimePrev, kIdMpTimeNext, kIdMpFirstPrev, kIdMpFirstNext, kIdMpClockPrev, kIdMpClockNext,
+    kIdEditMpMinutes, kIdEditMpChat,
+    kIdMpReach, kIdMpNewCode,
+    kIdEditMpPassword, kIdEditMpAsk, kIdMpSaves,
+    kIdMpInternet, kIdEditSearch, kIdEditCode, kIdMpRefresh, kIdMpFindCode,
+    kIdMpOnlyOpen, kIdMpOnlyMine, kIdMpNoPassword,
+    kIdMpCustomChange, kIdMpCustomView, kIdMpCustomClose, kIdMpCustomMore,
+    // New Custom Game. Each row's arrows and slider are kIdSetup... + the row on the page.
+    kIdNewCustomGame, kIdBugFixes, kIdEditCityNumber, kIdSetupPresetPrev, kIdSetupPresetNext,
+    kIdEditPresetName, kIdPresetSave, kIdPresetDelete, kIdModNew, kIdModFolder,
+    kIdSetupTab0, kIdSetupPrev0 = kIdSetupTab0 + 12, kIdSetupNext0 = kIdSetupPrev0 + 13,
+    kIdSetupSlide0 = kIdSetupNext0 + 13, kIdSetupEnd = kIdSetupSlide0 + 13,
+    kIdListBase = 200,     // + row index
 };
+static_assert(kIdSetupEnd <= kIdListBase);
 }  // namespace menu_id
 
 // The page state. Public like the street overlays' state: the frame
@@ -157,6 +187,7 @@ struct MenuState {
     bool opt_mouse_rev = false;
     // SP_VSYNC is LIVE — Window::set_vsync consumer
     // (retail wrote the same registry key; the recode row was inert).
+    bool opt_fix_bugs = false, bk_fix_bugs = false;
     bool opt_vsync = true;
     // Hall of Fame: 0 = HoF1 podium (records 0-2), 1 = HoF2 "Top
     // Gangsters" (records 3-10); the Clear are-you-sure row.
@@ -222,6 +253,17 @@ struct MenuState {
     // Window mode at page entry (the fullscreen toggle applies LIVE
     // too); Cancel restores mode first, THEN the windowed size.
     bool bk_win_fs = false;
+    std::string mp_address, mp_session;      // The Multiplayer page's fields
+    std::string mp_minutes, mp_chat;         // the lobby's: the host's own planning time, a line to say
+    std::string mp_password;                 // the host's, while he hosts; never in the settings
+    std::string mp_ask;                      // what a joining player types into the password box
+    mp::OnlineFilter mp_filter;              // The Internet Games page's
+    std::string mp_code;
+    // The custom game this PC hosts a match with, and its mod's name; none = a normal match.
+    // Set through MenuScreen::mp_set_custom, which also puts it into an open lobby.
+    std::optional<core::CustomGame> mp_custom;
+    bool mp_custom_for_map = false;   // made while the lobby had a ready-made city, which has its own money and so on
+    std::string mp_custom_mod;
 };
 
 // The settings summary text 0x63AC90 builds (the 1000-byte buffer): the sentence by
@@ -249,6 +291,8 @@ struct MenuWidget {
     bool text_row = false;   // list row: text on the page art, no face
     bool edit = false;       // text-entry field (sunken box + caret)
     bool swatch = false;     // colour swatch (b/g colour in `tint`)
+    // A text row's columns, each from its canvas x; "" = a padlock. Without any: the label.
+    std::vector<std::pair<int, std::string>> cells;
     bool selected = false;   // pressed-state latch (toggles/swatches)
     assets::Rgba tint{0, 0, 0, 0};   // swatch colour
     const std::string* edit_text = nullptr;  // edit: backing string
@@ -281,6 +325,10 @@ struct MenuHooks {
     std::function<void()> continue_cold;
     // start_scene(pick): at black.
     std::function<void(const std::string& pick)> start;
+    // The same with the New Custom Game page's settings.
+    std::function<void(const std::string& pick, std::shared_ptr<const core::CustomGame> custom)> start_custom;
+    // Show a folder in the system's file manager; false = it did not open. Not set: the button is off.
+    std::function<bool(const std::filesystem::path& folder)> open_folder;
     // Quit-confirm Yes: at black (the loop exits there).
     std::function<void()> quit;
     // The credits reel: at black; false = the reel is missing.
@@ -310,8 +358,12 @@ bool host_has_mmx();
 // narration handle exists and has stopped.
 constexpr bool brief_gate(bool voice_live, bool playing) { return voice_live && !playing; }
 
+// The four gang colours of the menu's swatches.
+assets::Rgba gang_swatch(int colour);
+
 class MenuScreen final : public Screen {
 public:
+    ~MenuScreen() override;
     // `hof` / `hof_highlight` = the Hall of Fame records + the newest
     // personal row (read live; the session's scorer owns them);
     MenuScreen(const AppContext& app, MenuCatalog& catalog,
@@ -326,6 +378,11 @@ public:
     // the window-mode toggle): attached once it exists — the headless
     // dumps lay out and draw without one.
     void attach_window(platform::Window& window) { window_ = &window; }
+    // Without it the Multiplayer button stays grey.
+    void attach_multiplayer(mp::MpFront& front) { mp_ = &front; }
+    // What the host plays; a game with nothing changed is a normal match. false = too large or
+    // damaged for a match, and the lobby keeps what it had.
+    bool mp_set_custom(std::optional<core::CustomGame> game, const std::string& mod_name = {});
 
     // The ICS sprite check of the page-1 build (0x635480); runs on
     // every Main entry and once at boot (the app calls it after the hooks).
@@ -389,6 +446,8 @@ public:
     // 13 chars (0x406AAA arg 5 = 0xD). c is the ANSI (Latin-1) byte.
     static constexpr std::size_t kNameMax = 13;
     static bool name_char_allowed(int field_id, unsigned char c);
+    // Characters an edit field takes: 13, more for the Multiplayer page's address and session name.
+    static std::size_t field_max(int field_id);
     // fe_SaveFaceParts 0x6475D0: a variant counter -> the four parts
     // through the +0xAA8 byte table (counter & 0xFF — counters 256..999
     // alias, E8) and the head's mixed radices (hair = c % H, c /= H; eyes
@@ -414,6 +473,12 @@ public:
     // A failed load / continue lands on the rebuilt main page (0x72AC00 -> 0x634B20 case 4 -> 0x635480).
     void return_to_main() { to_page_now(MenuPage::Main); }
 
+    static constexpr int kSetupRows = 13;    // rows of settings on the New Custom Game page
+    const CustomSetup& setup() const { return setup_; }
+    const std::string& setup_note() const { return setup_note_; }
+    std::string preset_folder = "presets";   // the player's own ones, beside the saves
+    std::string mod_folder = "mods";         // A folder each
+
 private:
     // Page navigation preserving the leader-name/options state.
     void to_page_now(MenuPage p);
@@ -431,6 +496,8 @@ private:
     // its track, and the thumb drag (SB_THUMBTRACK) to window y `my`.
     WidgetRect scroll_thumb(const MenuWidget& track) const;
     void scroll_drag(const MenuWidget& track, float my);
+    // A press on a scrollbar's arrow, track or thumb; `visible` rows, `max_top` = the last top row.
+    void scroll_press(const MenuWidget& w, int visible, int max_top);
     void activate(const MenuWidget& w, float click_x);
     // The retail identity plumbing: 0x63A550 (re-read the identity
     // from the store), 0x63A7F0 (place the portrait: the re-read + the
@@ -446,6 +513,88 @@ private:
     void brief_show_page(int idx);
     void apply_resolution(int w, int h);
     void apply_window_mode(bool fs);
+
+    // (menu_mp_pages.cpp).
+    void mp_tick();
+    void mp_say(const std::string& text, double seconds);
+    MenuWidget& mp_add(int id, int x, int y, int w, int h, const std::string& label, bool enabled);
+    void layout_multiplayer();
+    void layout_lobby();
+    void layout_online();
+    bool activate_online(const MenuWidget& w);
+    void draw_online(present::Framebuffer& fb);
+    const mp::OnlineGame* online_picked() const;
+    void mp_join(const std::string& address);
+    bool activate_mp(const MenuWidget& w);   // false = not one of these pages' controls
+    void draw_mp(present::Framebuffer& fb);
+    const std::vector<mp::CityChoice>& mp_cities();
+    mp::PlayerInfo mp_me() const;
+    mp::MatchRules mp_first_rules();
+    core::CustomRules mp_own_choices() const;   // the lobby's, as settings: what the page for a match starts from
+    // The lobby's list of the changed settings, in place of the lobby while it is open.
+    void layout_custom_view();
+    void draw_custom_view(present::Framebuffer& fb);
+    int mp_custom_pages() const;
+    bool mp_custom_view_ = false;
+    int mp_custom_page_ = 0;
+    mp::MpFront* mp_ = nullptr;
+    std::vector<mp::CityChoice> mp_cities_;
+    std::uint64_t mp_picked_ = 0;            // the chosen game's id: the list moves under it
+    bool mp_own_time_ = false;               // the host types the planning time
+    std::vector<std::string> mp_talk_;       // the lobby's last chat lines
+    void mp_lobby_typing(const platform::InputFrame& in);
+    void layout_saves();
+    bool activate_saves(const MenuWidget& w);
+    void draw_saves(present::Framebuffer& fb);
+    std::vector<mp::SavedMatch> mp_saved_;   // read when the Multiplayer page opens
+    MenuPage mp_was_page_{};
+    void layout_password_box();
+    void draw_password_box(present::Framebuffer& fb);
+    void close_password_box();
+    void mp_join_with_password();
+    std::string mp_password_try_;
+    bool online_code_asked_ = false;         // Join by Code goes on once the lobby knows the game
+    bool mp_asking_ = false;
+    std::string mp_ask_text_, mp_ask_address_;   // what the host said, and where to try again
+    std::string mp_password_set_;            // the host's password as the game has it
+    std::string online_picked_;              // the same on the Internet Games page
+    std::vector<std::size_t> online_view_;   // the games its search and filters leave
+
+    // (menu_custom_pages.cpp).
+    struct BugLine {
+        enum class Kind : std::uint8_t { blank, title, was, now };
+        std::string text;
+        Kind kind = Kind::blank;
+    };
+    void open_setup();
+    void first_setup();                         // what the page lists, and the settings of the last time
+    // The page for the host of a match, from the lobby and back to it.
+    void open_lobby_setup();
+    void close_lobby_setup();
+    void read_mods();                        // again: files change while the game runs
+    int setup_visible() const;               // rows of the open tab that fit
+    void layout_custom();
+    void draw_custom(present::Framebuffer& fb);
+    void turn_setup_row(int row, int at);
+    void save_preset();                      // under the name typed
+    void layout_bug_fixes();
+    void draw_bug_fixes(present::Framebuffer& fb);
+    const std::vector<BugLine>& bug_lines();
+    void add_scroll_bar(int x, int y, int w, int h, int last_top, int visible);
+    void custom_input(const platform::InputFrame& in);
+    bool activate_custom(const MenuWidget& w);   // false = not one of these pages' controls
+    CustomSetup setup_;
+    std::string setup_memo_;                 // the page's own settings while it shows a match's
+    int setup_tab_ = 0;
+    int setup_touched_ = 0;                  // the row turned last: the help line's, with no row under the pointer
+    float setup_mouse_x_ = -1.0f, setup_mouse_y_ = -1.0f;
+    bool preset_naming_ = false;             // Save As was pressed: a name is being typed
+    bool preset_asked_ = false;              // Delete was pressed once
+    std::string preset_name_, setup_note_;   // the name; what the last press says in the help line's place
+    std::vector<SetupRow> setup_rows_;       // the open tab's, as laid out
+    std::vector<BugLine> bug_lines_;
+    MenuPage bug_back_ = MenuPage::AdvancedOptions;   // where the list was opened
+    MenuPage details_back_ = MenuPage::NewGame;       // where Change Details was
 
     const AppContext& app_;
     MenuCatalog& catalog_;

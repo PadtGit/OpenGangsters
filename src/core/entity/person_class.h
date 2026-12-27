@@ -16,18 +16,19 @@
 #include <functional>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 
 namespace goc::core {
 
 inline constexpr std::uint8_t kClassCommand = 30;
 
-using GangCommands = std::array<std::uint32_t, 4>;
+using GangCommands = PerGang<std::uint32_t>;
 
 // True when `e` (entity index + 1 = `index1`) is his gang's command object.
 inline bool is_gang_command(const Entity& e, std::uint32_t index1, const GangCommands* cmd) {
     if (e.raw_tag == kClassCommand) return true;
-    if (!cmd || index1 == 0 || e.gang < 0 || e.gang > 3) return false;
+    if (!cmd || index1 == 0 || e.gang < 0 || e.gang >= kMaxGangs) return false;
     return (*cmd)[static_cast<std::size_t>(e.gang)] == index1;
 }
 
@@ -37,7 +38,7 @@ inline bool is_gang_command(const Entity& e, std::uint32_t index1, const GangCom
 // recode releases with gang = -1. The court's guilty arm (0x485030 @0x485284-@0x48528B) and
 // the refund gate (0x723FC0 @0x724343-@0x72434E) test exactly this word.
 inline bool has_employer(const Entity& e, std::uint32_t index1, const GangCommands* cmd) {
-    return e.kind == EntityKind::Person && e.gang >= 0 && e.gang <= 3 && !e.no_employer &&
+    return e.kind == EntityKind::Person && e.gang >= 0 && e.gang < kMaxGangs && !e.no_employer &&
            !is_gang_command(e, index1, cmd);
 }
 

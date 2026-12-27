@@ -22,10 +22,6 @@ void weekly_capacity_drift(data::EconState& state, IRng& rng) {
     }
 }
 
-namespace {
-inline int trunc16(long long v) { return static_cast<std::int16_t>(v); }
-}  // namespace
-
 // 0x627A20 BusinessCell_ComputeLegalIncome — exact i16 chain (05_economy
 // §3.1): the engine stores the running value through a signed WORD after
 // EVERY stage, so large businesses at high band wrap exactly like the
@@ -53,8 +49,8 @@ int Economy::weekly_income(const BusinessContext& c, int* stolen_left,
     // 64-bit __allmul/__alldiv pair, then truncates through the +0x5C word.
     const long long base =
         static_cast<long long>(c.scale) * c.manager_pct * ig * cc / (10000LL * np);
-    int w = trunc16(base);
-    w = trunc16(static_cast<long long>(w) + r.inherent_profit);
+    int w = word(base);
+    w = word(static_cast<long long>(w) + r.inherent_profit);
     // Contraband conversion (BEFORE strength scaling): counterfeit laundered
     // at $10/unit up to income/30 units, stolen fenced at $2/unit up to
     // income/6 units — each cap reads the CURRENT running word.
@@ -69,16 +65,16 @@ int Economy::weekly_income(const BusinessContext& c, int* stolen_left,
         const int cf = static_cast<int>(c.cfeit_stock) > lim_c
                            ? lim_c
                            : static_cast<int>(c.cfeit_stock);
-        w = trunc16(static_cast<long long>(w) + 10 * cf);
+        w = word(static_cast<long long>(w) + 10 * cf);
         if (cfeit_left) *cfeit_left = c.cfeit_stock - cf;
         const int lim_s = w / 6;
         const int stl = static_cast<int>(c.stolen_stock) > lim_s
                             ? lim_s
                             : static_cast<int>(c.stolen_stock);
-        w = trunc16(static_cast<long long>(w) + 2 * stl);
+        w = word(static_cast<long long>(w) + 2 * stl);
         if (stolen_left) *stolen_left = c.stolen_stock - stl;
     }
-    w = trunc16(static_cast<long long>(w) * c.economy_strength / 100);
+    w = word(static_cast<long long>(w) * c.economy_strength / 100);
     return w;
 }
 
@@ -89,7 +85,7 @@ int Economy::weekly_cost(const BusinessContext& c) const {
     const int rc = table_at(st_.running_costs, band, r.bref);
     // Market-share factor from the owner's live owned-count for this kind.
     int owned = 1;
-    if (c.owner_slot >= 0 && c.owner_slot < 4) {
+    if (c.owner_slot >= 0 && c.owner_slot < kMaxGangs) {
         owned = std::max<int>(1, r.owned_per_gang[static_cast<std::size_t>(c.owner_slot)]);
     }
     const int share = st_.market_factor(owned);  // %
@@ -97,7 +93,7 @@ int Economy::weekly_cost(const BusinessContext& c) const {
     // inherent cost while the cell is under works.
     const int ic = c.works_active ? 0 : r.inherent_costs;
     // i16 store through cell+0x5E (0x627C50).
-    return trunc16(static_cast<long long>(share) * (rc + ic) / 100);
+    return word(static_cast<long long>(share) * (rc + ic) / 100);
 }
 
 // 0x627DE0 BusinessCell_ComputeValue: the mid-LV probe runs the REAL income
@@ -111,7 +107,7 @@ int Economy::value(const BusinessContext& c, int last_profit) const {
     BusinessContext mid = c;
     mid.land_value = (r.lv_min + r.lv_max) >> 1;   // arithmetic shift halving
     const int norm =
-        trunc16(static_cast<long long>(weekly_income(mid, nullptr, nullptr, true)) -
+        word(static_cast<long long>(weekly_income(mid, nullptr, nullptr, true)) -
                 weekly_cost(mid));
     const int band = band_of(c.land_value);
     const int lots = (c.kind == 9) ? 8 : r.size;
@@ -283,9 +279,11 @@ int Economy::quote_order_money(int type, int kind, int land_value,
     }
 }
 
-namespace {
-inline int i16(long long v) { return static_cast<std::int16_t>(v); }
-}  // namespace
+int Economy::quote_setup(int type, int kind, int land_value, int cell_value) const {
+    const int q = quote_order_money(type, kind, land_value, cell_value);
+    if (q <= 0 || st_.setup_pct == 100) return q;
+    return static_cast<int>(std::max<long long>(1, static_cast<long long>(q) * st_.setup_pct / 100));
+}
 
 // sub_6ED5C0 exact integer path. The engine stores
 // through WORD fields, so every stage truncates to signed 16-bit — including the
@@ -298,11 +296,11 @@ int Economy::illegal_income(const IllegalContext& c, int* liquor_left) const {
     const int band = band_of(c.land_value);
     const long long ig = table_at(st_.income_groups, band, rec.profit_group);
     const long long pr = st_.illegal_pr(c.type, c.np_override);
-    int w = i16(static_cast<long long>(c.size) * c.skill * pr * ig / 1000000);
-    w = i16(static_cast<long long>(w) * st_.strength_pct / 100);
-    w = i16(static_cast<long long>(w) + rec.inherent_profit);
+    int w = word(static_cast<long long>(c.size) * c.skill * pr * ig / 1000000);
+    w = word(static_cast<long long>(w) * st_.strength_pct / 100);
+    w = word(static_cast<long long>(w) + rec.inherent_profit);
     if (c.type != 2 && c.type != 8 && c.type != 10)   // not Press/Still/Office
-        w = i16(static_cast<long long>(w) + c.takings);
+        w = word(static_cast<long long>(w) + c.takings);
     if (c.type == 12 && c.liquor_stock >= 0) {        // Speakeasy liquor cap
         if (c.liquor_stock > w) {
             if (liquor_left) *liquor_left = c.liquor_stock - w;
@@ -324,7 +322,7 @@ int Economy::illegal_cost(const IllegalContext& c) const {
     const int rc = table_at(st_.running_costs, band, rec.bref);
     const int ic = c.being_setup ? 0 : rec.inherent_costs;
     int mult = 100;
-    if (c.front_owner >= 0 && c.front_owner < 4 &&
+    if (c.front_owner >= 0 && c.front_owner < kMaxGangs &&
         static_cast<std::size_t>(c.type) < st_.records.size()) {
         const data::EconRecord& legal = st_.records[static_cast<std::size_t>(c.type)];
         int owned = legal.owned_per_gang[static_cast<std::size_t>(c.front_owner)];
@@ -335,14 +333,14 @@ int Economy::illegal_cost(const IllegalContext& c) const {
         if (!st_.market_share.empty() && owned >= 0)
             mult = st_.market_share[static_cast<std::size_t>(owned)];
     }
-    return i16(static_cast<long long>(mult) * (rc + ic) / 100);
+    return word(static_cast<long long>(mult) * (rc + ic) / 100);
 }
 
 IllegalResult Economy::evaluate_illegal(const IllegalContext& c) const {
     IllegalResult out;
     out.income = illegal_income(c, &out.liquor_stock);
     out.cost = illegal_cost(c);
-    out.profit = i16(static_cast<long long>(out.income) - out.cost);
+    out.profit = word(static_cast<long long>(out.income) - out.cost);
     return out;
 }
 

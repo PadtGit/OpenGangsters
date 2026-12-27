@@ -127,12 +127,18 @@ GraphSurface render_graph_surface(const GraphInput& in) {
     s.ph = v5 - (2 * fh + 4) - 1;
     s.tick = s.ph / 21;
     s.col = s.pw >> 3;
-    s.bw = (s.pw >> 5) - 1;
+    const int gangs = kGangs + in.more;
+    s.bw = s.pw / (8 * gangs) - 1;   // pw >> 5 for four
+    const auto colour_of = [&](int k) {
+        return k < kGangs ? in.colour[static_cast<std::size_t>(k)] : in.more_colour[static_cast<std::size_t>(k - kGangs)];
+    };
     const int count = std::clamp(in.count, 0, 8);
     // The scale: All Data over rows 0..3, Your Data over row 4.
     std::vector<std::array<int, 8>> src;
-    if (in.all) src.assign(in.rows.begin(), in.rows.begin() + 4);
-    else src.push_back(in.rows[4]);
+    if (in.all) {
+        src.assign(in.rows.begin(), in.rows.begin() + 4);
+        src.insert(src.end(), in.more_rows.begin(), in.more_rows.begin() + in.more);
+    } else src.push_back(in.rows[4]);
     std::vector<std::array<int, 8>> norm;
     s.step = graph_scale(src, count, 21, in.series == 6 ? 5 : 0, norm);
     const int cap = (in.series == 0 || in.series == 4) ? 100 : 99999999;
@@ -203,26 +209,26 @@ GraphSurface render_graph_surface(const GraphInput& in) {
         for (int i = 0; i < count; ++i) {
             const int x = s.x0 + 1 + i * s.col;
             if (in.all) {
-                for (int k = 0; k < 4; ++k) {
+                for (int k = 0; k < gangs; ++k) {
                     const int h = height(norm[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)]);
                     if (h <= 0) continue;
                     for (int xx = x + k * s.bw; xx < x + k * s.bw + s.bw; ++xx)
                         for (int y = s.ph + 1 - h; y <= s.ph; ++y)
-                            put(s, xx, y, in.colour[static_cast<std::size_t>(k)]);
+                            put(s, xx, y, colour_of(k));
                 }
             } else {
                 const int h = height(norm[0][static_cast<std::size_t>(i)]);
                 if (h > 0)
-                    for (int xx = x; xx < x + 4 * s.bw; ++xx)
+                    for (int xx = x; xx < x + gangs * s.bw; ++xx)
                         for (int y = s.ph + 1 - h; y <= s.ph; ++y) put(s, xx, y, in.colour[4]);
             }
         }
     } else {
-        const int nrows = in.all ? 4 : 1;
+        const int nrows = in.all ? gangs : 1;
         for (int i = 0; i + 1 < count; ++i)
             for (int k = 0; k < nrows; ++k) {
                 const auto& r = norm[static_cast<std::size_t>(k)];
-                graph_segment(s, in.all ? in.colour[static_cast<std::size_t>(k)] : in.colour[4],
+                graph_segment(s, in.all ? colour_of(k) : in.colour[4],
                               s.x0 + 1 + i * s.col, s.ph + 1 - height(r[static_cast<std::size_t>(i)]),
                               s.x0 + 1 + (i + 1) * s.col,
                               s.ph + 1 - height(r[static_cast<std::size_t>(i) + 1]), 3);

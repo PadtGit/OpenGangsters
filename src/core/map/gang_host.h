@@ -27,11 +27,11 @@ namespace goc::core {
 // +0x21C list unlink / push (type 3 / 9) is not modelled: the recode derives the lists.
 inline void set_racket_owner(CityGrid& grid, Cell& m, int g) {
     if (m.racket_gang >= 0) {
-        conceal_cell_from_gang(m, m.racket_gang);
+        if (!grid.fix_original_bugs()) conceal_cell_from_gang(m, m.racket_gang);
         grid.step_block_claim(m.fine_col, m.fine_row, m.racket_gang, -1);
     }
-    m.known_mask = 0;   // vt+0x9C = 0x527910 @0x5267A5
-    m.racket_gang = static_cast<std::int8_t>(g >= 0 && g <= 3 ? g : -1);
+    if (!grid.fix_original_bugs()) m.known_mask = 0;   // vt+0x9C = 0x527910 @0x5267A5
+    m.racket_gang = static_cast<std::int8_t>(g >= 0 && g < kMaxGangs ? g : -1);
     if (m.racket_gang < 0) return;
     set_gang_nibble(m, g, 0);   // Y3: 0x526570 L167, vt+0xA4(new owner, 0)
     m.known_mask |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(g));
@@ -46,7 +46,7 @@ inline void set_racket_owner(CityGrid& grid, Cell& m, int g) {
 // the recode's (World's install_racket: the block's protection byte toward g: 0
 // stays 0).
 inline void host_takes_racket(CityGrid& grid, Cell& m, int g) {
-    if (g < 0 || g > 3 || m.racket_gang == g) return;
+    if (g < 0 || g >= kMaxGangs || m.racket_gang == g) return;
     set_racket_owner(grid, m, g);
     const auto* tiers = grid.block_prot_levels(m.fine_col / 5u, m.fine_row / 5u);
     // (lane ORD7): the raw block byte; a Zero block stays 0 (no "unset" in retail).
@@ -60,7 +60,7 @@ inline void host_takes_racket(CityGrid& grid, Cell& m, int g) {
 inline void keeper_install_clears_racket(CityGrid& grid, Cell& m) {
     set_vacant(m, false);   // The keeper's install, 0x525710's tail vt+0xD8(0)
     clear_gang_nibbles(m);  // Y3: a new occupier, 0x525710
-    m.known_mask = 0;       // L575 vt+0x9C = 0x527910
+    if (!grid.fix_original_bugs()) m.known_mask = 0;       // L575 vt+0x9C = 0x527910
     m.gang_tiers = 0;       // 0x525710 L132 (@0x525791) +0x3C := 0
     set_racket_owner(grid, m, -1);
     m.racket_level = 0;
@@ -116,7 +116,7 @@ inline void set_gang_host(CityGrid& grid, Cell& m, int gang) {
     if (old != gang || gang >= 0) {
         clear_gang_nibbles(m);
         m.gang_tiers = 0;   // 0x525710 L132 (@0x525791)
-        m.known_mask = 0;
+        if (!grid.fix_original_bugs()) m.known_mask = 0;
     }
     if (old != gang) {
         grid.step_block_claim(m.fine_col, m.fine_row, old, -1);
@@ -124,7 +124,7 @@ inline void set_gang_host(CityGrid& grid, Cell& m, int gang) {
         grid.step_block_claim(m.fine_col, m.fine_row, gang, +1);
     }
     if (gang >= 0) {
-        if (gang <= 3) m.known_mask |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(gang));
+        if (gang < kMaxGangs) m.known_mask |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(gang));
         reveal_block_centre_to_host(grid, m, gang);
         host_takes_racket(grid, m, gang);
         set_vacant(m, false);   // 0x525710's install tail vt+0xD8(0) (a Lot stays vacant)
@@ -152,7 +152,7 @@ inline void vacate_cell(CityGrid& grid, Cell& m) {
     m.gang_tiers = 0;   // 0x525710 L132
     m.runner_entity = 0;
     m.occupied = 0;  m.occ_phase_set = 0;
-    m.known_mask = 0;
+    if (!grid.fix_original_bugs()) m.known_mask = 0;
     set_racket_owner(grid, m, -1);
     m.racket_level = 0;
     m.closed_weeks = 4;

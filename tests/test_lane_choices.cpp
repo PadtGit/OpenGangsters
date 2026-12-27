@@ -471,6 +471,37 @@ GOC_TEST(choices_gl4_result_week_refresh_drafts_past_the_winner) {
     EXPECT_EQ(static_cast<int>(p.race_phase), 0);
 }
 
+// With Fix original bugs on: the same week marks no other official for the race that is over.
+GOC_TEST(fixes_election_marks_nobody_after_the_result) {
+    if (!ch_install()) { std::printf("  (skipped: no install)\n"); return; }
+    World w;
+    if (!ch_load(w, "Scene1")) return;
+    w.set_fix_original_bugs(true);
+    auto& p = w.politics();
+    w.debug_election_begin_race();
+    if (p.principal_b_index1 == 0) {
+        std::printf("  (no official B drawn)\n");
+        return;
+    }
+    const std::uint32_t b = p.principal_b_index1;
+    p.race_extras.fill(-1);
+    p.tallies.fill(0);
+    p.tallies[0] = 10;
+    p.tallies[1] = 90;   // B wins
+    w.debug_election_resolve();
+    EXPECT_EQ(p.mayor_person_index1, b);
+    const std::size_t drafted0 = p.drafted.size();
+    p.race_phase = 6;
+    p.race_repeat = false;
+    w.debug_run_weekly_election();
+    EXPECT_EQ(p.drafted.size(), drafted0);
+    EXPECT_EQ(static_cast<int>(p.race_phase), 0);
+    // A race still fills its own empty places.
+    w.debug_election_begin_race();
+    EXPECT(p.principal_b_index1 != 0 && p.principal_b_index1 != b);
+    EXPECT(p.drafted.size() > drafted0);
+}
+
 namespace {
 
 // Runs gang g's Set Up (mode 3, a legal build) of (fc, fr) by a new man beside it; true when

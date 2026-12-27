@@ -1,5 +1,6 @@
 #include "game/ui/book/clipboard_panel.h"
 #include "core/sim/person_identity.h"
+#include "game/playing_tables.h"
 #include "game/ui/book/accountant_page.h"
 #include "game/ui/book/piece_hit.h"
 #include "game/ui/book/int_pips.h"
@@ -527,9 +528,9 @@ void AccountantPage::draw(const BookPaint& p, float mx, float my) const {
         const int wage = e.paid_wage();
         const int demand = e.wage_demand;
         const Rgba nink = wage + 20 < demand ? ink(3) : ink(101);
-        if (a.names_dat) {
+        if (const data::NamesDat* pools = playing_names(world, a)) {
             core::PersonName pn;   // T1: retail's getters (person_identity.h)
-            (void)core::person_name_parts(&*a.names_dat, e, pn);
+            (void)core::person_name_parts(pools, e, pn);
             const std::string nick = pn.nick;
             const std::string fore = pn.first, sur = pn.sur;
             p.textB(ui::kBCardName[0], fore, nink);

@@ -15,6 +15,7 @@
 #include "game/app_assets.h"
 #include "game/armed_orders.h"
 #include "game/cell_info.h"
+#include "game/playing_tables.h"
 #include "game/sim_commands.h"
 #include "game/target_gate.h"
 #include "game/ui/biz_popup.h"
@@ -139,6 +140,7 @@ void StreetScreen::draw(FrameContext& fc) {
             world_.lieutenant_area(rooftop_.legends.lieutenant());
         rooftop_.gang_rows = gang_rows(world_);   // map+0x214
         rooftop_.gangs = &world_.gangs();
+        rooftop_.econ = world_.economics_table();   // A mod may bring its own
         rooftop_.draw(fb, kWndScale, *world_.grid(),
                       &world_.entities().all(), human_gang_idx(world_),
                       !world_.planning());   // B
@@ -226,7 +228,7 @@ void StreetScreen::show_label(std::size_t ent) {
     l.ent = ent;
     l.id = all[ent].id;
     label_lines(wq_, all[ent], human_gang_idx(world_),
-                all[ent].gang >= 0 && all[ent].gang < 4 &&
+                is_gang(all[ent].gang) &&
                     world_.designated_boss_index1(static_cast<std::size_t>(all[ent].gang)) ==
                         ent + 1,
                 l.line1, l.line2);
@@ -312,7 +314,7 @@ bool StreetScreen::own_live_rank_man(std::size_t who) const {
     const core::Entity& e = all[who];
     const int hg = human_gang_idx(world_);
     core::GangCommands cmds{};
-    for (std::size_t g = 0; g < 4; ++g) cmds[g] = world_.designated_boss_index1(g);
+    for (std::size_t g = 0; g < world_.gang_slots(); ++g) cmds[g] = world_.designated_boss_index1(g);
     const int cls = core::person_class(e, static_cast<std::uint32_t>(who) + 1, &cmds);
     return e.kind == core::EntityKind::Person && e.alive && !e.custody && !e.falling &&
            !e.burning && hg >= 0 && e.gang == hg && cls >= 26 && cls <= 31;
@@ -881,7 +883,7 @@ void StreetScreen::issue_on_person(std::size_t victim, PickMode& pick, SimComman
     const core::Entity& t = all[victim];
     const int hgi = human_gang_idx(world_);
     core::GangCommands cmds{};
-    for (std::size_t g = 0; g < 4; ++g) cmds[g] = world_.designated_boss_index1(g);
+    for (std::size_t g = 0; g < world_.gang_slots(); ++g) cmds[g] = world_.designated_boss_index1(g);
     const int tcls = core::person_class(t, static_cast<std::uint32_t>(victim) + 1, &cmds);
     const game::ArmedGate gate = game::armed_target_gate(t, tcls, hgi);
     if (gate == game::ArmedGate::Ignore) return;   // L54: no beep, no disarm, no order
@@ -962,7 +964,7 @@ bool StreetScreen::label_press(FrameContext& ctx, const platform::InputFrame& in
     if (who >= all.size()) return false;
     const int mode = armed_mode_of(pick);   // -1 unarmed
     core::GangCommands cmds{};
-    for (std::size_t g = 0; g < 4; ++g) cmds[g] = world_.designated_boss_index1(g);
+    for (std::size_t g = 0; g < world_.gang_slots(); ++g) cmds[g] = world_.designated_boss_index1(g);
     const int cls = core::person_class(all[who], static_cast<std::uint32_t>(who) + 1, &cmds);
     const bool rank = cls >= 26 && cls <= 31;
     const int hg = human_gang_idx(world_);
@@ -1140,7 +1142,7 @@ void StreetScreen::world_click(FrameContext& ctx,
         return view->pick_cell(px, py, pfb, pcam, cfc, cfr);
     };
     const WorldQueries& wq = wq_;
-    const auto& econ = assets_.econ;
+    const data::EconomicsTable* econ = playing_economics(world, assets_);
     const auto& tip_font = assets_.tip_font;
     const auto& ui_font = assets_.ui_font;
     Selection& sel = ctx.sel;

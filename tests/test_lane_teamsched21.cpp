@@ -11,6 +11,7 @@
 #include <iterator>
 #include <vector>
 
+#include "core/combat/combat.h"
 #include "core/entity/crew_list.h"
 #include "core/entity/entity.h"
 #include "core/sim/world.h"
@@ -120,6 +121,119 @@ GOC_TEST(teamsched21_street_stop_leader_backs_off_instead_of_walking_the_corner_
     EXPECT(!(cur->door_col == cornerc && cur->door_row == cornerr));
     std::printf("  leader #%u at (%d, %d) after %d ticks: corner (%d, %d), back-off (%d, %d)\n",
                 hi1 - 1, c0, r0, ran, cornerc, cornerr, cur->door_col, cur->door_row);
+}
+
+// The street box's fifth button is Flee (Tooltips row 54, mode 4, 0x70D680): the leader runs 15 cells
+// off. Which way: 0x4C67A0 should average where the police and the other gangs' men in sight within
+// three cells are, but never runs, so he heads for headquarters or any way at all, at times
+// straight at them. With Fix original bugs on he runs from them.
+GOC_TEST(fixes_flee_button_runs_from_the_danger) {
+    World w;
+    if (!ts21_load(w)) {
+        std::printf("  (no install - skip)\n");
+        return;
+    }
+    w.reanchor_systems();
+    auto& all = const_cast<goc::core::EntityStore&>(w.entities()).all_mutable();
+    std::size_t man = SIZE_MAX, cop = SIZE_MAX;
+    std::uint32_t head1 = 0;   // the man's lieutenant
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Entity& e = all[i];
+        if (e.kind != EntityKind::Person || !e.alive) continue;
+        if (cop == SIZE_MAX && e.raw_tag == 17) cop = i;
+        if (man != SIZE_MAX || e.gang != 0 || e.raw_tag != 29 || !e.on_map()) continue;
+        const std::uint32_t h1 = goc::core::box_head_of(all, static_cast<std::uint32_t>(i) + 1);
+        if (h1 == 0 || h1 == i + 1) continue;
+        man = i;
+        head1 = h1;
+    }
+    EXPECT(man != SIZE_MAX);
+    EXPECT(cop != SIZE_MAX);
+    if (man == SIZE_MAX || cop == SIZE_MAX) return;
+    const goc::core::CityGrid& grid = *w.grid();
+    const int hq_c = w.gangs()[0].hq_col, hq_r = w.gangs()[0].hq_row;
+    const auto open = [&](int c, int r) {
+        const auto* cell = grid.at(static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(r));
+        return cell && cell->type == 0 && w.movement().quad_walkable(c, r, 24, 24);   // no walk to a spot first
+    };
+    const auto lonely = [&](int c, int r) {   // nobody else who counts as danger near
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const Entity& e = all[i];
+            if (i == man || i == cop || e.kind != EntityKind::Person || !e.on_map()) continue;
+            if (e.raw_tag != 16 && std::abs(e.fine_col - c) <= 6 && std::abs(e.fine_row - r) <= 6)
+                return false;
+        }
+        return true;
+    };
+    static constexpr int kDir[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+    goc::game::SimCommands sc(w);
+    int away[2] = {0, 0}, tried = 0;
+    for (const auto& d : kDir) {
+        int mc = -1, mr = -1;
+        const int fw = static_cast<int>(grid.fine_width()), fh = static_cast<int>(grid.fine_height());
+        for (int r = 25; r < fh - 25 && mc < 0; ++r)
+            for (int c = 25; c < fw - 25 && mc < 0; ++c)
+                if (open(c, r) && open(c + 2 * d[0], r + 2 * d[1]) &&
+                    std::max(std::abs(c - hq_c), std::abs(r - hq_r)) >= 25 && lonely(c, r) &&
+                    goc::core::los_clear(grid, c, r, 24, 24, c + 2 * d[0], r + 2 * d[1], 24, 24)) {
+                    mc = c;
+                    mr = r;
+                }
+        if (mc < 0) continue;
+        ++tried;
+        for (const bool fixes : {false, true}) {
+            w.set_fix_original_bugs(fixes);
+            w.meetings().purge_week();
+            for (const std::size_t i : {man, cop}) {
+                w.orders().clear(i);
+                w.movement().cancel_goto(i);
+                all[i].alive = true;
+                all[i].arrested = false;
+                all[i].flee_from1 = 0;
+            }
+            all[man].raw_tag = 29;   // the last press made him a leader
+            all[man].type_index = 29;
+            all[man].head_index1 = all[man].crew_leader_index1 = head1;
+            all[man].squad.clear();
+            const auto stand = [&] {
+                all[man].fine_col = static_cast<std::uint16_t>(mc);
+                all[man].fine_row = static_cast<std::uint16_t>(mr);
+                all[cop].fine_col = static_cast<std::uint16_t>(mc + 2 * d[0]);
+                all[cop].fine_row = static_cast<std::uint16_t>(mr + 2 * d[1]);
+                for (const std::size_t i : {man, cop}) all[i].sub_x = all[i].sub_y = 24;
+            };
+            stand();
+            goc::game::StreetStopCmd c;
+            c.men = {static_cast<std::uint32_t>(man)};
+            EXPECT(sc.street_stop(c).ok);
+            const Order* o = nullptr;
+            for (int t = 0; t < 40; ++t) {
+                stand();
+                w.debug_run_ticks(1);
+                const OrderQueue* q = w.orders().queue(man);
+                o = q ? q->current() : nullptr;
+                if (!o || o->door_col != 0xFFFF) break;
+            }
+            if (!o) std::printf("  no order left\n");
+            else if (o->door_col >= 0xFFFE)
+                std::printf("  no point: kind %s flags %#x phase %d, class %d, crew %zu, held %d %d %d %d, at (%d, %d) from (%d, %d), stop %d (%d, %d)\n",
+                            goc::core::order_name(o->kind), o->flags, o->phase(), all[man].raw_tag,
+                            all[man].squad.size(), all[man].custody ? 1 : 0, all[man].aboard ? 1 : 0,
+                            all[man].detached ? 1 : 0, all[man].arrested ? 1 : 0, all[man].fine_col, all[man].fine_row,
+                            mc, mr, w.orders().gather_view(man).gather_stop ? 1 : 0,
+                            w.orders().gather_view(man).gather_col, w.orders().gather_view(man).gather_row);
+            EXPECT(o != nullptr && o->door_col < 0xFFFE);
+            if (!o || o->door_col >= 0xFFFE) continue;
+            const int gc = static_cast<int>(o->door_col) - mc, gr = static_cast<int>(o->door_row) - mr;
+            const bool ran_away = gc * d[0] + gr * d[1] < 0;
+            away[fixes ? 1 : 0] += ran_away ? 1 : 0;
+            std::printf("  policeman (%+d, %+d), fixes %d: runs (%+d, %+d) %s\n", 2 * d[0], 2 * d[1],
+                        fixes ? 1 : 0, gc, gr, ran_away ? "away" : "NOT away");
+        }
+    }
+    EXPECT(tried >= 6);
+    EXPECT_EQ(away[1], tried);   // the fix: always away
+    EXPECT(away[0] < tried);     // the original: not always
 }
 
 // 0x4D82A0 / 0x4D8340: a saved class-28 / 31 person writes the car slot +0x154 after his +0x114 men: a

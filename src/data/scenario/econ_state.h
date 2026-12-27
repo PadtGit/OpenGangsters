@@ -11,6 +11,7 @@
 #include <optional>
 #include <vector>
 
+#include "data/gangs.h"
 #include "data/codec/dat_codec.h"
 
 namespace goc::data {
@@ -43,11 +44,11 @@ struct EconRecord {
     std::int32_t number_present = 0;  // supply, in capacity units (64 per placed lot)
     std::int32_t float_max = 0;
     std::int32_t setup_cost = 0;
-    std::array<std::uint16_t, 4> owned_per_gang{};  // market-share inputs
+    PerGang<std::uint16_t> owned_per_gang{};  // market-share inputs
     // +0x78 + 2g, the cells of this record whose racket (cell vt+0xB0, +0x30) is
     // gang g's command, recounted by the weekly census 0x669390 (the "spillover" of the old
     // spec); read by the legend's All / Protected counts 0x543630.
-    std::array<std::uint16_t, 4> racket_per_gang{};
+    PerGang<std::uint16_t> racket_per_gang{};
     std::int8_t cc_trend_state = 0, cc_last_delta = 0;
 };
 
@@ -71,8 +72,8 @@ struct IllegalRecord {
     int bref = 0;            // RunningCosts column (1 for all 15)
     int union_flag = 0;
     int capacity = 0;        // production stock cap unit
-    std::array<std::uint16_t, 4> owned_per_gang{};
-    std::array<std::uint16_t, 4> racket_per_gang{};   // +0x5E + 2g (0x669390)
+    PerGang<std::uint16_t> owned_per_gang{};
+    PerGang<std::uint16_t> racket_per_gang{};   // +0x5E + 2g (0x669390)
     int setup_cost = 0;
     std::int32_t number_present = 0;  // units of 1/64 business
     int liquor = 0, stolen = 0, counterfeit = 0, supplier = 0, consumer = 0;
@@ -81,6 +82,11 @@ struct IllegalRecord {
 struct EconState {
     std::vector<EconRecord> records;      // index == kind
     int strength_pct = 100;               // 80/100/120 applied copy (mgr+0x6C)
+    // A week's money stops at the ends of its 16 bits. Off, as in the original, it wraps.
+    bool money_stops_at_top = false;
+    // What opening a business or a racket costs, as a percent of the original's price.
+    int setup_pct = 100;
+    int export_pct = 100;   // what the goods market pays
     // Record-group partition: counts + first indexes,
     // groups 0 commercial, 1 industrial, 2 empty land, 3 -, 4 warehouse,
     // 5 charity, 6 municipal, 7 interactive residential.

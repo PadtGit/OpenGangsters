@@ -1,6 +1,7 @@
 #include "game/ui/book/clipboard_panel.h"
 #include "game/ui/book/gang_page.h"   // FU1: the specialists' clip
 #include "core/sim/person_identity.h"
+#include "game/playing_tables.h"
 #include "game/ui/book/lawyer_page.h"
 #include "game/ui/book/payroll_card.h"
 #include "game/ui/book/piece_hit.h"
@@ -644,9 +645,9 @@ void LawyerPage::draw(const BookPaint& p) const {
         const int lwage = lp.paid_wage();
         const int ldemand = static_cast<std::int16_t>(lp.wage_demand);
         const Rgba c101 = (*a8.pal)[lwage + 20 < ldemand ? 3 : 101];
-        if (a8.names_dat) {
+        if (const data::NamesDat* pools = playing_names(world, a8)) {
             core::PersonName pn;   // T1: retail's getters (person_identity.h)
-            (void)core::person_name_parts(&*a8.names_dat, lp, pn);
+            (void)core::person_name_parts(pools, lp, pn);
             p.textB(ui::kBCardName[0], pn.first, c101);
             if (!pn.nick.empty()) p.textB(ui::kBCardName[1], "'" + pn.nick + "'", c101);
             if (!pn.sur.empty()) p.textB(ui::kBCardName[2], pn.sur, c101);

@@ -4,8 +4,9 @@
 #
 # Usage (from any folder):  bash installer/package_linux.sh [--clean]
 #
-# Needs: GCC 13+ (or Clang 17+), CMake 3.20+, Ninja, and SDL3's build
-# dependencies (X11, Wayland, ALSA / PulseAudio / PipeWire headers).
+# Needs: GCC 13+ (or Clang 17+), CMake 3.20+, Ninja, OpenSSL 3's headers
+# (libssl-dev) and SDL3's build dependencies (X11, Wayland, ALSA / PulseAudio /
+# PipeWire headers).
 # Output: dist/OpenGangsters-<version>-linux-x86_64.tar.gz
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +21,7 @@ version="$(grep -oE '^\s+VERSION [0-9.]+' "$root/CMakeLists.txt" | head -1 | awk
 # The binaries carry only the $ORIGIN rpath (not the build tree's) and no build
 # folder paths (__FILE__ / assert strings are made relative to the source root).
 cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DGOC_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+      -DGOC_TRIM_PATHS=ON -DGOC_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
       "-DCMAKE_C_FLAGS=-ffile-prefix-map=$root/=" \
       "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$root/="
 cmake --build "$build" --target OpenGangsters
@@ -36,6 +37,11 @@ strip --strip-unneeded "$stage/OpenGangsters" "$stage"/libSDL3.so.*.*.* 2>/dev/n
 printf 'GameRoot=\n' > "$stage/installed.ini"
 cp "$root/README.md" "$root/THIRD_PARTY_NOTICES.md" "$stage/"
 [ -f "$root/LICENSE" ] && cp "$root/LICENSE" "$stage/"
+mkdir "$stage/licenses"
+cp "$root/third_party/libsmacker/COPYING" "$stage/licenses/libsmacker-COPYING.txt"
+cp "$root/third_party/gamenetworkingsockets/LICENSE" "$stage/licenses/GameNetworkingSockets-LICENSE.txt"
+cp "$root/third_party/protobuf/LICENSE" "$stage/licenses/protobuf-LICENSE.txt"
+cp "$build/_deps/sdl3-src/LICENSE.txt" "$stage/licenses/SDL3-LICENSE.txt"
 
 # The game must load SDL3 from beside itself.
 if ! readelf -d "$stage/OpenGangsters" | grep -qE 'R(UN)?PATH.*\$ORIGIN'; then

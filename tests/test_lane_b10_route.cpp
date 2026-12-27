@@ -145,6 +145,72 @@ GOC_TEST(r7_refused_crawler_keeps_and_steps_its_head) {
     EXPECT_EQ(man.sub_y, 19);
 }
 
+// With Fix original bugs on, for a walk from one building to another. One pavement joins the doors:
+// the switch changes nothing. The pavements do not meet: the original's search gives up and leaves goals
+// far from the man; with the fix he crosses the open ground between. When that is built up no way leads there,
+// and both do as the original does: he must not be left standing for good.
+GOC_TEST(fixes_no_way_on_the_pavement_is_a_way_round) {
+    using namespace goc::core;
+    struct One final : IRng {
+        std::uint32_t next_u32() override { return 1; }
+        void seed(std::uint32_t) override {}
+    } rng;
+    struct Doors final : MovementSystem::RouteArms {
+        bool door_exit(int col, int row, IRng&, int& oc, int& orow, int& osx, int& osy) const override {
+            oc = col;          // the pavement below the door
+            orow = row + 1;
+            osx = osy = 48;
+            return true;
+        }
+        void resolve_master(int&, int&) const override {}
+    } doors;
+    enum class Between { pavement, open, built };
+    const auto town = [](Between between) {
+        std::vector<Cell> cells;
+        for (std::uint16_t y = 0; y < 25; ++y)
+            for (std::uint16_t x = 0; x < 25; ++x) {
+                const bool gap = x >= 5 && x <= 12;
+                const bool built = (x == 3 && y == 2) || (x == 14 && y == 2) || (gap && between == Between::built);
+                const bool paved = !built && y >= 2 && y <= 4 && x >= 2 && x <= 15 &&
+                                   (!gap || between == Between::pavement);
+                Cell c{};
+                c.fine_col = x;
+                c.fine_row = y;
+                c.type = built ? 3 : 0;
+                c.shape = 20;
+                c.attr = paved ? 1 : 0;
+                cells.push_back(c);
+            }
+        return CityGrid::from_generated(5, 5, std::move(cells), std::vector<std::uint32_t>(25, 58), {});
+    };
+    for (const Between between : {Between::pavement, Between::open, Between::built}) {
+        const auto grid = town(between);
+        for (const bool fixes : {false, true}) {
+            MovementSystem move;
+            move.set_grid(&grid);
+            move.set_fix_original_bugs(fixes);
+            std::vector<MovementSystem::WorldGoal> goals;
+            const bool ok =
+                move.route_goals(0, 3, 2, 48, 48, 14, 2, 48, 48, 0, goals, &doors, &rng, true);
+            // Each leg starts about where the last one ended (within its cell) and runs along its own axis.
+            // The original's search may add a leg of no length, which is no jump.
+            int x = 3 * 96 + 48, y = 2 * 96 + 48, jumps = 0;
+            for (const auto& g : goals) {
+                jumps += (g.gx == 0 && std::abs(g.x - x) >= 96) || (g.gy == 0 && std::abs(g.y - y) >= 96);
+                jumps += (g.gx * (g.x - x) < 0) || (g.gy * (g.y - y) < 0);
+                x = g.x;
+                y = g.y;
+            }
+            std::printf("  between %d, fixes %d: %s, %zu goals, %d jumps\n", static_cast<int>(between),
+                        fixes ? 1 : 0, ok ? "a walk" : "no walk", goals.size(), jumps);
+            EXPECT(ok);
+            EXPECT_EQ(jumps == 0, between == Between::pavement || (between == Between::open && fixes));
+            EXPECT_EQ(x, 14 * 96 + 48);
+            EXPECT_EQ(y, 2 * 96 + 48);
+        }
+    }
+}
+
 // 0x563DB0 and 0x5642C0. An isolated target
 // exhausts 0x564850 (one outer + one inner count/turn).
 // The near leg must still consume the 0x607D90 draws in walk-build order.
@@ -178,17 +244,26 @@ GOC_TEST(ext62_failed_far_leg_still_builds_near_legs) {
     PedRouter router(grid, rc, 0);
     router.drawing(&rng);
     EXPECT(!router.route(10, 15, 16, 23, 0));
-    EXPECT_EQ(rng.n, 50000u + 4u); // (10,20) back to (10,15)
+    // (10,20) back to (10,15), and two for the crossing point: 0x563DB0 unsets
+    // its subs, so 0x607E80 draws both. A draw of 0 gives 18, 18.
+    EXPECT_EQ(rng.n, 50000u + 4u + 2u);
     // 0x564850 pushes the walk and calls 0x565120 for
-    // the connector. Both end at the same point on a straight run.
-    EXPECT_EQ(router.goals().size(), 2u);
-    for (const auto& goal : router.goals()) EXPECT_EQ(goal.y, 20);
+    // the connector. Both end at the crossing point. The connector starts
+    // with a sidestep from the man's 48 to its 18.
+    const auto ends = [&](std::vector<int> rows, std::size_t sidestep) {
+        EXPECT_EQ(router.goals().size(), rows.size());
+        for (std::size_t i = 0; i < router.goals().size() && i < rows.size(); ++i) {
+            const auto& g = router.goals()[i];
+            EXPECT_EQ(g.y, rows[i]);
+            EXPECT_EQ(g.sx, i <= sidestep ? 18 : 48);
+            EXPECT_EQ(g.dx != 0, i == sidestep);
+        }
+    };
+    ends({20, 20, 15}, 2);
     rng.seed(0);
     EXPECT(!router.route(10, 6, 16, 23, 0));
-    EXPECT_EQ(rng.n, 50000u + 7u + 5u); // 20 to 12, then 12 to 6
-    EXPECT_EQ(router.goals().size(), 4u);
-    for (std::size_t i = 0; i < router.goals().size(); ++i)
-        EXPECT_EQ(router.goals()[i].y, i < 2 ? 20 : 12);
+    EXPECT_EQ(rng.n, 50000u + 7u + 5u + 2u); // 20 to 12, then 12 to 6
+    ends({20, 20, 12, 12, 12}, 2);
 }
 
 // A straight pavement run: the crawler walks back from T along x (the

@@ -12,6 +12,8 @@
 #include "data/xtx/data_file.h"
 #include "data/xtx/token_file.h"
 #include "platform/vfs/vfs.h"
+#include "present/views/gang_art.h"
+#include "present/views/poi_icons.h"
 
 namespace goc::game {
 
@@ -260,6 +262,8 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         page_short_bmp = assets::load_bmp8(p->string());
     if (auto p = vfs.resolve("Graphics/Menu/Advanced Options.bmp"))
         page_adv_bmp = assets::load_bmp8(p->string());
+    if (auto p = vfs.resolve("Graphics/Menu/multiplayer.bmp"))
+        page_mp_bmp = assets::load_bmp8(p->string());
     // Tutorials page 11 backdrop (builder 0x639D00).
     if (auto p = vfs.resolve("Graphics/Menu/Tutorial.bmp"))
         page_tut_bmp = assets::load_bmp8(p->string());
@@ -361,6 +365,9 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         dots_bank = assets::SpriteBank::load(p->string(), *pal);
     if (auto p = vfs.resolve("Graphics/Headquarters.spr"))
         hq_bank = assets::SpriteBank::load(p->string(), *pal);
+    // The pictures of a custom game's fifth to eighth gang (poi_icons.h numbers them).
+    if (dots_bank && dots_bank->size() == present::poi::kDotsFrames) present::add_gang_frames(*dots_bank, {0});
+    if (hq_bank && hq_bank->size() == present::poi::kHqFrames) present::add_gang_frames(*hq_bank, {9, 13, 34, 17});
     if (auto p = vfs.resolve("Graphics/MEDMAP_VEHICLES.spr"))
         medmap_bank = assets::SpriteBank::load(p->string(), *pal);
     // The Rooftop view's tile banks: mediumroofs.tyl
@@ -401,6 +408,27 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     // (disabled plates).
     if (auto p = vfs.resolve("Graphics/WindowIcons.spr"))
         winicons_bank = assets::SpriteBank::load(p->string(), *pal);
+    // Its filter buttons for a custom game's fifth to eighth gang (poi_icons.h, gang_filter).
+    if (winicons_bank && winicons_bank->size() == present::poi::kWindowIcons && (*winicons_bank)[81].w >= 240) {
+        // The strip has the gangs' circles in one row: cut the red and the blue one out as pictures of their own.
+        const auto cut = [&](int x) {
+            const assets::Sprite& strip = (*winicons_bank)[81];
+            assets::Sprite s;
+            s.w = 24;
+            s.h = strip.h;
+            for (int y = 0; y < s.h; ++y)
+                for (int i = 0; i < s.w; ++i)
+                    s.pixels.push_back(strip.pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(strip.w) + static_cast<std::size_t>(x + i)]);
+            return s;
+        };
+        const assets::Sprite red = cut(96), blue = cut(144);
+        for (int row = kGangs; row < kMaxGangs; ++row) {
+            assets::Sprite s = red;
+            s.pixels = present::in_gang_colour(red.pixels, blue.pixels, row);
+            winicons_bank->append(std::move(s));
+        }
+        present::add_gang_frames(*winicons_bank, {82});   // the crossed-out ones
+    }
     // 106: Graphics\TagButtons.spr (0x68DD00, string @007BAB64).
     if (auto p = vfs.resolve("Graphics/TagButtons.spr"))
         tag_buttons = assets::SpriteBank::load(p->string(), *pal);

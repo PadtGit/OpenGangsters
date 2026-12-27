@@ -131,15 +131,6 @@ std::string death_rel_path(bool female) {
     return female ? "Samples/WomenDie.wav" : "Samples/ManDie.wav";
 }
 
-// ConstructionSounds_Load 0x702270's raw set, in its load order (slots
-// 0..4; the 2x DuplicateSoundBuffer copies fill retail slots 5..14).
-std::string construction_raw_rel(int i) {
-    static const char* const kRaws[kConstructionRawCount] = {
-        "Bulldozer", "Saw", "Hammering", "Excavator", "Jackhammer"};
-    if (i < 0 || i >= kConstructionRawCount) return {};
-    return std::string("Sound/") + kRaws[i] + ".raw";
-}
-
 // OnAssaultResolved 0x682980: kill mask -> Man/WomenKillAssault, else Man/WomenAssault. GU2: the exe's
 // literals "Samples\WomenAssault.wav" @0x7BA9D0 / "Samples\WomenKillAssault.wav" @0x7BAA08 (the install
 // ships Woman*, so the female lines stay silent as in the original).
@@ -763,13 +754,9 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     speech_ok_ = lis.speed_mult <= 1;
     // Human leader identity (R6 DEFAULT_GENDER override target).
     human_boss_index1_ = 0;
-    int human_gang = -1;
-    for (std::size_t g = 0; g < world.gangs().size(); ++g)
-        if (world.gangs()[g].human) {
-            human_boss_index1_ = world.designated_boss_index1(g);
-            human_gang = static_cast<int>(g);
-            break;
-        }
+    const int human_gang = world.local_gang();   // This PC's own voices
+    if (human_gang >= 0)
+        human_boss_index1_ = world.designated_boss_index1(static_cast<std::size_t>(human_gang));
 
     if (snaps_.size() < ents.size()) snaps_.resize(ents.size());
     const core::CityGrid* grid = world.grid();
@@ -814,8 +801,6 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     // (they stay queued until the next run frame), no speech pump, no bed fire.
     // The Rooftop / City Plan frame calls the stop-all 0x40474B (-> 0x6ABA70) under
     // either flag (0x754E30, 0x4EC770).
-    // The 0x7023F0 timer runs on its own, every frame, paused or not.
-    construction_timer(out, dt);
     if (lis.paused || lis.hold) {
         bed_clock_s_ += dt;
         if (lis.paused || lis.map_view) stop_all();
@@ -1039,6 +1024,7 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     // looker's +0x28 bit 0 (female_of's stand-in where unauthored).
     for (const core::World::StreetLookBark& b : world.take_street_look_barks()) {
         if (prime || b.entity_index >= ents.size()) continue;
+        if (ents[b.entity_index].gang != human_gang) continue;   // Only my own men speak up
         int sx = 0, sy = 0;
         entity_iso_pos(ents[b.entity_index], sx, sy);
         queue_bark(b.bark, female_of(ents[b.entity_index], b.entity_index),
@@ -1047,8 +1033,13 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     // ---- sound 12 (Raid2) as the police squad's raid starts ----
     // 0x7477D0 phase 1 -> 3 plays it at the squad (0x401F32 -> 0x6ABEA0);
     // the core names the squad's leader. No gang gate.
+    // The core queues the gang men's lines for every human gang. Another player's men
+    // are not heard here; the police and everybody else are.
+    const auto other_players = [&](std::uint32_t i) {
+        return ents[i].gang != human_gang && world.human_gang(ents[i].gang);
+    };
     for (const core::World::StreetLookBark& b : world.take_raid_barks()) {
-        if (prime || b.entity_index >= ents.size()) continue;
+        if (prime || b.entity_index >= ents.size() || other_players(b.entity_index)) continue;
         int sx = 0, sy = 0;
         entity_iso_pos(ents[b.entity_index], sx, sy);
         // The street dispatch's ack (0x6DA6D0 @0x6DBAF5-@0x6DBB82): rand() & 3
@@ -1066,7 +1057,7 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     // only the local gang's): the consent 13; the refusal 13 with 66 in 0x6ABEA0's second
     // slot (a7 = 0, the male voice); the enlist 49 + rand() % 3 (the CRT rand, rolled here).
     for (const core::OrderSystem::EmployPoliceBark& b : world.orders().take_employ_police_barks()) {
-        if (prime || b.entity_index >= ents.size()) continue;
+        if (prime || b.entity_index >= ents.size() || other_players(b.entity_index)) continue;
         int sx = 0, sy = 0;
         entity_iso_pos(ents[b.entity_index], sx, sy);
         const bool fem = female_of(ents[b.entity_index], b.entity_index);
@@ -1789,40 +1780,6 @@ void SoundEventService::person_slot_rows(std::size_t i, const core::Entity& e, S
 // each bed whose deadline elapsed fires once and re-arms from `now`. Fast-forward stays
 // wall-clock like retail. Presentation-only by construction: wall-clock dt, a dedicated RNG,
 // zero sim reads - determinism digests unaffected.
-// (lane gaps1to1 r2): 0x702470, run by the 0x7023F0 timer every 1000 ms
-// (070/00702470.txt; disasm @0x70248C-@0x7024FD): per handle in order, rand() & 7 >= 3, then
-// 0x4016E0 = 0x733BB0's status (playing or looping: skip), then volume -(rand() & 0x1FFF), pan
-// (rand() & 0x3FFF) - 0x2000 (hundredths of a dB, the DirectSound units the pan curve takes)
-// and one Play (0x733910, flags 0). Handle k plays raw k (k < 5), else raw (k - 5) / 2.
-// REDUCTION (named): the app's stop-all on a paused street frame stops these one-shots with the
-// event voices (retail's are separate buffers 0x6ABA70 does not reach).
-void SoundEventService::construction_timer(std::vector<AudioEvent>& out, double dt) {
-    build_clock_s_ += dt;
-    if (build_clock_s_ < build_next_s_) return;
-    build_next_s_ += 1.0;
-    if (build_next_s_ <= build_clock_s_) build_next_s_ = build_clock_s_ + 1.0;
-    for (int k = 0; k < kConstructionHandles; ++k) {
-        if ((build_rng_.next_u32() & 7u) < 3u) continue;
-        const int raw = k < kConstructionRawCount ? k : (k - kConstructionRawCount) / 2;
-        const int sample = kSampleConstructionBase + raw;
-        if (instance_playing_ && instance_playing_(sample, k)) continue;
-        const int vol = -static_cast<int>(build_rng_.next_u32() & 0x1FFFu);
-        const int pan = static_cast<int>(build_rng_.next_u32() & 0x3FFFu) - 0x2000;
-        float l, r;
-        pan_gains(pan, l, r);
-        const float g = centibels_to_gain(vol);   // SetVolume takes hundredths of a dB
-        AudioEvent ev;
-        ev.type = AudioEvent::Type::Clip;
-        ev.sample = sample;
-        ev.inst = k;
-        ev.voice_key = 0xC0000000u | static_cast<std::uint32_t>(k);
-        ev.left = g * l;
-        ev.right = g * r;
-        ev.what = "construction";
-        out.push_back(std::move(ev));
-    }
-}
-
 void SoundEventService::update_ambient_beds(std::vector<AudioEvent>& out,
                                             const SoundListener& lis,
                                             double dt) {

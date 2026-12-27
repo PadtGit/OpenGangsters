@@ -141,7 +141,7 @@ void unpost_displaced(std::vector<Entity>& ents, std::uint32_t old1, std::uint32
 std::int64_t bank_posted_take(Entity& e, GangDef& gang, int home_type) {
     const int g = e.gang;
     const int disgruntle =
-        g >= 0 && g < 4
+        g >= 0 && g < kMaxGangs
             ? static_cast<int>(e.attitude_hostility[static_cast<std::size_t>(g)]) -
                   static_cast<int>(e.attitude_fear[static_cast<std::size_t>(g)])
             : 0;
@@ -227,7 +227,7 @@ void warehouse_tick_cell(Cell& c, std::vector<GangDef>& gangs, EntityStore& enti
             ctx.economy_strength = economy->state().strength_pct;
             // The 0x627C50 Market Share factor of the host
             // (the stationed tag-28 runner's gang, else the tag-30 gang).
-            ctx.owner_slot = (runner && runner->gang >= 0 && runner->gang < 4)
+            ctx.owner_slot = (runner && runner->gang >= 0 && runner->gang < kMaxGangs)
                                  ? runner->gang
                                  : static_cast<int>(g);
             int profit = 0;
@@ -312,9 +312,10 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
                          std::vector<long>* gang_net,
                          std::vector<GangLedger>* report_ledgers,
                          int opponents_ai, std::int32_t election_cost_divisor,
-                         const std::array<bool, 4>* hq_returned) {
+                         const PerGang<bool>* hq_returned) {
     if (report_ledgers) report_ledgers->assign(gangs.size(), GangLedger{});
     auto& ents = entities.all_mutable();
+    const GangSlots slots = grid ? grid->gang_slots() : GangSlots{};
 
     // +0x150 bit 0, the posted bit, travels with the cell's occupier pointer (World's
     // posted_managers: a cell's runner_entity).
@@ -335,7 +336,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
         // B: this gang's 0x6CFB30 returned at its HQ check (the command died there,
         // -> the epilogue @0x6D0694), so none of the finance core below
         // runs for it this week.
-        if (hq_returned && g < 4 && (*hq_returned)[g]) {
+        if (hq_returned && g < kMaxGangs && (*hq_returned)[g]) {
             if (report_ledgers) (*report_ledgers)[g] = led;
             continue;
         }
@@ -351,7 +352,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
         // slot included (0x6CFB30: above 90, `sub_401942(i, -4)` then vt+0x68(i, 106)).
         // Retail run 3, g0 toward g3: 232, 228, 224, ... and each rival's row reads its
         // rollover-in value less 4.
-        for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < slots; ++i) {
             if (gang.hostility[i] <= 90) continue;
             const int h = static_cast<int>(gang.hostility[i]) - 4;
             gang.hostility[i] = static_cast<std::uint8_t>(h < 106 ? 106 : h);
@@ -377,7 +378,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
             }
             const bool underpaid = e.underpaid();
             const int block =
-                g < 4 ? static_cast<int>(e.attitude_hostility[g]) -
+                g < kMaxGangs ? static_cast<int>(e.attitude_hostility[g]) -
                             static_cast<int>(e.attitude_fear[g])
                       : 0;
             const bool held = e.arrested || e.custody;
@@ -523,7 +524,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
         // else +1227 = 0 and 0x4BC0A0 (the withdrawal). Retail gates the whole block on the
         // command alive and unconvicted (L671); the recode's `active` stands in
         // supplies that input (it also gates step 0).
-        if (politics && g < 4 && politics->campaigning[g]) {
+        if (politics && g < kMaxGangs && politics->campaigning[g]) {
             const std::int32_t div = election_cost_divisor > 0 ? election_cost_divisor : 1;
             const long long cost = grid ? election::territory_lv_sum(*grid, g) / div : 0;
             if (gang.cash - cost >= 0) {
@@ -551,7 +552,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
                 law.gang == static_cast<int>(g) && !law.payroll.empty()) {
                 led.wages_paid += payroll_weekly_retainer(law, gang.cash, entities);
             }
-            if (politics && g < 4 && law.gang == static_cast<int>(g))
+            if (politics && g < kMaxGangs && law.gang == static_cast<int>(g))
                 politics->employed_police[g] =
                     static_cast<std::int32_t>(law.payroll.size());
         }
@@ -585,7 +586,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
         if (led.levy_taken != 0) {
             gang.cash -= led.levy_taken;
             track(gang_net, g, -led.levy_taken);
-            if (politics && g < 4) politics->tax_paid[g] += led.levy_taken;
+            if (politics && g < kMaxGangs) politics->tax_paid[g] += led.levy_taken;
         }
 
         // 4. AI spendable budget (+0x518): the opponents byte
@@ -962,7 +963,7 @@ void deliver_contracts(GangDef& gang, std::size_t g, CityGrid* grid,
 void weekly_depot_pass(std::vector<GangDef>& gangs, CityGrid* grid,
                        const data::EconState* econ,
                        std::vector<long>* gang_net) {
-    for (std::size_t g = 0; g < gangs.size() && g < 4; ++g) {
+    for (std::size_t g = 0; g < gangs.size() && g < kMaxGangs; ++g) {
         GangDef& gang = gangs[g];
         if (!gang.active) continue;
         GangDepot& d = gang.depot;
@@ -1062,13 +1063,14 @@ void weekly_depot_pass(std::vector<GangDef>& gangs, CityGrid* grid,
         // Liquidation market (§7.3): volume-banded prices per commodity —
         // ~$0.90/unit liquor, $1.80 stolen, $9 counterfeit at best, always
         // worse than the $2 fence / $10 launder through fronts.
-        const std::int64_t cash =
+        std::int64_t cash =
             static_cast<std::int64_t>(depot_sale_price_band(d.for_sale[0])) *
                 (d.for_sale[0] / 100) +
             static_cast<std::int64_t>(depot_sale_price_band(d.for_sale[1])) *
                 (d.for_sale[1] / 50) +
             static_cast<std::int64_t>(depot_sale_price_band(d.for_sale[2])) *
                 (d.for_sale[2] / 10);
+        if (econ) cash = cash * econ->export_pct / 100;
         if (cash > 0) {
             gang.cash += cash;
             gang.ledger.sales_income += cash;

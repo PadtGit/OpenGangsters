@@ -34,6 +34,10 @@ public:
     std::size_t hit_rows() const { return hit_.size(); }
     std::size_t damage_rows() const { return dmg_.size(); }
 
+    // For a custom game's own copy.
+    std::vector<std::vector<int>>& edit_hit() { return hit_; }
+    std::vector<std::vector<int>>& edit_damage() { return dmg_; }
+
 private:
     std::vector<std::vector<int>> hit_;  // 9 x 8
     std::vector<std::vector<int>> dmg_;  // 8 x 56
@@ -62,9 +66,17 @@ public:
 
     std::size_t size() const { return rows_.size(); }
     const CrimeRow& operator[](std::size_t order_type) const { return rows_[order_type]; }
+    CrimeRow& row(std::size_t order_type) { return rows_[order_type]; }   // A custom game's own copy
+
+    // The whole week in the units of order_time (city+0x86E8). The original has one length; a custom game's
+    // own table may have another, and its whole-week rows then hold that.
+    static constexpr int kWeek = 12000;
+    int week() const { return week_; }
+    void set_week(int t) { week_ = t; }
 
 private:
     std::vector<CrimeRow> rows_;  // 61 rows; index == order type id
+    int week_ = kWeek;
 };
 
 }  // namespace goc::data

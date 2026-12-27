@@ -723,10 +723,11 @@ int fg_plus44(const Entity& e) { return e.look_tick; }
 // weaker than the unarmed captor, kidnapped beside a walking civilian. The walk home is skipped
 // (the order is set to the custody phase once it starts), so the custody arm runs at once.
 int fg_custody(std::uint8_t tag, int crew, FgCustody& out, bool rollover = false,
-               bool crew28 = false) {
+               bool crew28 = false, bool fixes = false) {
     auto ow = scene1();
     if (!ow) return -2;
     World& w = *ow;
+    w.set_fix_original_bugs(fixes);
     for (int i = 0; i < 300; ++i) w.debug_run_ticks(1);
     std::size_t man = 0, civ = 0;
     if (!pick(w, man, civ)) return -1;
@@ -891,15 +892,18 @@ struct FgKept {
     bool entry = false;        // an abduction entry still names him
     bool held_after_death = false;   // after the captor is gone
     bool sent_home = false;          // 0x4DA9D0's release: a ReturnToBase order
+    // With `mate`: a man of the victim's crew, held with him at the grab, and after the cut.
+    bool mate_held = false, mate_held_end = false;
 };
 // fg_custody's set-up (a victim of class `tag`, weaker than the unarmed captor). On the walk home
 // (phase 3): `cut` false sends the walk to a cell with no walkable neighbour (the "no cell to walk
 // home to" LABEL_246 arm); `cut` true deletes the captor's orders, as the rollover's member reset
 // does (0x460300 f.72-f.78). Then the captor dies.
-int fg_kept(std::uint8_t tag, bool cut, FgKept& out) {
+int fg_kept(std::uint8_t tag, bool cut, FgKept& out, bool fixes = false, bool mate = false) {
     auto ow = scene1();
     if (!ow) return -2;
     World& w = *ow;
+    w.set_fix_original_bugs(fixes);
     for (int i = 0; i < 300; ++i) w.debug_run_ticks(1);
     std::size_t man = 0, civ = 0;
     if (!pick(w, man, civ)) return -1;
@@ -929,6 +933,16 @@ int fg_kept(std::uint8_t tag, bool cut, FgKept& out) {
     all[man].skills_aux[1] = 255;
     w.reanchor_systems();
     if (tag == 28) fg_post(w, vic);
+    std::size_t friend_i = SIZE_MAX;
+    for (std::size_t i = 0; mate && i < all.size() && friend_i == SIZE_MAX; ++i)
+        if (i != vic && all[i].kind == EntityKind::Person && all[i].alive && all[i].on_map() &&
+            all[i].raw_tag == 29 && all[i].gang == all[vic].gang && !all[i].arrested)
+            friend_i = i;
+    if (friend_i != SIZE_MAX) {
+        all[friend_i].head_index1 = static_cast<std::uint32_t>(vic) + 1;
+        all[friend_i].skills_aux[1] = 0;
+        all[friend_i].weapon = 0;
+    }
     w.orders().clear(man);
     w.orders().assign(man, person_order(goc::core::OrderKind::Kidnap, w, vic));
     const auto man1 = static_cast<std::uint32_t>(man) + 1;
@@ -941,6 +955,7 @@ int fg_kept(std::uint8_t tag, bool cut, FgKept& out) {
         if (!surround) continue;
         out.phase = o->phase();
         if (out.phase != 3) return 0;
+        if (friend_i != SIZE_MAX) out.mate_held = all[friend_i].arrested;
         if (cut) {
             w.orders().clear(man);
         } else {
@@ -952,6 +967,7 @@ int fg_kept(std::uint8_t tag, bool cut, FgKept& out) {
         const goc::core::Order* now = w.orders().queue(man)->current();
         out.order_over = !now || now->kind != goc::core::OrderKind::Kidnap;
         out.held = all[vic].arrested && all[vic].escort_officer == man1;
+        if (friend_i != SIZE_MAX) out.mate_held_end = all[friend_i].arrested;
         for (const auto& ab : w.orders().abductions())
             if (ab.captive_index1 == vic + 1) out.entry = true;
         all[man].alive = false;   // the holder is gone (+0x24 & 0x38000000)
@@ -999,6 +1015,34 @@ GOC_TEST(fightgroup_kidnap_label246_and_reset_cut_keep_the_hold_4D45B0_4DA9D0) {
         EXPECT(hood.held);
         EXPECT(!hood.entry);
         EXPECT(hood.held_after_death);
+    }
+}
+
+// With Fix original bugs on: once nobody is bringing him in (his captor's order is gone, or the
+// walk home cannot end at the hideout) he goes free while the captor still lives, whatever his class. A
+// lieutenant's men, held with him, go free too.
+GOC_TEST(fixes_cut_kidnap_lets_the_victim_go) {
+    for (const bool cut : {false, true}) {
+        for (const std::uint8_t tag : {std::uint8_t{26}, std::uint8_t{28}}) {
+            FgKept k;
+            const int r = fg_kept(tag, cut, k, true, tag == 28);
+            if (r == -2) { std::puts("  (skipped: no install)"); return; }
+            EXPECT_EQ(r, 0);
+            std::printf("  %s, class %d: phase %d over %d held %d entry %d home %d, mate held %d -> %d\n",
+                        cut ? "reset cut" : "LABEL_246", tag, k.phase, k.order_over ? 1 : 0,
+                        k.held ? 1 : 0, k.entry ? 1 : 0, k.sent_home ? 1 : 0, k.mate_held ? 1 : 0,
+                        k.mate_held_end ? 1 : 0);
+            EXPECT_EQ(k.phase, 3);
+            EXPECT(k.order_over);
+            EXPECT(!k.held);
+            EXPECT(!k.entry);
+            EXPECT(!k.held_after_death);
+            if (tag == 28) {
+                EXPECT(k.sent_home);
+                EXPECT(k.mate_held);
+                EXPECT(!k.mate_held_end);
+            }
+        }
     }
 }
 
@@ -1068,10 +1112,11 @@ struct FgHood {
 // mode 3: no boss, no team, no gang; mode 4: as 1 with the gang's +0xFC emptied.
 // boss_fists / hood_fists against the captor's `captor_fists`.
 int fg_hood(int mode, int boss_fists, int hood_fists, int captor_fists, FgHood& out,
-            bool reset = false, int shift44 = 0) {
+            bool reset = false, int shift44 = 0, bool fixes = false) {
     auto ow = scene1();
     if (!ow) return -2;
     World& w = *ow;
+    w.set_fix_original_bugs(fixes);
     for (int i = 0; i < 300; ++i) w.debug_run_ticks(1);
     std::size_t man = 0, civ = 0;
     if (!pick(w, man, civ)) return -1;
@@ -1942,4 +1987,23 @@ GOC_TEST(fightgroup_4dcc30_held_object_arm_runs_at_the_16th_person_update) {
     EXPECT_EQ(freed_44 & 0xF, 0);
     EXPECT(w.movement().record_done(r));
     EXPECT_EQ(e.marker1, 0u);
+}
+
+GOC_TEST(fixes_custody_records_and_contest) {
+    FgCustody lt, command;
+    const int r = fg_custody(28, 0, lt, true, false, true);
+    if (r == -2) return;
+    EXPECT_EQ(r, 0);
+    EXPECT(lt.victim_held && lt.reset_held);
+    EXPECT_EQ(lt.reset_records, 1);
+    EXPECT(lt.reset_escort != 0);
+    EXPECT(lt.freed_after < 0);
+    EXPECT_EQ(fg_custody(30, 0, command, false, false, true), 0);
+    EXPECT(command.victim_held);
+    EXPECT_EQ(command.records_victim, 1);
+    FgHood strong;
+    EXPECT_EQ(fg_hood(1, 0, 255, 0, strong, false, 8, true), 0);
+    EXPECT(strong.hood_seized);
+    EXPECT(strong.phase != 3);
+    EXPECT(!strong.hood_held);
 }

@@ -47,6 +47,7 @@ struct AppConfig {
     std::string dump_menu_png;             // non-empty: render the menu once, no window
     std::string menu_page;                 // dump-menu: "main"|"scenarios"|"load"|"hof"|
                                            // "tutorials[1]"|"briefing[N]"|...
+    bool second_gangs = false;             // a book page's name ending in '+': its gang tabs show colours 5 to 8
     std::string dump_portraits_png;        // non-empty: portrait contact sheet, no window
     std::string dump_clipboard_png;        // non-empty: management clipboard snapshot
     bool autoplay = false;                 // skip menu/reels straight into the game
@@ -62,6 +63,9 @@ struct AppConfig {
     std::uint32_t new_game_seed = 0;
     int new_game_w = 40;                   // stock New Game map is 40x32
     int new_game_h = 32;
+    std::string custom_game;               // With new_game, a file of custom game settings
+    std::string mod;                       // A mod folder for the boot game (game/mods.h)
+    std::string load_save;                 // --load <file>: open this saved game, for pictures of a played one
     std::string dump_citygen;              // write the generated block map here
     // Single-instance guard: set by main.cpp when the
     // working-directory named mutex already exists — another live instance
@@ -80,6 +84,13 @@ struct AppConfig {
     // always lands on the same sim tick regardless of fps. 0 = off (the
     // wall clock, unchanged). [perf] telemetry keeps the wall clock.
     double fixed_dt = 0.0;
+    // --mp-this-pc - multiplayer between windows on this computer only (no firewall
+    // question, invisible to the network); --mp-port N - host on another port.
+    bool mp_this_pc = false;
+    int mp_port = 0;
+    // --mp-lobby URL - another lobby server than ours; http:// to this computer only
+    // (lobby/test/server.mjs).
+    std::string mp_lobby;
 };
 
 int run(const AppConfig& cfg);

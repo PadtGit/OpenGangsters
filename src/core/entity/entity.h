@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/vehicle_mover_state.h"
 
 namespace goc::core {
@@ -31,7 +32,7 @@ struct Entity {
     std::uint32_t id = 0;         // global id (dword_79D000 space) or 0 if none
     EntityKind kind = EntityKind::Unknown;
     std::uint8_t raw_tag = 0;     // original section tag (for round-trip / debugging)
-    std::uint8_t source_section = 0;  // container section the record came from (5/15)
+    std::uint8_t source_section = 0;  // container section the record came from (5/15), roster_section() for a gang's men
     int gang = -1;                // owning gang 0..N-1, or -1 (neutral/civilian)
     std::uint16_t fine_col = 0;
     std::uint16_t fine_row = 0;
@@ -52,7 +53,7 @@ struct Entity {
     // The base ctor 0x60FCA0's rand(0x2EB) as it lands in +0x54 (
     // `+0x54 ^= (+0x54 ^ 8 * r) & 0x78`, bits 3-6, the stop-short gap 0x617540 reads). Set by the
     // creator that drew it, consumed once by the fresh seat (TrafficSystem::bind /
-    // TrafficMoverWorld::seat_614E10); not saved (the saved mover image carries the bits). 0 for a
+    // TrafficMoverWorld::seat_614E10); the saved mover image carries the bits, this since v304. 0 for a
     // Authored list cars take the replacement nibble from their stream (0x610430).
     std::uint8_t ctor_gap54 = 0;
     // The PCORE's persistent trip target +0x12C (col, row; 0xFFFF = none). TrafficSystem::bind
@@ -291,7 +292,7 @@ struct Entity {
     // undercover/name-gate filter): a gang always knows its OWN members;
     // civilians/law carry no bits (their consumers gate on tag classes).
     bool identity_known_to(int g) const {
-        return g >= 0 && g < 4 &&
+        return g >= 0 && g < kMaxGangs &&
                (g == gang ||
                 (identity_known_mask & (1u << static_cast<unsigned>(g))) != 0);
     }
@@ -339,13 +340,13 @@ struct Entity {
     // payroll (0x75D3B0 / 0x75DA90, core/police/payroll.h); readers: the
     // 0x7496F0 sighting gate and the 0x5A4400 resistance users. GOCS v34
     // tail (c), sparse.
-    std::array<std::uint8_t, 4> attitude_hostility{128, 128, 128, 128};
-    std::array<std::uint8_t, 4> attitude_fear{128, 128, 128, 128};
+    PerGang<std::uint8_t> attitude_hostility = per_gang<std::uint8_t>(128);
+    PerGang<std::uint8_t> attitude_fear = per_gang<std::uint8_t>(128);
     // The third per-gang channel +0x20 (0x5A4380 getter; stream
     // +22..25) - the intimidate resist arm files the crime only when it runs
     // over 200 toward the gang (0x4DE2FE). The M ctor 0x5A1580 zeroes it.
     // GOCS v35 tail, sparse.
-    std::array<std::uint8_t, 4> attitude_crime{0, 0, 0, 0};
+    PerGang<std::uint8_t> attitude_crime{};
     // S36: a class-24 record's +0x70/+0x72 cell (Pos6; the section-5 L1 load
     // 0x468BE0 -> 0x6062F0), the centre of the weekly 0x4692D0 opinion spread.
     // -1 / -1 when not authored (the Pos6 ctor 0x606340's default). GOCS v76
@@ -354,7 +355,7 @@ struct Entity {
     std::int16_t anchor_row = -1;
     // Police +0x90 bits 0-3 = flag A — on gang g's payroll (0x51B2C0
     // get / 0x51B320 set / 0x51B390 clear). GOCS v34 tail (c).
-    std::uint8_t payroll_flags = 0;
+    std::uint16_t payroll_flags = 0;   // gangs 0-3: bits 0-7 as in the original, gangs 4-7: bits 8-15 (payroll_bit)
     // Constable +0x94 (0x5160D0 L37, 0x51B030 L14), distinct from payroll.
     std::uint8_t police_offer_mask = 0;
     // The D.A. bribe's marks, gang index + 1 (0 none). A witness's is
@@ -374,7 +375,7 @@ struct Entity {
     // D.A. L301 / L525) and the verdict roll's D.A. pick 0x484670 L52; read as a sum by the same
     // picks (least first, the walk stops at 0); zeroed by the official's own weekly (judge
     // 0x487310, D.A. 0x4FC010) when neither docket holds a case naming him. GOCS v216.
-    std::array<std::uint32_t, 4> caseload{};
+    PerGang<std::uint32_t> caseload{};
     // S40: the person +0x24 bits 20..23, bit g = "he tipped the police
     // off about gang g" (reader 0x5A4720, setter 0x5A4780; no writer clears them, only
     // the record ctors). Every setter call follows a victim's refusal whose +0x20
@@ -656,7 +657,7 @@ struct Entity {
     // threat_count = +0x28 bits 5-6 (0..3, wraps — 0x6F66E0 never bounds
     // it). GOCS v43 tail, sparse.
     std::uint8_t look_tick = 0;
-    std::array<std::uint8_t, 4> seen_cooldown{};
+    PerGang<std::uint8_t> seen_cooldown{};
     std::array<std::uint32_t, 4> threat{};
     std::uint8_t threat_count = 0;
     // +0x98, the gangster's territory gang
@@ -892,7 +893,7 @@ inline std::uint8_t person_tier_bits(const Entity& e, int g) {
 // 0x462C60 (thunk 0x403701): x = the unshifted bits + 1 as a byte, x > 3 -> 3, then
 // +0xA8 |= x << 2g with no clear (so every gang steps 0 -> 1 -> 3).
 inline void person_tier_step(Entity& e, int g) {
-    if (g < 0 || g > 3) return;
+    if (g < 0 || g >= kMaxGangs) return;
     auto x = static_cast<std::uint8_t>(person_tier_bits(e, g) + 1);
     if (x > 3) x = 3;
     e.person_tier = static_cast<std::uint8_t>(e.person_tier | (x << (2 * g)));

@@ -294,8 +294,9 @@ GOC_TEST(gangai_election_reaction_resets_pending_row_ai6) {
     EXPECT(gangs.size() >= 4);
     if (gangs.size() < 4) return;
     using PS = std::array<std::uint8_t, 4>;
-    EXPECT(gangs[1].pending_stance == (PS{2, 2, 2, 1}));   // authored war[1]
-    EXPECT(gangs[3].pending_stance == (PS{1, 1, 1, 1}));
+    const auto four = [](const goc::PerGang<std::uint8_t>& row) { return PS{row[0], row[1], row[2], row[3]}; };
+    EXPECT(four(gangs[1].pending_stance) == (PS{2, 2, 2, 1}));   // authored war[1]
+    EXPECT(four(gangs[3].pending_stance) == (PS{1, 1, 1, 1}));
     auto& pol = w->politics();
     // Re-pin: task 50 clears a +1227 flag while no race runs, so the
     // fixture opens a race first (the org counter past 21) and
@@ -335,12 +336,12 @@ GOC_TEST(gangai_election_reaction_resets_pending_row_ai6) {
                 gangs[3].stance[1], gangs[3].stance[2], gangs[3].stance[3]);
     // The trailing candidate: row == pending (+aggr), no War/222 poke on
     // the leader, still standing.
-    EXPECT(gangs[1].stance == (PS{2, 2, 2, 1}));
-    EXPECT(gangs[1].stance_aggr == (PS{12, 12, 12, 7}));
+    EXPECT(four(gangs[1].stance) == (PS{2, 2, 2, 1}));
+    EXPECT(four(gangs[1].stance_aggr) == (PS{12, 12, 12, 7}));
     EXPECT(gangs[1].hostility[2] < 222);
     EXPECT(pol.campaigning[1]);
     // The ineligible non-candidate (g3, under the block gate) reacts too.
-    EXPECT(gangs[3].stance == (PS{1, 1, 1, 1}));
+    EXPECT(four(gangs[3].stance) == (PS{1, 1, 1, 1}));
     // The leader itself keeps its own stance-machine row.
     EXPECT(pol.campaigning[2]);
 }
@@ -969,6 +970,16 @@ GOC_TEST(gangai_ob1_buy_weapons_every_arm_adds_two_to_stock_206_0x4B76B0) {
         EXPECT_EQ(arm[W::kArmoryPistol], a.w204);
         EXPECT_EQ(arm[W::kArmoryShotgun], a.w205);
         EXPECT_EQ(arm[W::kArmoryTommy], a.w207);
+        w->set_fix_original_bugs(true);
+        arm[W::kArmoryRifle] = a.w206;
+        w->debug_set_gang_cash(tg, 50000);
+        w->debug_set_gang_budget(tg, 50000);
+        w->debug_run_ai_purchases(tg);
+        EXPECT_EQ(arm[W::kArmoryRifle], a.w206 + (&a == &arms[0] ? 2 : 0));
+        EXPECT_EQ(arm[W::kArmoryTommy], a.w207 + (&a == &arms[1] ? 2 : 0));
+        EXPECT_EQ(arm[W::kArmoryShotgun], a.w205 + (&a == &arms[2] ? 2 : 0));
+        EXPECT_EQ(arm[W::kArmoryTwinPistols], a.w203 + (&a == &arms[3] ? 2 : 0));
+        w->set_fix_original_bugs(false);
     }
 }
 

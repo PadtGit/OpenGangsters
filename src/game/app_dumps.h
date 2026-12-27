@@ -60,6 +60,8 @@ struct MenuDumpPage {
     int sel = -1;           // -1 = leave the row selection alone
     int hof_page = -1;      // -1 = leave the HoF page alone
     int briefing = -1;      // Briefing: the deck slide shown
+    int tab = 0;            // New Custom Game: the tab
+    int scroll = 0;         // New Custom Game, What It Fixes: the first row shown
 };
 MenuDumpPage parse_menu_dump_page(const std::string& token);
 

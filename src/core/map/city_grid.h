@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/map/road_vertex.h"
 #include "data/codec/dat_codec.h"
 
@@ -234,11 +235,11 @@ struct Cell {
     // clears it (a won Extort / Collect / Intimidate, a racket install, any occupier change).
     // Read by the setup cover's Smash / Torch / Bomb, Assault, Intimidate and Kill page planes
     // (0x5AB500). GOCS v92.
-    std::uint16_t gang_nibbles = 0;
+    std::uint32_t gang_nibbles = 0;
     // (L24): retail cell +0x3C, two bits per gang slot (0x528FB0 getter /
     // 0x529000 stepper): the gang's attack tier on this cell. Pack byte 10 of the cell record
     // (0x5243B0 L41 @0x5244B7, 0x5241B0 @0x524335); cleared by a new occupier (0x525710 L132).
-    std::uint8_t gang_tiers = 0;
+    std::uint16_t gang_tiers = 0;
     // The booked Shut Down / Sell Business state. the
     // bookings write the real flag bits (Cell::order_flags): the Shut Down 0x686610
     // `flags & ~0x100 | 0xC0` (the raid 0x584940 `| 0x80`), the Sell 0x686740
@@ -288,15 +289,15 @@ struct Cell {
     std::uint16_t order_flags = 0;
     // Occupier attitude bytes (tag-15 stream +14/+18): extortion resistance
     // inputs — resistance(g) = (hostility[g] - fear[g] + 256) >> 1.
-    std::uint8_t occ_hostility[4] = {128, 128, 128, 128};
-    std::uint8_t occ_fear[4] = {128, 128, 128, 128};
+    PerGang<std::uint8_t> occ_hostility = per_gang<std::uint8_t>(128);
+    PerGang<std::uint8_t> occ_fear = per_gang<std::uint8_t>(128);
     // The keeper's +0x20 per-gang channel (0x5A4380 / thunk 0x407BBC), the byte the
     // tip-off gates read (> 200: Collect 0x4CD730 L202, Extort 0x4DD9C0 L86 / L194, Intimidate
     // 0x4DE030 L64, Bomb / Torch 0x4C64C0 L18). The M ctor 0x5A1580 zeroes it, the
     // init 0x5A2CD0 seeds it with the baseline (0x5A4520), the weekly 0x5A40E0 drifts
     // it a quarter of the way toward that baseline. Stream bytes +22..+25 of the 48-byte M
     // record. Kept on the master cell with the other keeper bytes. GOCS v130.
-    std::uint8_t occ_crime[4] = {0, 0, 0, 0};
+    PerGang<std::uint8_t> occ_crime{};
     // S40: the tag-15 occupier's +0x24 bits 20..23 (0x5A4720 /
     // 0x5A4780; its ctor 0x5A1580 clears them): bit g = the keeper tipped the police
     // off about gang g - the Collect (0x4CD730) and Extort (0x4DD9C0) refusals and
@@ -337,7 +338,7 @@ struct Cell {
     }
     // Predicate (Cell_IsKnownToGang 0x5256A0): gang g's knownness bit.
     bool known_to(int gang) const {
-        return gang >= 0 && gang < 4 &&
+        return gang >= 0 && gang < kMaxGangs &&
                (known_mask & (1u << static_cast<unsigned>(gang))) != 0;
     }
 };
@@ -364,8 +365,21 @@ inline CellOwner cell_owner_of(const Cell& c) {
     return CellOwner::None;
 }
 
+// A custom game's city past the original's 40 x 32 blocks holds more of everything the original has
+// several of, in proportion to its blocks: `n` of them at 1,280 blocks.
+inline int grown_with_city(int n, int blocks) {
+    return blocks > 1280 ? static_cast<int>((static_cast<long long>(n) * blocks + 640) / 1280) : n;
+}
+
 class CityGrid {
+    bool fix_original_bugs_ = false;
+    GangSlots gang_slots_;
 public:
+    // How many gang slots this game walks (data/gangs.h): four, more only in a custom game with more gangs.
+    GangSlots gang_slots() const { return gang_slots_; }
+    void set_gang_slots(GangSlots s) { gang_slots_ = s; }
+    bool fix_original_bugs() const { return fix_original_bugs_; }
+    void set_fix_original_bugs(bool enabled) { fix_original_bugs_ = enabled; }
     // Build from a decompressed scenario's section-2 payload. Returns nullopt if
     // the walk desyncs (a type the loader would reject) — same invariant as the
     // Python self-check (cursor must land on section length).
@@ -386,13 +400,24 @@ public:
     std::uint32_t fine_width() const { return width_ * 5; }
     std::uint32_t fine_height() const { return height_ * 5; }
     std::size_t cell_count() const { return cells_.size(); }
+    // Many of the original's searches stop at its fixed 200 x 160 squares. A custom game's bigger city
+    // is searched whole; a smaller one keeps the original's numbers, so its draws stay the same.
+    int search_w() const { return std::max(200, static_cast<int>(fine_width())); }
+    int search_h() const { return std::max(160, static_cast<int>(fine_height())); }
+    // A custom game's city: the car planner's rays, fixed at 200 x 160 in the original, cross all of it.
+    void set_searched_whole(bool whole) { searched_whole_ = whole; }
+    bool searched_whole() const { return searched_whole_; }
 
     const std::vector<Cell>& cells() const { return cells_; }
-    std::vector<Cell>& cells_mutable() { return cells_; }   // sim (tills/churn)
+    std::vector<Cell>& cells_mutable() { ++handed_out_; return cells_; }   // sim (tills/churn)
+    // Counts the squares handed out to be changed. While it stands still nobody has changed one, so what a
+    // step noted about the city still holds in the next (World::advance). Not saved.
+    std::uint64_t squares_handed_out() const { return handed_out_; }
 
     // Cell at fine coords, or nullptr if out of range / absent.
     const Cell* at(std::uint32_t fine_col, std::uint32_t fine_row) const;
     Cell* at_mutable(std::uint32_t fine_col, std::uint32_t fine_row) {
+        ++handed_out_;
         return const_cast<Cell*>(
             static_cast<const CityGrid*>(this)->at(fine_col, fine_row));
     }
@@ -423,7 +448,7 @@ public:
 
     // Per-block per-gang claim strengths (block header bytes 8..11 ->
     // block+0x6A..+0x6D; gang grid B mirrors them).
-    const std::array<std::uint8_t, 4>* block_claims(std::uint32_t bcol,
+    const PerGang<std::uint8_t>* block_claims(std::uint32_t bcol,
                                                     std::uint32_t brow) const {
         if (bcol >= width_ || brow >= height_) return nullptr;
         return &block_claims_[static_cast<std::size_t>(brow) * width_ + bcol];
@@ -443,7 +468,7 @@ public:
         } else if (c.type == 3 || c.type == 9 || c.type == 6 || c.type == 7) {
             h = c.runner_gang;
         }
-        return h >= 0 && h < 4 ? h : -1;
+        return h >= 0 && h < kMaxGangs ? h : -1;
     }
     // 0x525710 (vt+0xAC, thunk 0x40675D) with a NEW occupier
     // object (a3 != +0x2C, @0x525732; the same object returns at once). It unlinks the cell from
@@ -458,7 +483,7 @@ public:
     // before any read). Transient: drained before a save, cleared by the weekly rebuild.
     void note_occupier_install(Cell& c, int gang) const {
         if (c.master_col != 0xFFFF || c.master_row != 0xFFFF) return;
-        const int g = gang >= 0 && gang < 4 ? gang : -1;
+        const int g = gang >= 0 && gang < kMaxGangs ? gang : -1;
         c.list_host = static_cast<std::int8_t>(list_host_cell(c));
         c.list_pass = static_cast<std::int8_t>(g);
         install_log_.emplace_back(cell_index_of(c), static_cast<std::int8_t>(g));
@@ -466,7 +491,7 @@ public:
     std::vector<std::pair<std::size_t, std::int8_t>>& install_log() const { return install_log_; }
     void step_block_claim(std::uint32_t fine_col, std::uint32_t fine_row, int gang,
                           int delta) {
-        if (gang < 0 || gang > 3) return;
+        if (gang < 0 || gang >= kMaxGangs) return;
         const std::uint32_t bc = fine_col / 5u, br = fine_row / 5u;
         if (bc >= width_ || br >= height_) return;
         std::uint8_t& b =
@@ -480,19 +505,19 @@ public:
     std::uint8_t keeper_crime_base = 125;
     // Runtime claims mutate (the extort spiral-claim plants turf; gang
     // elimination clears it) — the GOCS v13 loader restores the plane.
-    std::array<std::uint8_t, 4>* block_claims_mutable(std::uint32_t bcol,
+    PerGang<std::uint8_t>* block_claims_mutable(std::uint32_t bcol,
                                                       std::uint32_t brow) {
         if (bcol >= width_ || brow >= height_) return nullptr;
         return &block_claims_[static_cast<std::size_t>(brow) * width_ + bcol];
     }
     // Per-block per-gang protection LEVEL (header bytes 13..16 -> block+0x79..C;
     // stock default 2 "Normal"). Multiplies racket demand.
-    const std::array<std::uint8_t, 4>* block_prot_levels(std::uint32_t bcol,
+    const PerGang<std::uint8_t>* block_prot_levels(std::uint32_t bcol,
                                                          std::uint32_t brow) const {
         if (bcol >= width_ || brow >= height_) return nullptr;
         return &block_prot_[static_cast<std::size_t>(brow) * width_ + bcol];
     }
-    std::array<std::uint8_t, 4>* block_prot_levels_mutable(std::uint32_t bcol,
+    PerGang<std::uint8_t>* block_prot_levels_mutable(std::uint32_t bcol,
                                                            std::uint32_t brow) {
         if (bcol >= width_ || brow >= height_) return nullptr;
         return &block_prot_[static_cast<std::size_t>(brow) * width_ + bcol];
@@ -579,6 +604,7 @@ public:
     // here (lot_churn / fire_system). Direct slot access for
     // the per-block walks.
     Cell& cell_at_slot(std::size_t blk, int sub) {
+        ++handed_out_;
         return cells_[blk * 25 + static_cast<std::size_t>(sub)];
     }
     // Churn log: indices of cells converted by develop/demolish this session
@@ -600,7 +626,7 @@ public:
     }
     // Number of blocks claimed by `gang` (claim strength > 0).
     int claimed_blocks(int gang) const {
-        if (gang < 0 || gang > 3) return 0;
+        if (gang < 0 || gang >= kMaxGangs) return 0;
         int n = 0;
         for (const auto& c : block_claims_)
             if (c[static_cast<std::size_t>(gang)] > 0) ++n;
@@ -698,18 +724,18 @@ public:
     // overlay semantics per 02_city_weekly). Empty until a scenario with a
     // parsed section 3 loads.
     void set_zone_planes(const std::array<std::vector<std::uint8_t>, 4>& p) {
-        zone_planes_ = p;
+        std::copy(p.begin(), p.end(), zone_planes_.data());
     }
     // city[610..613], the territory planes 0x5C3C80 rebuilds (never
     // per frame; core/map/territory_planes.h). Not saved: every retail load
     // path rebuilds them after loading.
-    std::array<std::vector<std::uint8_t>, 4>& territory_planes_mutable() const {
+    PerGang<std::vector<std::uint8_t>>& territory_planes_mutable() const {
         return zone_planes_;
     }
     // The stored byte of gang g's plane at block (bc, br); 0 off the map or
     // before a plane exists.
     std::uint8_t zone_plane_at(int g, int bc, int br) const {
-        if (g < 0 || g > 3 || bc < 0 || br < 0 || bc >= static_cast<int>(width_) ||
+        if (g < 0 || g >= kMaxGangs || bc < 0 || br < 0 || bc >= static_cast<int>(width_) ||
             br >= static_cast<int>(height_))
             return 0;
         const auto& pl = zone_planes_[static_cast<std::size_t>(g)];
@@ -718,11 +744,11 @@ public:
     }
     const std::vector<std::uint8_t>& zone_plane(int p) const {
         static const std::vector<std::uint8_t> kEmpty;
-        return (p >= 0 && p < 4) ? zone_planes_[static_cast<std::size_t>(p)]
+        return (p >= 0 && p < kMaxGangs) ? zone_planes_[static_cast<std::size_t>(p)]
                                  : kEmpty;
     }
     std::uint8_t zone_plane_at(int p, std::uint32_t bcol, std::uint32_t brow) const {
-        if (p < 0 || p >= 4 || bcol >= width_ || brow >= height_) return 0;
+        if (p < 0 || p >= kMaxGangs || bcol >= width_ || brow >= height_) return 0;
         const auto& pl = zone_planes_[static_cast<std::size_t>(p)];
         const std::size_t i = static_cast<std::size_t>(brow) * width_ + bcol;
         return i < pl.size() ? pl[i] : 0;
@@ -752,26 +778,28 @@ private:
     mutable std::vector<std::pair<std::size_t, std::int8_t>> install_log_;
     static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
     std::vector<std::size_t> index_;          // fine grid -> cells_ index (kNone if none)
-    std::vector<std::array<std::uint8_t, 4>> block_claims_;  // per block
-    std::vector<std::array<std::uint8_t, 4>> block_prot_;    // per block (bytes 13..16)
+    std::vector<PerGang<std::uint8_t>> block_claims_;  // per block
+    std::vector<PerGang<std::uint8_t>> block_prot_;    // per block (bytes 13..16)
     std::vector<std::uint32_t> block_zone_;       // header bytes 4..7 (+0x64)
     std::vector<std::uint8_t> block_last_biz_;    // header byte 2 (+0x6E)
     std::vector<std::uint8_t> block_min_lv_;      // header byte 3 (+0x6F)
     std::vector<BlockEvents> block_events_;       // +0x76 / +0x74 (lazy)
     std::uint64_t churn_revision_ = 0;
+    std::uint64_t handed_out_ = 0;
     std::vector<std::uint32_t> churn_log_;        // converted cell indices
     std::uint8_t train_count_ = 0, train_jitter_ = 0;
     std::uint32_t rng_seed_ = 0;                  // section-2 header +0
     std::uint32_t start_week_ = 0;                // section-2 header +42
     std::uint32_t appearance_seed_ = 0;           // section-2 header +20
     std::vector<RoadVertexRecord> road_vertices_;                  // city+0x86FC
+    bool searched_whole_ = false;
     std::array<std::int32_t, 4> avenue_cols_{{-1, -1, -1, -1}};   // city+800+68i
     std::array<std::int32_t, 4> avenue_rows_{{-1, -1, -1, -1}};   // city+1072+68i
     std::uint8_t river_band_top_ = 0;             // city+5336
     std::uint8_t river_band_bottom_ = 0;          // city+5337
     // Display caches (the retail planes are rebuilt only at fixed points and
     // drawn stale in between): mutable, never saved or digested.
-    mutable std::array<std::vector<std::uint8_t>, 4> zone_planes_;   // section 3
+    mutable PerGang<std::vector<std::uint8_t>> zone_planes_;   // section 3
     // block+0x73 / +0x72, runtime-only display bytes (never saved).
     mutable std::vector<std::uint8_t> block_security_;
     mutable std::vector<std::uint8_t> block_hostility_;
@@ -869,15 +897,14 @@ inline void set_vacant(Cell& c, bool v) { c.vacant = c.type == 1 ? true : v; }
 // The +0x40 nibbles. vt+0xA0 = 0x527920 returns gang g's nibble (0
 // for g outside 0..3); vt+0xA4 = 0x527980 stores min(v, 4) (any other g writes nothing).
 inline int gang_nibble(const Cell& c, int g) {
-    if (g < 0 || g > 3) return 0;
+    if (g < 0 || g >= kMaxGangs) return 0;
     return (c.gang_nibbles >> (4 * g)) & 0xF;
 }
 inline void set_gang_nibble(Cell& c, int g, int v) {
-    if (g < 0 || g > 3) return;
+    if (g < 0 || g >= kMaxGangs) return;
     const int n = v < 0 ? 0 : v > 4 ? 4 : v;
     const unsigned sh = static_cast<unsigned>(4 * g);
-    c.gang_nibbles = static_cast<std::uint16_t>((c.gang_nibbles & ~(0xFu << sh)) |
-                                                (static_cast<unsigned>(n) << sh));
+    c.gang_nibbles = (c.gang_nibbles & ~(0xFu << sh)) | (static_cast<unsigned>(n) << sh);
 }
 // 0x525710: a change of occupier (vt+0xAC with a new object, the null one
 // included) writes vt+0xA4(g, 0) for g = 0..3.
@@ -885,17 +912,17 @@ inline void clear_gang_nibbles(Cell& c) { c.gang_nibbles = 0; }
 
 // 0x528FB0 returns the gang's bits UNshifted ({0,1,3} / {0,4,12} / {0,16,48} /
 // {0,64,192}); any other slot reads 0.
-inline std::uint8_t gang_tier(const Cell& c, int g) {
-    return (g < 0 || g > 3) ? std::uint8_t{0}
-                            : static_cast<std::uint8_t>(c.gang_tiers & (3u << (2 * g)));
+inline std::uint16_t gang_tier(const Cell& c, int g) {
+    return (g < 0 || g >= kMaxGangs) ? std::uint16_t{0}
+                            : static_cast<std::uint16_t>(c.gang_tiers & (3u << (2 * g)));
 }
 // 0x529000: x = (b & mask_g) + 1 on the unshifted masked value, clamped to 3, then OR-ed in
 // shifted by 2g (an OR, never a replace). Other slots do nothing.
 inline void step_gang_tier(Cell& c, int g) {
-    if (g < 0 || g > 3) return;
-    unsigned x = static_cast<std::uint8_t>((c.gang_tiers & (3u << (2 * g))) + 1);
+    if (g < 0 || g >= kMaxGangs) return;
+    unsigned x = static_cast<std::uint16_t>((c.gang_tiers & (3u << (2 * g))) + 1);
     if (x > 3) x = 3;
-    c.gang_tiers = static_cast<std::uint8_t>(c.gang_tiers | (x << (2 * g)));
+    c.gang_tiers = static_cast<std::uint16_t>(c.gang_tiers | (x << (2 * g)));
 }
 // 0x61FC30 (vt+0x68 of every cell class): the occupying gang of a building master (type
 // 1..10: the gang that runs it, or a live premises' owner), else 15 (none, no step).
@@ -916,7 +943,7 @@ inline int cell_occupier_gang(const Cell& m) {
 // master cell touched (nullptr when out of range / gated off).
 inline Cell* reveal_cell_to_gang(CityGrid& grid, std::uint32_t fc,
                                  std::uint32_t fr, int gang) {
-    if (gang < 0 || gang > 3) return nullptr;
+    if (gang < 0 || gang >= kMaxGangs) return nullptr;
     Cell* c = grid.at_mutable(fc, fr);
     if (!c) return nullptr;
     if (c->master_col != 0xFFFF || c->master_row != 0xFFFF)
@@ -930,7 +957,7 @@ inline Cell* reveal_cell_to_gang(CityGrid& grid, std::uint32_t fc,
 // unit/marker leaves a building, g's bit drops (scouted knowledge that gang
 // had before occupying is wiped too — the documented retail quirk).
 inline void conceal_cell_from_gang(Cell& c, int gang) {
-    if (gang < 0 || gang > 3) return;
+    if (gang < 0 || gang >= kMaxGangs) return;
     c.known_mask &= static_cast<std::uint8_t>(
         ~(1u << static_cast<unsigned>(gang)));
 }

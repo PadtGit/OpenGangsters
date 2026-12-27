@@ -16,6 +16,7 @@
 
 #include "core/map/gang_host.h"
 #include "core/move/traffic_mover.h"
+#include "core/police/payroll.h"
 #include "core/sim/keeper_attitudes.h"
 #include "core/sim/sim_log.h"
 #include "core/sim/world.h"
@@ -1357,7 +1358,90 @@ constexpr char kMagic[4] = {'G', 'O', 'C', 'S'};
 //       Its seed alone cannot reconstruct old HQs, shop types or entity indices.
 //   v301: replay boundary for the shared generator. Keep v299 and v300
 //       as explicit recipes on resave. The v300 byte layout is unchanged.
-constexpr std::uint32_t kVersion = 301;
+//   v302: bit 3 of the v193 layout byte selects the MSVC play stream.
+//       Bit 4 selects original bug fixes before rebuilding the city.
+//       The v13 word holds its full state. The generator stamp is separate.
+//   v303 (recode): u8 mask of the human gangs. With two or more bits set, the seats'
+//       state follows: 4 x {i32 straight weeks, u8 flags (1 convicted, 2 chair, 4 lost election),
+//       u8 outcome}, u32 count + u8 hidden mask per death-report node, 4 x {law, crime, death}
+//       u32 count + strings, u32 count + 20 x i32 per snitch (the book build's counts, which one
+//       player's load otherwise refills). A one-player file ends at the mask.
+//       After the mask, 4 x u8 per gang: the pending stance row (+0x4BF), which 0x6DDE60
+//       commits at every Begin. No earlier file held it, so a loaded game went back to the scene's
+//       authored stances at the next Begin. Pre-v303: a person's row is his saved stance.
+//       Retail writes the row (0x6CE920 @0x6CEBE0) and reads it (0x6CCD60 @0x6CD15C). Then:
+//       u8 police scene built. It is built on the first tick or Begin (retail builds it with the new
+//       game), and every load took it as built: a file from the opening planning window lost the
+//       mayor's attitudes and the first week's beats. Pre-v303: unbuilt before the first Begin. Then:
+//       {u32 n, n x {u32 cell, 4 x u8 h, 4 x u8 f, u8 occupied, u8 closed_weeks, i8 list_pass}},
+//       every cell off the defaults: 0x5A3440 writes +0x18 / +0x1C for every keeper, the older
+//       tails only the businesses' and the kitchens' (a new premises lost its keeper on a load);
+//       {u32 n, n x 4 x u16}, the illegal records' +0x56 owned counts (0x4FAE50's 40-byte body).
+//       Pre-v303: the scene's own values stay, as before.
+//       A multiplayer file is exact, since peers compare and resume from it: it also holds the
+//       crimes-this-week counters and the queued messages, which a one-player save drops as
+//       retail does, and writing it changes nothing in the running game.
+//   v304 (recode): per entity, in store order, u8 what follows: 1 a person's u8 gender; 2 the
+//       same and a policeman's (17..20) 4 x u8 stats +0x70..+0x73; 3 a car's u8 +0x54 gap; 0 nothing. The stats of the city's own policemen were in
+//       no file: a promoted constable (0x519900 leaves the new head's +0x71 / +0x72 at the ctor's 0) had
+//       his old skills back after a load. So had a second player's boss his scene's gender.
+//       Pre-v304: a head whom the scene has as a constable gets the zeros; a demoted one is unknown.
+//   v305 (recode): bit 32 of the v193 layout byte marks a custom game; after the generator
+//       stamp then u32 + its settings ("key=value" lines), u8 file count, and per file u8 + name,
+//       u32 + text. The city is rebuilt with it before the body is read (SaveGenIdentity::custom), and
+//       a body meeting a world of another custom game is refused. Pre-v305: a normal game.
+//   v306 (recode): {u32 n, n x {u32 entity index, u8 bits}}, what a slot's goals leave between
+//       two updates and no older tail holds: 1 the shoot goal has begun on the current order (goal_gen;
+//       a Kill still looking for its man has none), 2 its vt+0x80 is still to run, 4 the put-away ends
+//       the order, 8 the Throw goal is on, 16 one update without a goal after a flee, 32 a flee started
+//       under this order, 64 under an earlier one, 128 pinned by the shoot goal. A load took every goal
+//       as begun: the hunter who then found his man lost the refresh's draw and frame, and the city
+//       parted from the one that was saved (a player who came back to a match got such a copy).
+//       Pre-v306: every goal begun, the rest closed, as before.
+constexpr std::uint32_t kVersion = 306;
+
+// v305: a custom game's block, with room to spare for what the menu can make of it.
+constexpr std::uint32_t kMaxRulesText = 32 * 1024, kMaxModFile = 1024 * 1024;
+constexpr std::uint8_t kMaxModFiles = 32;
+
+template <class Out>
+void put_custom_game(Out& o, const CustomGame& c) {
+    const std::string rules = c.rules.text();
+    o.template put<std::uint32_t>(static_cast<std::uint32_t>(rules.size()));
+    o.raw(rules.data(), rules.size());
+    o.template put<std::uint8_t>(static_cast<std::uint8_t>(c.files.size()));
+    for (const ModFile& f : c.files) {
+        o.template put<std::uint8_t>(static_cast<std::uint8_t>(f.name.size()));
+        o.raw(f.name.data(), f.name.size());
+        o.template put<std::uint32_t>(static_cast<std::uint32_t>(f.text.size()));
+        o.raw(f.text.data(), f.text.size());
+    }
+}
+
+template <class In>
+std::shared_ptr<const CustomGame> get_custom_game(In& in) {   // null: damaged, or not of this version
+    const auto text = [&in](std::uint32_t n, std::uint32_t most) {
+        std::string s;
+        if (!in.ok || n > most) { in.ok = false; return s; }
+        s.resize(n);
+        in.raw(s.data(), n);
+        return s;
+    };
+    const std::string rules = text(in.template get<std::uint32_t>(), kMaxRulesText);
+    auto parsed = CustomRules::parse(rules);
+    const std::uint8_t files = in.template get<std::uint8_t>();
+    if (!in.ok || !parsed || files > kMaxModFiles) return nullptr;
+    auto c = std::make_shared<CustomGame>();
+    c->rules = std::move(*parsed);
+    for (int i = 0; i < files; ++i) {
+        ModFile f;
+        f.name = text(in.template get<std::uint8_t>(), 255);
+        f.text = text(in.template get<std::uint32_t>(), kMaxModFile);
+        if (!in.ok) return nullptr;
+        c->files.push_back(std::move(f));
+    }
+    return c;
+}
 
 // One field order for reading and writing. Only goal-local data is parked.
 // The lane cursor is a dword here so a long route is not narrowed on disk.
@@ -1402,9 +1486,9 @@ void put_fbi_agent(W& o, const FbiAgent& a) {
     o.template put<std::uint8_t>(a.home_row);
     for (const std::uint8_t v : a.quartet) o.template put<std::uint8_t>(v);
     o.template put<std::uint8_t>(a.anim_set);
-    for (const std::uint8_t v : a.hostility) o.template put<std::uint8_t>(v);
-    for (const std::uint8_t v : a.fear) o.template put<std::uint8_t>(v);
-    for (const std::uint8_t v : a.crime) o.template put<std::uint8_t>(v);
+    for (const std::uint8_t v : first_gangs(a.hostility, o.slots)) o.template put<std::uint8_t>(v);
+    for (const std::uint8_t v : first_gangs(a.fear, o.slots)) o.template put<std::uint8_t>(v);
+    for (const std::uint8_t v : first_gangs(a.crime, o.slots)) o.template put<std::uint8_t>(v);
 }
 
 template <class R>
@@ -1424,9 +1508,9 @@ FbiAgent get_fbi_agent(R& in) {
     a.home_row = in.template get<std::uint8_t>();
     for (std::uint8_t& v : a.quartet) v = in.template get<std::uint8_t>();
     a.anim_set = in.template get<std::uint8_t>();
-    for (std::uint8_t& v : a.hostility) v = in.template get<std::uint8_t>();
-    for (std::uint8_t& v : a.fear) v = in.template get<std::uint8_t>();
-    for (std::uint8_t& v : a.crime) v = in.template get<std::uint8_t>();
+    for (std::uint8_t& v : first_gangs(a.hostility, in.slots)) v = in.template get<std::uint8_t>();
+    for (std::uint8_t& v : first_gangs(a.fear, in.slots)) v = in.template get<std::uint8_t>();
+    for (std::uint8_t& v : first_gangs(a.crime, in.slots)) v = in.template get<std::uint8_t>();
     return a;
 }
 
@@ -1459,6 +1543,7 @@ bool is_biz_master(const Cell& c) {
 struct Writer {
     std::vector<std::uint8_t> buf;
     bool ok = true;
+    GangSlots slots;   // the game's: how many entries of a per-gang table are written
     void raw(const void* p, std::size_t n) {
         const auto* b = static_cast<const std::uint8_t*>(p);
         buf.insert(buf.end(), b, b + n);
@@ -1466,6 +1551,26 @@ struct Writer {
     template <typename T>
     void put(T v) { raw(&v, sizeof(T)); }
 };
+
+// Garage cars of the gangs after the fourth (a custom game with more gangs): {u8 gang slots, u8 each}. The first
+// four stand in the header, where every save has them.
+void put_more_garages(Writer& o, const PerGang<std::uint8_t>& garage) {
+    o.put<std::uint8_t>(static_cast<std::uint8_t>(o.slots.n));
+    for (int g = kGangs; g < o.slots; ++g) o.put<std::uint8_t>(garage[static_cast<std::size_t>(g)]);
+}
+template <class In>
+bool get_more_garages(In& in, PerGang<std::uint8_t>& garage, GangSlots* slots = nullptr) {
+    const int n = in.template get<std::uint8_t>();
+    if (!in.ok || n < kGangs || n > kMaxGangs) return false;
+    if (slots) slots->n = n;
+    for (int g = kGangs; g < n; ++g) garage[static_cast<std::size_t>(g)] = in.template get<std::uint8_t>();
+    return in.ok;
+}
+
+template <class T>
+bool any_gang(const PerGang<T>& a) {
+    return a != PerGang<T>{};
+}
 
 // S2 (GOCS v202): one VehicleMoverState, field by field in declaration order.
 template <typename W>
@@ -1622,6 +1727,7 @@ struct BufReader {
     std::vector<std::uint8_t> buf;
     std::size_t pos = 0;
     bool ok = true;
+    GangSlots slots;
     bool open(const std::string& path) {
         std::ifstream f(path, std::ios::binary);
         if (!f) return false;
@@ -1644,6 +1750,7 @@ struct BufReader {
         raw(&v, sizeof(T));
         return v;
     }
+    std::size_t left() const { return buf.size() - pos; }
 };
 
 // One serialized order record (shared by the v12 plan tail and the v13
@@ -1710,6 +1817,7 @@ thread_local bool g_hash_mode = false;
 bool save_world_state(const World& w, const std::string& scene, const std::string& path,
                       const SaveView* view) {
     Writer o;
+    const GangSlots slots = o.slots = w.gang_slots();
     const auto mk = [&](const char* name) {
         if (g_hash_marks) g_hash_marks->emplace_back(name, o.buf.size());
     };
@@ -1718,7 +1826,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // nothing), so a save drops what a head had queued. The hood's slot (+0x48 / +0x4C) is neither
     // saved nor freed in retail; it is dropped here too (a named reduction) so save -> load ->
     // replay stays byte-identical to the game that kept running. A hash image (empty path) frees nothing.
-    if (!path.empty()) w.person_mail_free();
+    if (!path.empty() && !w.multiplayer()) w.person_mail_free();
     // Carry r9: the squad's save core 0x748580 frees its message list on the live
     // squad (0x401D9D = 0x5148F0 on +0xC4, then the stub 0x405F92 = 0x514950 writes nothing), and
     // neither it nor the constable's 0x519610 -> 0x5D2340 -> 0x4A4410 -> 0x5A3440 chain writes the
@@ -1726,7 +1834,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // 0x5A40A0 play only when +0x48 is set). The latch is dropped here with the file (a named
     // reduction: retail keeps it in the running game and the load has none) so save -> load ->
     // replay stays identical. A hash image (empty path) frees nothing.
-    if (!path.empty()) w.police_mail_free();
+    if (!path.empty() && !w.multiplayer()) w.police_mail_free();
     o.raw(kMagic, 4);
     o.put<std::uint32_t>(kVersion);
     // v14 body checksum — placeholder now, patched over the finished image
@@ -1755,6 +1863,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // gang's display name + the per-gang boot-seeded garage-car counts,
     // header-resident so peek_generation_identity can hand them to the
     // "New City #<seed>" regeneration chain BEFORE the body parses.
+    PerGang<std::uint8_t> garage{};   // the first four here, the others with the custom game below
     {
         std::string leader;
         for (const GangDef& g : w.gangs_)
@@ -1772,7 +1881,6 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         // floor of 2, and every save written after an elimination was
         // refused. (The ambient cars share the tag and the source; they
         // carry no id of the pattern and no gang, and count for nobody.)
-        std::array<std::uint8_t, 4> garage{};
         std::uint32_t seeded = 0;   // the garage cars met so far
         for (const Entity& e : w.entities_.all()) {
             // A car removed from the world (kind Unknown, on no list:
@@ -1789,7 +1897,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                     g = static_cast<int>((low - seeded) / 16u);
                 ++seeded;
             }
-            if (g >= 0 && g < 4 && garage[static_cast<std::size_t>(g)] < 255)
+            if (g >= 0 && g < slots && garage[static_cast<std::size_t>(g)] < 255)
                 ++garage[static_cast<std::size_t>(g)];
         }
         for (int g = 0; g < 4; ++g)
@@ -1813,7 +1921,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // u8 ethnic} off the human's designated boss (empty strings: an unnamed blob).
     {
         const Entity* hc = nullptr;
-        for (std::size_t g = 0; g < w.gangs_.size() && g < 4; ++g)
+        for (std::size_t g = 0; g < w.gangs_.size() && g < slots; ++g)
             if (w.gangs_[g].human) {
                 const std::uint32_t b1 = w.gang_boss_index1_[g];
                 if (b1 > 0 && b1 <= w.entities_.all().size()) hc = &w.entities_.all()[b1 - 1];
@@ -1846,8 +1954,15 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // v193 (lane): the garage rule the store was built under (see kVersion).
     o.put<std::uint8_t>((w.scenario_garage_staged_ ? 1 : 0) |
                         (w.scenario_full_traffic_ ? 2 : 0) |
-                        (w.city_generator_stamp_ ? 4 : 0));
+                        (w.city_generator_stamp_ ? 4 : 0) |
+                        (w.rng_->uses_msvc() ? 8 : 0) |
+                        (w.fix_original_bugs() ? 16 : 0) |
+                        (w.custom_game() ? 32 : 0));
     if (w.city_generator_stamp_) o.put<std::uint16_t>(w.city_generator_stamp_);
+    if (const CustomGame* c = w.custom_game()) {
+        put_custom_game(o, *c);
+        put_more_garages(o, garage);
+    }
 
     mk("hdr_meta");
     o.put<std::uint32_t>(static_cast<std::uint32_t>(w.gangs_.size()));
@@ -2065,9 +2180,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     mk("churn");
     // ---- v4 tail: gang diplomacy + crime events ------------------------------
     for (const GangDef& g : w.gangs_) {
-        for (int i = 0; i < 4; ++i) o.put<std::uint8_t>(g.hostility[i]);
-        for (int i = 0; i < 4; ++i) o.put<std::uint8_t>(g.hostility_snapshot[i]);
-        for (int i = 0; i < 4; ++i) o.put<std::uint8_t>(g.stance[i]);
+        for (int i = 0; i < slots; ++i) o.put<std::uint8_t>(g.hostility[i]);
+        for (int i = 0; i < slots; ++i) o.put<std::uint8_t>(g.hostility_snapshot[i]);
+        for (int i = 0; i < slots; ++i) o.put<std::uint8_t>(g.stance[i]);
         for (int i = 0; i < 7; ++i) o.put<std::uint8_t>(g.profile[i]);
     }
     mk("diplo");
@@ -2088,7 +2203,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint32_t>(static_cast<std::uint32_t>(c.witnesses.size()));
         for (std::uint32_t s : c.witnesses) o.put<std::uint32_t>(s);
     }
-    o.put<std::uint8_t>(w.boss_convicted_ ? 1 : 0);
+    o.put<std::uint8_t>(w.boss_convicted_[w.seat_slot(-1)] ? 1 : 0);
 
     mk("crimes");
     // ---- v5 tail: camera snapshot -------------------------------------------
@@ -2216,7 +2331,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         // The retired dept favor word (layout kept, zeros), then the FBI op/pressure
         // tables + serial counter.
         for (int g = 0; g < 4; ++g) o.put<std::int16_t>(0);
-        for (int g = 0; g < 4; ++g) {
+        for (int g = 0; g < slots; ++g) {
             o.put<std::uint8_t>(w.justice_.fbi().ops[g].kind);
             o.put<std::int32_t>(w.justice_.fbi().ops[g].value);
             o.put<std::int32_t>(w.justice_.fbi().pressure[g]);
@@ -2240,7 +2355,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint8_t>(g.need_vehicles ? 1 : 0);
             o.put<std::int32_t>(g.armory_budget);
             o.put<std::int32_t>(g.garage_vehicles);
-            for (int i = 0; i < 4; ++i) o.put<std::uint8_t>(g.stance_aggr[i]);
+            for (int i = 0; i < slots; ++i) o.put<std::uint8_t>(g.stance_aggr[i]);
         }
     }
 
@@ -2293,7 +2408,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
 
     mk("telemetry");
     // C. Politics + the go-straight/boss latches.
-    for (int g = 0; g < 4; ++g) {
+    for (int g = 0; g < slots; ++g) {
         o.put<std::int64_t>(w.politics_.tax_due[g]);
         o.put<std::int64_t>(w.politics_.tax_paid[g]);
         o.put<std::uint8_t>(w.gang_evading(static_cast<std::size_t>(g)) ? 1 : 0);   // v123: a derived byte
@@ -2302,12 +2417,12 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint8_t>(w.politics_.straight[g] ? 1 : 0);
     }
     o.put<std::int32_t>(w.politics_.mayor_gang);
-    o.put<std::int32_t>(w.straight_weeks_);
+    o.put<std::int32_t>(w.straight_weeks_[w.seat_slot(-1)]);
     o.put<std::uint32_t>(w.prev_human_crimes_);
-    o.put<std::uint8_t>(static_cast<std::uint8_t>((w.boss_chair_ ? 1 : 0) |
-                                                  (w.lost_election_ ? 2 : 0)));
+    o.put<std::uint8_t>(static_cast<std::uint8_t>((w.boss_chair_[w.seat_slot(-1)] ? 1 : 0) |
+                                                  (w.lost_election_[w.seat_slot(-1)] ? 2 : 0)));
     o.put<std::uint32_t>(w.human_boss_index1_);
-    for (int g = 0; g < 4; ++g) o.put<std::uint32_t>(w.gang_boss_index1_[g]);
+    for (int g = 0; g < slots; ++g) o.put<std::uint32_t>(w.gang_boss_index1_[g]);
 
     mk("politics");
     // D. Last-week report block (newspaper/accountant page data source).
@@ -2376,9 +2491,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             for (std::uint32_t bc = 0; bc < w.grid_->width(); ++bc) {
                 const auto* cl = w.grid_->block_claims(bc, br);
                 const auto* pr = w.grid_->block_prot_levels(bc, br);
-                for (int g = 0; g < 4; ++g)
+                for (int g = 0; g < slots; ++g)
                     o.put<std::uint8_t>(cl ? (*cl)[static_cast<std::size_t>(g)] : 0);
-                for (int g = 0; g < 4; ++g)
+                for (int g = 0; g < slots; ++g)
                     o.put<std::uint8_t>(pr ? (*pr)[static_cast<std::size_t>(g)] : 2);
                 o.put<std::uint32_t>(w.grid_->block_zone(
                     static_cast<std::size_t>(br) * w.grid_->width() + bc));
@@ -2390,8 +2505,8 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint32_t>(static_cast<std::uint32_t>(biz.size()));
         for (const auto& [idx, c] : biz) {
             o.put<std::uint32_t>(idx);
-            for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(c->occ_hostility[g]);
-            for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(c->occ_fear[g]);
+            for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c->occ_hostility[g]);
+            for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c->occ_fear[g]);
             o.put<std::uint16_t>(c->biz_backlog);
             o.put<std::uint8_t>(c->occupied);
         }
@@ -2555,11 +2670,11 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // gang order (count already validated by the header).
     for (const GangDef& g : w.gangs_) {
         for (int wk = 0; wk < 4; ++wk)
-            for (int r = 0; r < 4; ++r)
+            for (int r = 0; r < slots; ++r)
                 o.put<std::uint8_t>(
                     g.hostility_window[static_cast<std::size_t>(wk)]
                                       [static_cast<std::size_t>(r)]);
-        for (int r = 0; r < 4; ++r) o.put<std::int64_t>(g.perceived_power[r]);
+        for (int r = 0; r < slots; ++r) o.put<std::int64_t>(g.perceived_power[r]);
     }
     // rider: person+0x13C pocketed skim (week-scoped;
     // positional over the same store order as the main entity pass).
@@ -2724,9 +2839,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
 
     mk("v20");
     // ---- v22 tail: mayor channels + race -------------
-    for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(w.mayor_.hostility[
+    for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(w.mayor_.hostility[
         static_cast<std::size_t>(g)]);
-    for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(w.mayor_.counter[
+    for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(w.mayor_.counter[
         static_cast<std::size_t>(g)]);
     o.put<std::uint8_t>(static_cast<std::uint8_t>(
         (w.politics_.race_active ? 1 : 0) |
@@ -2738,7 +2853,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // zero padding), the 4 retired snitch stamps (v187: zero padding), the employed-police books.
     for (int g = 0; g < 4; ++g) o.put<std::uint32_t>(0);
     for (int g = 0; g < 4; ++g) o.put<std::uint32_t>(0);
-    for (int g = 0; g < 4; ++g)
+    for (int g = 0; g < slots; ++g)
         o.put<std::int32_t>(
             w.politics_.employed_police[static_cast<std::size_t>(g)]);
     // Specialist market tags — a parallel array over the v2 hire
@@ -2765,8 +2880,8 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                                   s]
                     : 0);
     // The lagged stance snapshot (the diplomacy rival arrow).
-    for (int g = 0; g < 4; ++g)
-        for (int r = 0; r < 4; ++r)
+    for (int g = 0; g < slots; ++g)
+        for (int r = 0; r < slots; ++r)
             o.put<std::uint8_t>(w.stance_lagged_[static_cast<std::size_t>(g)]
                                                 [static_cast<std::size_t>(r)]);
     // Graph series — parallel over the v2 history ring. Ragged
@@ -2861,7 +2976,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // is written as a zero and ignored on load; the authored baselines
     // re-derive from s15 at load) — and the career stamp (retail cmd+2084 GetTickCount id, serialized
     // verbatim row 34; 0 in core-only boots).
-    for (std::size_t g = 0; g < 4; ++g) {
+    for (std::size_t g = 0; g < slots; ++g) {
         o.put<std::int64_t>(w.hof_lifetime_legal_[g]);
         o.put<std::int64_t>(w.hof_lifetime_illegal_[g]);
         o.put<std::int32_t>(0);   // the retired kill credit
@@ -2905,13 +3020,13 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // (b) the four gangs' HoF fields +1232..+1248 (the kills base +
     // the four weekly HIGH-WATER marks the finance core now raises) — 4 x 5
     // i32, authoritative on load.
-    for (std::size_t g = 0; g < 4; ++g)
+    for (std::size_t g = 0; g < slots; ++g)
         for (std::size_t b = 0; b < 5; ++b)
             o.put<std::int32_t>(w.hof_base_[g][b]);
     // (c) the paper's gang+1260 milestone latches (4 x u32), the
     // stats manager's city-block count mgr[201] (u32), and this week's lead
     // {u16 len + headline, u16 len + sub-line, u32 subject index1, u32 week}.
-    for (std::size_t g = 0; g < 4; ++g) o.put<std::uint32_t>(w.news_latch_[g]);
+    for (std::size_t g = 0; g < slots; ++g) o.put<std::uint32_t>(w.news_latch_[g]);
     o.put<std::uint32_t>(w.news_city_blocks_);
     for (const std::string* s :
          {&w.news_lead_.headline, &w.news_lead_.subline}) {
@@ -2926,7 +3041,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // ---- v29 tail: police / FBI / tax state ------------------------
     // (a) the GangCommand FBI suspicion words (gang +0x7C), 4 x i16,
     // authoritative on load.
-    for (std::size_t g = 0; g < 4; ++g)
+    for (std::size_t g = 0; g < slots; ++g)
         o.put<std::int16_t>(g < w.gangs_.size() ? w.gangs_[g].fbi_suspicion
                                                 : std::int16_t{0});
     // (b) the accountants' evasion rings (person +0xB0 i32[16]
@@ -2999,7 +3114,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         (w.politics_.race_repeat ? 1 : 0) |
         (w.politics_.principal_a_is_mayor ? 2 : 0) |
         (w.politics_.mayor_org ? 4 : 0)));
-    for (const std::int8_t e : w.politics_.race_extras) o.put<std::int8_t>(e);
+    for (const std::int8_t e : first_gangs(w.politics_.race_extras, o.slots)) o.put<std::int8_t>(e);
     o.put<std::int32_t>(w.politics_.mayor_counter);
     o.put<std::uint32_t>(
         static_cast<std::uint32_t>(w.politics_.drafted.size()));
@@ -3035,7 +3150,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                 : 0;
         o.put<std::uint32_t>(nrec);
         for (std::uint32_t k = 0; k < nrec; ++k)
-            for (const std::uint16_t v : w.econ_state_->records[k].owned_per_gang)
+            for (const std::uint16_t v : first_gangs(w.econ_state_->records[k].owned_per_gang, o.slots))
                 o.put<std::uint16_t>(v);
     }
     // (c) the person attitude pair (+0x18 / +0x1C, 4 + 4 u8) and the
@@ -3049,7 +3164,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         for (std::size_t i = 0; i < pall.size(); ++i) {
             const Entity& e = pall[i];
             bool moved = e.payroll_flags != 0;
-            for (std::size_t g = 0; g < 4; ++g)
+            for (std::size_t g = 0; g < slots; ++g)
                 if (e.attitude_hostility[g] != 128 || e.attitude_fear[g] != 128)
                     moved = true;
             if (moved) att.push_back(static_cast<std::uint32_t>(i));
@@ -3058,9 +3173,10 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint32_t>(static_cast<std::uint32_t>(att.size()));
         for (const std::uint32_t i : att) {
             o.put<std::uint32_t>(i);
-            for (const std::uint8_t v : pall[i].attitude_hostility) o.put<std::uint8_t>(v);
-            for (const std::uint8_t v : pall[i].attitude_fear) o.put<std::uint8_t>(v);
-            o.put<std::uint8_t>(pall[i].payroll_flags);
+            for (const std::uint8_t v : first_gangs(pall[i].attitude_hostility, o.slots)) o.put<std::uint8_t>(v);
+            for (const std::uint8_t v : first_gangs(pall[i].attitude_fear, o.slots)) o.put<std::uint8_t>(v);
+            o.put<std::uint8_t>(static_cast<std::uint8_t>(pall[i].payroll_flags));
+            if (slots.n > kGangs) o.put<std::uint8_t>(static_cast<std::uint8_t>(pall[i].payroll_flags >> 8));
         }
         o.put<std::uint32_t>(static_cast<std::uint32_t>(pay.size()));
         for (const std::uint32_t i : pay) {
@@ -3083,12 +3199,12 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& pall = w.entities_.all();
         std::vector<std::uint32_t> cr;
         for (std::size_t i = 0; i < pall.size(); ++i)
-            for (const std::uint8_t v : pall[i].attitude_crime)
+            for (const std::uint8_t v : first_gangs(pall[i].attitude_crime, o.slots))
                 if (v != 0) { cr.push_back(static_cast<std::uint32_t>(i)); break; }
         o.put<std::uint32_t>(static_cast<std::uint32_t>(cr.size()));
         for (const std::uint32_t i : cr) {
             o.put<std::uint32_t>(i);
-            for (const std::uint8_t v : pall[i].attitude_crime) o.put<std::uint8_t>(v);
+            for (const std::uint8_t v : first_gangs(pall[i].attitude_crime, o.slots)) o.put<std::uint8_t>(v);
         }
     }
     mk("v35");
@@ -3149,13 +3265,13 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         for (std::uint32_t k = 0; k < 4 * w.legacy_hire_pool_n_; ++k) o.put<std::uint8_t>(0);
         // (c) the city power share (city+0x2598.., 4 x i32) — last
         // week's step-38 percentages this week's AI reads.
-        for (const std::int32_t v : w.power_share_) o.put<std::int32_t>(v);
+        for (const std::int32_t v : first_gangs(w.power_share_, o.slots)) o.put<std::int32_t>(v);
         // (d) (1): the newspaper orgs' attitude pairs (u32 n + n x
         // {4 x u8 h, 4 x u8 f}; the offices are scene data).
         o.put<std::uint32_t>(static_cast<std::uint32_t>(w.newspaper_orgs_.size()));
         for (const NewspaperOrg& org : w.newspaper_orgs_) {
-            for (const std::uint8_t v : org.hostility) o.put<std::uint8_t>(v);
-            for (const std::uint8_t v : org.fear) o.put<std::uint8_t>(v);
+            for (const std::uint8_t v : first_gangs(org.hostility, o.slots)) o.put<std::uint8_t>(v);
+            for (const std::uint8_t v : first_gangs(org.fear, o.slots)) o.put<std::uint8_t>(v);
         }
     }
     mk("v37");
@@ -3296,7 +3412,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     }
     mk("v40");
     // ---- v41 tail: specialist-recruit latches ----------
-    for (std::size_t g = 0; g < 4; ++g)
+    for (std::size_t g = 0; g < slots; ++g)
         o.put<std::uint8_t>(g < w.gangs_.size() ? w.gangs_[g].ai_recruit_latch
                                                 : std::uint8_t{0});
     mk("v41");
@@ -3321,7 +3437,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& pall = w.entities_.all();
         const auto live = [](const Entity& e) {
             if (e.look_tick != 0 || e.threat_count != 0) return true;
-            for (const std::uint8_t c : e.seen_cooldown) if (c) return true;
+            if (any_gang(e.seen_cooldown)) return true;
             for (const std::uint32_t t : e.threat) if (t) return true;
             return false;
         };
@@ -3333,7 +3449,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             const Entity& e = pall[i];
             o.put<std::uint32_t>(i);
             o.put<std::uint8_t>(e.look_tick);
-            for (const std::uint8_t c : e.seen_cooldown) o.put<std::uint8_t>(c);
+            for (const std::uint8_t c : first_gangs(e.seen_cooldown, o.slots)) o.put<std::uint8_t>(c);
             for (const std::uint32_t t : e.threat) o.put<std::uint32_t>(t);
             o.put<std::uint8_t>(e.threat_count);
         }
@@ -3411,6 +3527,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             for (const std::uint32_t s1 : m.slot) o.put<std::uint32_t>(s1);
             o.put<std::uint8_t>(m.count);
             o.put<std::uint8_t>(m.gang_bits);
+            if (o.slots.n > kGangs) o.put<std::uint8_t>(m.gang_high);
             o.put<std::uint32_t>(m.pending1);
             o.put<std::uint8_t>(m.pending_code);
         }
@@ -3432,7 +3549,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint32_t>(i);
             o.put<std::uint8_t>(all[i].territory_gang);
         }
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             const bool have = g < w.gangs_.size();
             o.put<std::int32_t>(have ? w.gangs_[g].witness_count : 0);
             o.put<std::int32_t>(have ? w.gangs_[g].witness_on_turf : 0);
@@ -3461,13 +3578,13 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint32_t>(i);
             o.put<std::int32_t>(all[i].team_box);
         }
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             const bool have = g < w.gangs_.size();
             o.put<std::int32_t>(have ? w.gangs_[g].week_protection_take : 0);
             o.put<std::int32_t>(have ? w.gangs_[g].week_raid_take : 0);
         }
-        for (std::size_t g = 0; g < 4; ++g)
-            for (std::size_t r = 0; r < 4; ++r)
+        for (std::size_t g = 0; g < slots; ++g)
+            for (std::size_t r = 0; r < slots; ++r)
                 o.put<std::int32_t>(w.intel_[g][r].income_task);
         // The keeper counters + the spy registry.
         o.put<std::int32_t>(w.spies_.counter());
@@ -3681,7 +3798,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             }
         }
         // The task trees, pre-order.
-        for (const GangStrategy& st : w.strategies_) {
+        for (const GangStrategy& st : first_gangs(w.strategies_, o.slots)) {
             o.put<std::uint32_t>(st.serial_ctr);
             for (const std::uint8_t f : st.active) o.put<std::uint8_t>(f);
             o.put<std::uint8_t>(st.root ? 1 : 0);
@@ -3801,7 +3918,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& rw = w.reporters_.walkers();
         std::vector<std::uint32_t> busy;
         for (std::size_t k = 0; k < rw.size(); ++k)
-            if (rw[k].mode != 0) busy.push_back(static_cast<std::uint32_t>(k));
+            // A resting man too, once he has worked: his next spot is never his last one.
+            if (rw[k].mode != 0 || rw[k].step_x != 48 || rw[k].step_y != 48 || rw[k].counter != 0)
+                busy.push_back(static_cast<std::uint32_t>(k));
         o.put<std::uint32_t>(static_cast<std::uint32_t>(busy.size()));
         for (const std::uint32_t k : busy) {
             const ReporterPatrol::Walker& r = rw[k];
@@ -3913,14 +4032,14 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // ---- v63 tail, the police chief's bytes.
     {
         const PoliceChief& c = w.chief_;
-        for (const std::uint8_t v : c.a) o.put<std::uint8_t>(v);
-        for (const std::uint8_t v : c.b) o.put<std::uint8_t>(v);
-        for (const std::uint8_t v : c.c) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.a, o.slots)) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.b, o.slots)) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.c, o.slots)) o.put<std::uint8_t>(v);
         o.put<std::uint8_t>(c.bribed);
     }
     mk("v63");
     // ---- v64 tail: gang +0x27C, the people up for recruitment.
-    for (const auto& l : w.recruit_lists_) {
+    for (const auto& l : first_gangs(w.recruit_lists_, o.slots)) {
         o.put<std::uint32_t>(static_cast<std::uint32_t>(l.size()));
         for (const std::uint32_t v : l) o.put<std::uint32_t>(v);
     }
@@ -3981,7 +4100,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& pe = w.entities_.all();
         std::vector<std::uint32_t> nicked;
         for (std::size_t i = 0; i < pe.size(); ++i)
-            if (pe[i].kind == EntityKind::Person && pe[i].nick_name != Entity::kNoNick)
+            if (pe[i].nick_name != Entity::kNoNick)   // also of one who is off every list
                 nicked.push_back(static_cast<std::uint32_t>(i));
         o.put<std::uint32_t>(static_cast<std::uint32_t>(nicked.size()));
         for (const std::uint32_t i : nicked) {
@@ -4216,7 +4335,8 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint32_t>(static_cast<std::uint32_t>(nc.size()));
         for (const std::uint32_t i : nc) {
             o.put<std::uint32_t>(i);
-            o.put<std::uint16_t>(g->cells()[i].gang_nibbles);
+            o.put<std::uint16_t>(static_cast<std::uint16_t>(g->cells()[i].gang_nibbles));
+            if (slots.n > kGangs) o.put<std::uint16_t>(static_cast<std::uint16_t>(g->cells()[i].gang_nibbles >> 16));
         }
     }
     mk("v92");
@@ -4448,9 +4568,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     // ---- v120 tail (L09), the F.B.I. head's bytes (city+0x2A0 + 0x48).
     {
         const PoliceChief& c = w.fbi_head_;
-        for (const std::uint8_t v : c.a) o.put<std::uint8_t>(v);
-        for (const std::uint8_t v : c.b) o.put<std::uint8_t>(v);
-        for (const std::uint8_t v : c.c) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.a, o.slots)) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.b, o.slots)) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(c.c, o.slots)) o.put<std::uint8_t>(v);
         o.put<std::uint8_t>(c.bribed);
     }
     mk("v120");
@@ -4502,7 +4622,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint32_t>(i);
             o.put<std::uint8_t>(pall[i].bribed_mask);
         }
-        for (const std::uint8_t v : w.mayor_.crime) o.put<std::uint8_t>(v);
+        for (const std::uint8_t v : first_gangs(w.mayor_.crime, o.slots)) o.put<std::uint8_t>(v);
         o.put<std::uint8_t>(w.mayor_.tip_marks);
         o.put<std::uint8_t>(w.chief_.tip_marks);
     }
@@ -4539,11 +4659,11 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         if (const auto* g = w.grid_ ? &*w.grid_ : nullptr)
             for (std::size_t i = 0; i < g->cells().size(); ++i) {
                 const auto& oc = g->cells()[i].occ_crime;
-                if ((oc[0] | oc[1] | oc[2] | oc[3]) != 0) cc.push_back(static_cast<std::uint32_t>(i));
+                if (any_gang(oc)) cc.push_back(static_cast<std::uint32_t>(i));
             }
         o.put<std::uint32_t>(static_cast<std::uint32_t>(cc.size()));
         for (const std::uint32_t i : cc)
-            for (int k = -1; k < 4; ++k) {
+            for (int k = -1; k < slots; ++k) {
                 if (k < 0) o.put<std::uint32_t>(i);
                 else o.put<std::uint8_t>(w.grid_->cells()[i].occ_crime[static_cast<std::size_t>(k)]);
             }
@@ -4568,7 +4688,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     o.put<std::uint32_t>(w.rail_.flicker_rng_);
     mk("v134");
     // ---- v139 tail (L22), the +0x29C demote grudge lists.
-    for (const auto& lst : w.demote_grudge_) {
+    for (const auto& lst : first_gangs(w.demote_grudge_, o.slots)) {
         o.put<std::uint32_t>(static_cast<std::uint32_t>(lst.size()));
         for (const std::uint32_t v : lst) o.put<std::uint32_t>(v);
     }
@@ -4608,7 +4728,8 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         o.put<std::uint32_t>(static_cast<std::uint32_t>(tc.size()));
         for (const std::uint32_t i : tc) {
             o.put<std::uint32_t>(i);
-            o.put<std::uint8_t>(g->cells()[i].gang_tiers);
+            o.put<std::uint8_t>(static_cast<std::uint8_t>(g->cells()[i].gang_tiers));
+            if (slots.n > kGangs) o.put<std::uint8_t>(static_cast<std::uint8_t>(g->cells()[i].gang_tiers >> 8));
         }
         w.entities_.sync_chains();
         o.put<std::uint32_t>(w.entities_.chain_counter());
@@ -4622,7 +4743,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     for (const auto& c : w.civilians_.civs_) o.put<std::uint8_t>(c.code);
     mk("v163");
     // ---- v166 tail (L46): the commands eliminations left in their slots.
-    for (int g = 0; g < 4; ++g) o.put<std::uint32_t>(w.gang_elim_cmd1_[g]);
+    for (int g = 0; g < slots; ++g) o.put<std::uint32_t>(w.gang_elim_cmd1_[g]);
     mk("v166");
     // ---- v167 tail (L30): each newspaper org's own +0x44 byte.
     {
@@ -4816,7 +4937,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint16_t>(p208->dispatched);
         }
     }
-    for (const auto& book : w.recruit_wage_reports_) {
+    for (const auto& book : first_gangs(w.recruit_wage_reports_, o.slots)) {
         o.put<std::uint32_t>(static_cast<std::uint32_t>(book.size()));
         for (const std::uint32_t t1 : book) o.put<std::uint32_t>(t1);
     }
@@ -4866,16 +4987,16 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             w.econ_state_ ? static_cast<std::uint32_t>(w.econ_state_->records.size()) : 0;
         o.put<std::uint32_t>(nl);
         for (std::uint32_t k = 0; k < nl; ++k)
-            for (const std::uint16_t v : w.econ_state_->records[k].racket_per_gang)
+            for (const std::uint16_t v : first_gangs(w.econ_state_->records[k].racket_per_gang, o.slots))
                 o.put<std::uint16_t>(v);
         const std::uint32_t ni =
             w.econ_state_ ? static_cast<std::uint32_t>(w.econ_state_->illegal_records.size()) : 0;
         o.put<std::uint32_t>(ni);
         for (std::uint32_t k = 0; k < ni; ++k)
-            for (const std::uint16_t v : w.econ_state_->illegal_records[k].racket_per_gang)
+            for (const std::uint16_t v : first_gangs(w.econ_state_->illegal_records[k].racket_per_gang, o.slots))
                 o.put<std::uint16_t>(v);
-        for (const std::int32_t v : w.census_racket_total_) o.put<std::int32_t>(v);
-        for (const std::int32_t v : w.census_run_total_) o.put<std::int32_t>(v);
+        for (const std::int32_t v : first_gangs(w.census_racket_total_, o.slots)) o.put<std::int32_t>(v);
+        for (const std::int32_t v : first_gangs(w.census_run_total_, o.slots)) o.put<std::int32_t>(v);
     }
     mk("v214");
     // ---- v216 tail (CARRY-A): (3) the officials' caseload dwords, sparse.
@@ -4883,12 +5004,12 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& all216 = w.entities_.all();
         std::uint32_t n216 = 0;
         for (const Entity& e : all216)
-            if (e.caseload != std::array<std::uint32_t, 4>{}) ++n216;
+            if (e.caseload != PerGang<std::uint32_t>{}) ++n216;
         o.put<std::uint32_t>(n216);
         for (std::size_t k = 0; k < all216.size(); ++k) {
-            if (all216[k].caseload == std::array<std::uint32_t, 4>{}) continue;
+            if (all216[k].caseload == PerGang<std::uint32_t>{}) continue;
             o.put<std::uint32_t>(static_cast<std::uint32_t>(k));
-            for (std::uint32_t v : all216[k].caseload) o.put<std::uint32_t>(v);
+            for (std::uint32_t v : first_gangs(all216[k].caseload, o.slots)) o.put<std::uint32_t>(v);
         }
     }
     mk("v216");
@@ -4899,7 +5020,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
             o.put<std::uint32_t>(static_cast<std::uint32_t>(l.v.size()));
             for (const std::uint32_t x : l.v) o.put<std::uint32_t>(x);
         };
-        for (const GangLists& gl : w.gang_lists_) {
+        for (const GangLists& gl : first_gangs(w.gang_lists_, o.slots)) {
             put_list(gl.lt_fc);
             put_list(gl.lt_11c);
             put_list(gl.pool);
@@ -5048,7 +5169,7 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                 }
         o.put<std::uint32_t>(static_cast<std::uint32_t>(w.newspaper_orgs_.size()));
         for (const NewspaperOrg& org : w.newspaper_orgs_) {
-            for (const std::uint8_t b : org.crime) o.put<std::uint8_t>(b);
+            for (const std::uint8_t b : first_gangs(org.crime, o.slots)) o.put<std::uint8_t>(b);
             o.put<std::uint8_t>(org.bribed);
             o.put<std::uint8_t>(org.tip_marks);
         }
@@ -5586,9 +5707,9 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
                     continue;
                 o.put<std::uint32_t>(static_cast<std::uint32_t>(i));
                 o.put<std::uint8_t>(c.occupied);
-                for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(c.occ_hostility[g]);
-                for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(c.occ_fear[g]);
-                for (int g = 0; g < 4; ++g) o.put<std::uint8_t>(c.occ_crime[g]);
+                for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c.occ_hostility[g]);
+                for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c.occ_fear[g]);
+                for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c.occ_crime[g]);
                 o.put<std::uint8_t>(c.occ_tip_marks);
                 o.put<std::uint8_t>(c.occ_bribed);
             }
@@ -5677,10 +5798,10 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         const auto& all = w.entities_.all();
         std::uint32_t n = 0;
         for (const Entity& e : all)
-            if (e.head_index1 != 0 && e.head_seq != 0) ++n;
+            if (e.head_seq != 0) ++n;   // Also of a man who has left the list
         o.put<std::uint32_t>(n);
         for (std::size_t i = 0; i < all.size(); ++i)
-            if (all[i].head_index1 != 0 && all[i].head_seq != 0) {
+            if (all[i].head_seq != 0) {
                 o.put<std::uint32_t>(static_cast<std::uint32_t>(i));
                 o.put<std::uint32_t>(all[i].head_seq);
             }
@@ -5956,6 +6077,100 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
         }
     }
     mk("v298");
+    // ---- v303 tail: the seats.
+    {
+        std::uint8_t mask = 0;
+        for (std::size_t g = 0; g < w.gangs_.size() && g < slots; ++g)
+            if (w.gangs_[g].human) mask |= static_cast<std::uint8_t>(1u << g);
+        o.put<std::uint8_t>(mask);
+        for (const GangDef& g : w.gangs_)
+            for (const std::uint8_t st : first_gangs(g.pending_stance, o.slots)) o.put<std::uint8_t>(st);
+        o.put<std::uint8_t>(w.police_scene_built_ ? 1 : 0);
+        const auto plain = [slots](const Cell& c) {
+            for (int g = 0; g < slots; ++g)
+                if (c.occ_hostility[g] != 128 || c.occ_fear[g] != 128) return false;
+            return c.occupied == 0 && c.closed_weeks == 0 && c.list_pass < 0;
+        };
+        std::uint32_t kept = 0;
+        if (w.grid_)
+            for (const Cell& c : w.grid_->cells()) kept += plain(c) ? 0u : 1u;
+        o.put<std::uint32_t>(kept);
+        if (w.grid_)
+            for (std::size_t i = 0; i < w.grid_->cells().size(); ++i) {
+                const Cell& c = w.grid_->cells()[i];
+                if (plain(c)) continue;
+                o.put<std::uint32_t>(static_cast<std::uint32_t>(i));
+                for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c.occ_hostility[g]);
+                for (int g = 0; g < slots; ++g) o.put<std::uint8_t>(c.occ_fear[g]);
+                o.put<std::uint8_t>(c.occupied);
+                o.put<std::uint8_t>(c.closed_weeks);
+                o.put<std::int8_t>(c.list_pass);
+            }
+        o.put<std::uint32_t>(
+            w.econ_state_ ? static_cast<std::uint32_t>(w.econ_state_->illegal_records.size()) : 0u);
+        if (w.econ_state_)
+            for (const auto& r : w.econ_state_->illegal_records)
+                for (const std::uint16_t n : first_gangs(r.owned_per_gang, o.slots)) o.put<std::uint16_t>(n);
+        if (w.multiplayer()) {
+            for (int g = 0; g < slots; ++g) o.put<std::int32_t>(w.justice_.gang_crimes_week(g));
+            w.put_mail([&](std::uint32_t x) { o.put<std::uint32_t>(x); });
+            for (std::size_t g = 0; g < slots; ++g) {
+                o.put<std::int32_t>(w.straight_weeks_[g]);
+                o.put<std::uint8_t>(static_cast<std::uint8_t>((w.boss_convicted_[g] ? 1 : 0) |
+                                                              (w.boss_chair_[g] ? 2 : 0) |
+                                                              (w.lost_election_[g] ? 4 : 0)));
+                o.put<std::uint8_t>(static_cast<std::uint8_t>(w.seat_outcome_[g]));
+            }
+            const auto& dead = w.orders_.dead_log();
+            o.put<std::uint32_t>(static_cast<std::uint32_t>(dead.size()));
+            for (const DeadLogNode& n : dead) o.put<std::uint8_t>(n.hidden);
+            for (const World::SeatPaper& p : first_gangs(w.seat_paper_, o.slots))
+                for (const auto* lines : {&p.law, &p.crime, &p.death}) {
+                    o.put<std::uint32_t>(static_cast<std::uint32_t>(lines->size()));
+                    for (const std::string& line : *lines) {
+                        o.put<std::uint32_t>(static_cast<std::uint32_t>(line.size()));
+                        for (const char c : line) o.put<char>(c);
+                    }
+                }
+            o.put<std::uint32_t>(static_cast<std::uint32_t>(w.spies_.spies().size()));
+            for (const SpyPatrol::Spy& spy : w.spies_.spies())
+                for (const auto& row : first_gangs(spy.count, o.slots))
+                    for (std::size_t t = 0; t <= slots.size(); ++t) o.put<std::int32_t>(row[t]);   // the gangs, then the available hoods
+        }
+    }
+    mk("v303");
+    // ---- v304 tail: what a load otherwise takes from the scene.
+    for (const Entity& e : w.entities_.all()) {
+        const std::uint8_t what = e.kind == EntityKind::Vehicle  ? 3
+                                  : e.kind != EntityKind::Person ? (e.gender != 0 ? 1 : 0)
+                                  : e.raw_tag >= 17 && e.raw_tag <= 20 ? 2 : 1;
+        o.put<std::uint8_t>(what);
+        if (what == 1 || what == 2) o.put<std::uint8_t>(e.gender);
+        if (what == 2) for (const std::uint8_t v : e.police_stats) o.put<std::uint8_t>(v);
+        if (what == 3) o.put<std::uint8_t>(e.ctor_gap54);
+    }
+    mk("v304");
+    // ---- v306 tail: the goal marks of the order slots.
+    {
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> marks;
+        for (const auto& sl : w.orders_.slots_) {
+            const std::uint32_t gen = sl.q.generation();
+            std::uint8_t b = 0;
+            if (sl.q.has_current() && sl.goal_gen == gen) b |= sl.goal_fresh ? 3 : 1;
+            if (sl.holster_complete) b |= 4;
+            if (sl.throw_on && sl.throw_gen == gen) b |= 8;
+            if (sl.restop_gap) b |= 16;
+            if (sl.flee_gen_set) b |= sl.flee_gen == gen ? 32 : 64;
+            if (sl.shoot_pinned && w.movement_.pinned(sl.entity_index)) b |= 128;
+            if (b) marks.emplace_back(sl.entity_index, b);
+        }
+        o.put<std::uint32_t>(static_cast<std::uint32_t>(marks.size()));
+        for (const auto& [idx, b] : marks) {
+            o.put<std::uint32_t>(idx);
+            o.put<std::uint8_t>(b);
+        }
+    }
+    mk("v306");
     // Hash mode (debug_save_section_hashes): the marks are recorded off the
     // finished image; hand the bytes out and skip checksum + file IO.
     if (g_hash_mode) {
@@ -6062,6 +6277,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         ~PoolCountReset() { n = 0; }
     } pool_count_reset{w.legacy_hire_pool_n_};
     BufReader in;
+    const GangSlots slots = in.slots = w.gang_slots();   // the rebuilt city's; the file must have the same
     if (!in.open(path)) return false;
     char magic[4];
     in.raw(magic, 4);
@@ -6147,12 +6363,30 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (int k = 0; k < 3; ++k) (void)in.get<std::int32_t>();
         if (!in.ok) return false;
     }
+    if (version < 302 && w.fix_original_bugs()) return false;
+    // Only the v301 shared city generator used MSVC before the tag.
+    // In particular a v301 save of an imported slot used DefaultRng.
+    bool msvc_play = version == 301 && w.rng_->uses_msvc() && w.synth_rail_fleet_;
     // v193 (lane): the garage rule byte; read by peek_generation_identity.
     if (version >= 193) {
         const auto layout = in.get<std::uint8_t>();
+        if (version >= 302) {
+            msvc_play = (layout & 8) != 0;
+            if (((layout & 16) != 0) != w.fix_original_bugs()) return false;
+        }
         if (version >= 300 && (layout & 4)) {
             const auto generator = in.get<std::uint16_t>();
             if (generator == 0 || generator >= (version >= 301 ? 301 : 299) || generator != w.city_generator_stamp_) return false;
+        }
+        // The caller rebuilt the city with the file's custom game, so both have the same or neither has one.
+        const CustomGame* own = w.custom_game();
+        if (version >= 305 && (layout & 32)) {
+            const auto c = get_custom_game(in);
+            PerGang<std::uint8_t> garages{};
+            GangSlots file;
+            if (!c || !own || !(*c == *own) || !get_more_garages(in, garages, &file) || file.n != slots.n) return false;
+        } else if (own) {
+            return false;
         }
         if (!in.ok) return false;
     }
@@ -6720,7 +6954,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 // ORIGINAL occupier bytes when a later develop reopened
                 // it, while the continuous timeline's lot carried the
                 // neutral reset — the silent busy-window replay fork.
-                for (int g = 0; g < 4; ++g) {
+                for (int g = 0; g < slots; ++g) {
                     c.occ_hostility[g] = 128;
                     c.occ_fear[g] = 128;
                     c.occ_crime[g] = 0;
@@ -6733,12 +6967,15 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     }
 
     // ---- v4 tail: gang diplomacy + crime events ------------------------------
+    std::vector<PerGang<std::uint8_t>> authored_stance;   // the scene's, for the v303 rule
+    for (const GangDef& g : w.gangs_)
+        authored_stance.push_back(g.stance);
     if (version >= 4) {
         for (GangDef& g : w.gangs_) {
-            for (int i = 0; i < 4; ++i) g.hostility[i] = in.get<std::uint8_t>();
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < slots; ++i) g.hostility[i] = in.get<std::uint8_t>();
+            for (int i = 0; i < slots; ++i)
                 g.hostility_snapshot[i] = in.get<std::uint8_t>();
-            for (int i = 0; i < 4; ++i) g.stance[i] = in.get<std::uint8_t>();
+            for (int i = 0; i < slots; ++i) g.stance[i] = in.get<std::uint8_t>();
             for (int i = 0; i < 7; ++i) g.profile[i] = in.get<std::uint8_t>();
         }
         const std::uint32_t crime_n = in.get<std::uint32_t>();
@@ -6767,7 +7004,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 c.witnesses.push_back(in.get<std::uint32_t>());
             crimes.push_back(std::move(c));
         }
-        w.boss_convicted_ = in.get<std::uint8_t>() != 0;
+        w.boss_convicted_.fill(false);
+        w.boss_convicted_[w.seat_slot(-1)] = in.get<std::uint8_t>() != 0;
         if (!in.ok) return false;
     }
 
@@ -6901,7 +7139,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             cases9.push_back(cc);
         }
         for (int g = 0; g < 4; ++g) (void)in.get<std::int16_t>();   // Retired dept favor
-        for (int g = 0; g < 4; ++g) {
+        for (int g = 0; g < slots; ++g) {
             w.justice_.fbi().ops[g].kind = in.get<std::uint8_t>();
             w.justice_.fbi().ops[g].value = in.get<std::int32_t>();
             w.justice_.fbi().pressure[g] = in.get<std::int32_t>();
@@ -6923,7 +7161,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             g.need_vehicles = in.get<std::uint8_t>() != 0;
             g.armory_budget = in.get<std::int32_t>();
             g.garage_vehicles = in.get<std::int32_t>();
-            for (int i = 0; i < 4; ++i) g.stance_aggr[i] = in.get<std::uint8_t>();
+            for (int i = 0; i < slots; ++i) g.stance_aggr[i] = in.get<std::uint8_t>();
         }
         if (!in.ok) return false;
     }
@@ -6998,7 +7236,11 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         if (in.get<std::uint8_t>() != 0) {
             const std::uint64_t rs = in.get<std::uint64_t>();
             if (!in.ok) return false;
-            if (w.rng_) w.rng_->restore_state(rs);
+            if (msvc_play && (rs >> 32)) return false;
+            w.rng_->select_stream(!msvc_play ? PlayStream::Native :
+                                  w.synth_rail_fleet_ ? PlayStream::GeneratedMsvc :
+                                                       PlayStream::ImportedMsvc);
+            if (!w.rng_->restore_state(rs)) return false;
         }
         w.heavy_phase_ = in.get<std::uint8_t>() != 0;
 
@@ -7018,7 +7260,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         t.wk_crew_drops = in.get<std::int32_t>();
 
         // C. Politics + latches.
-        for (int g = 0; g < 4; ++g) {
+        for (int g = 0; g < slots; ++g) {
             w.politics_.tax_due[g] = in.get<std::int64_t>();
             w.politics_.tax_paid[g] = in.get<std::int64_t>();
             w.politics_.tax_evading[g] = in.get<std::uint8_t>() != 0;
@@ -7027,15 +7269,18 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             w.politics_.straight[g] = in.get<std::uint8_t>() != 0;
         }
         w.politics_.mayor_gang = in.get<std::int32_t>();
-        w.straight_weeks_ = in.get<std::int32_t>();
+        w.straight_weeks_.fill(0);
+        w.straight_weeks_[w.seat_slot(-1)] = in.get<std::int32_t>();
         w.prev_human_crimes_ = in.get<std::uint32_t>();
         {
             const std::uint8_t fl = in.get<std::uint8_t>();
-            w.boss_chair_ = (fl & 1) != 0;
-            w.lost_election_ = (fl & 2) != 0;
+            w.boss_chair_.fill(false);
+            w.lost_election_.fill(false);
+            w.boss_chair_[w.seat_slot(-1)] = (fl & 1) != 0;
+            w.lost_election_[w.seat_slot(-1)] = (fl & 2) != 0;
         }
         w.human_boss_index1_ = in.get<std::uint32_t>();
-        for (int g = 0; g < 4; ++g)
+        for (int g = 0; g < slots; ++g)
             w.gang_boss_index1_[g] = in.get<std::uint32_t>();
         if (!in.ok) return false;
 
@@ -7082,7 +7327,9 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         v13_driver1.assign(ents.size(), 0);
         for (std::size_t i = 0; i < ents.size(); ++i) {
             Entity& e = ents[i];
+            const bool constable = e.raw_tag == 17;
             e.raw_tag = in.get<std::uint8_t>();
+            if (version < 304 && constable && e.raw_tag == 18) e.police_stats[1] = e.police_stats[2] = 0;
             e.escort_officer = in.get<std::uint32_t>();
             v13_aboard[i] = in.get<std::uint8_t>();
             v13_vehicle1[i] = in.get<std::uint32_t>();
@@ -7115,11 +7362,11 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 for (std::uint32_t bc = 0; bc < w.grid_->width(); ++bc) {
                     auto* cl = w.grid_->block_claims_mutable(bc, br);
                     auto* pr = w.grid_->block_prot_levels_mutable(bc, br);
-                    for (int g = 0; g < 4; ++g) {
+                    for (int g = 0; g < slots; ++g) {
                         const std::uint8_t v = in.get<std::uint8_t>();
                         if (cl) (*cl)[static_cast<std::size_t>(g)] = v;
                     }
-                    for (int g = 0; g < 4; ++g) {
+                    for (int g = 0; g < slots; ++g) {
                         const std::uint8_t v = in.get<std::uint8_t>();
                         if (pr) (*pr)[static_cast<std::size_t>(g)] = v;
                     }
@@ -7133,9 +7380,9 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 const std::uint32_t idx = in.get<std::uint32_t>();
                 if (!in.ok || idx >= cells.size()) return false;
                 Cell& c = cells[idx];
-                for (int g = 0; g < 4; ++g)
+                for (int g = 0; g < slots; ++g)
                     c.occ_hostility[g] = in.get<std::uint8_t>();
-                for (int g = 0; g < 4; ++g)
+                for (int g = 0; g < slots; ++g)
                     c.occ_fear[g] = in.get<std::uint8_t>();
                 c.biz_backlog = in.get<std::uint16_t>();
                 c.occupied = in.get<std::uint8_t>();
@@ -7369,11 +7616,11 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     if (version >= 14) {
         for (GangDef& g : w.gangs_) {
             for (int wk = 0; wk < 4; ++wk)
-                for (int r = 0; r < 4; ++r)
+                for (int r = 0; r < slots; ++r)
                     g.hostility_window[static_cast<std::size_t>(wk)]
                                       [static_cast<std::size_t>(r)] =
                         in.get<std::uint8_t>();
-            for (int r = 0; r < 4; ++r)
+            for (int r = 0; r < slots; ++r)
                 g.perceived_power[r] = in.get<std::int64_t>();
         }
         for (Entity& e : ents) e.skim_kept = in.get<std::int32_t>();
@@ -7490,12 +7737,12 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             const std::uint32_t idx = in.get<std::uint32_t>();
             const std::uint8_t mask = in.get<std::uint8_t>();
             if (idx >= kcells.size()) return false;
-            kcells[idx].known_mask = mask & 0xF;
+            kcells[idx].known_mask = static_cast<std::uint8_t>(mask & slots.mask());
         }
         if (!in.ok) return false;
     } else if (w.grid_) {
         int human = -1;
-        for (std::size_t g = 0; g < w.gangs_.size() && g < 4; ++g)
+        for (std::size_t g = 0; g < w.gangs_.size() && g < slots; ++g)
             if (w.gangs_[g].human) { human = static_cast<int>(g); break; }
         if (human >= 0) {
             const auto hb =
@@ -7536,12 +7783,12 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 const std::uint32_t idx1 = in.get<std::uint32_t>();
                 const std::uint8_t mask = in.get<std::uint8_t>();
                 if (idx1 == 0 || idx1 > all.size()) return false;
-                all[idx1 - 1].identity_known_mask = mask & 0xF;
+                all[idx1 - 1].identity_known_mask = static_cast<std::uint8_t>(mask & slots.mask());
             }
             if (!in.ok) return false;
         } else {
             int human = -1;
-            for (std::size_t g = 0; g < w.gangs_.size() && g < 4; ++g)
+            for (std::size_t g = 0; g < w.gangs_.size() && g < slots; ++g)
                 if (w.gangs_[g].human) { human = static_cast<int>(g); break; }
             if (human >= 0) {
                 const auto hb = static_cast<std::uint8_t>(
@@ -7619,10 +7866,10 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // already zeroed both) — those binaries had neither model.
     if (version >= 22) {
         const std::size_t nstore = w.entities_.all().size();
-        for (int g = 0; g < 4; ++g)
+        for (int g = 0; g < slots; ++g)
             w.mayor_.hostility[static_cast<std::size_t>(g)] =
                 in.get<std::uint8_t>();
-        for (int g = 0; g < 4; ++g)
+        for (int g = 0; g < slots; ++g)
             w.mayor_.counter[static_cast<std::size_t>(g)] =
                 in.get<std::uint8_t>();
         const std::uint8_t race = in.get<std::uint8_t>();
@@ -7641,7 +7888,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // (v187): the 4 x u32 snitch week stamps are retired (the once-a-week state is the
         // spy's +0x9A); the words stay in the stream as zero padding and are discarded.
         for (int g = 0; g < 4; ++g) (void)in.get<std::uint32_t>();
-        for (int g = 0; g < 4; ++g)
+        for (int g = 0; g < slots; ++g)
             w.politics_.employed_police[static_cast<std::size_t>(g)] =
                 in.get<std::int32_t>();
         // Specialist tags (parallel over the v2 hire pool).
@@ -7679,8 +7926,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                                 s2] = v;
             }
         // The lagged stance snapshot.
-        for (int g = 0; g < 4; ++g)
-            for (int r = 0; r < 4; ++r)
+        for (int g = 0; g < slots; ++g)
+            for (int r = 0; r < slots; ++r)
                 w.stance_lagged_[static_cast<std::size_t>(g)]
                                 [static_cast<std::size_t>(r)] =
                     in.get<std::uint8_t>();
@@ -7718,7 +7965,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 if (version < 115 && gn > 0) {
                     for (std::uint32_t g = 0; g < gn; ++g)
                         s.gang_loyalty[g] = (100 * s.gang_loyalty[g]) >> 8;
-                    stats_power_shares(s);
+                    stats_power_shares(s, w.gang_slots());
                 }
             }
         }
@@ -7739,8 +7986,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // The lagged diplomacy arrow seeds from the file's own stance
         // matrix (loaded above) — deterministic in both topologies, and
         // the page shows the loaded truth instead of a stale session's.
-        for (std::size_t g = 0; g < 4; ++g)
-            for (std::size_t r = 0; r < 4; ++r)
+        for (std::size_t g = 0; g < slots; ++g)
+            for (std::size_t r = 0; r < slots; ++r)
                 w.stance_lagged_[g][r] =
                     g < w.gangs_.size() ? w.gangs_[g].stance[r] : 2;
         // (armory rows 6..9 and the graph-series vectors were already
@@ -7774,7 +8021,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             const std::int8_t rg = in.get<std::int8_t>();
             const std::uint32_t re = in.get<std::uint32_t>();
             if (!in.ok || idx >= cells25.size()) return false;
-            if (pend > 2 || rg > 3) return false;   // corrupt-field refusal
+            if (pend > 2 || rg >= slots) return false;   // corrupt-field refusal
             // The booking is the flag word's bits now; the word's
             // tails load later, so the booking's write is replayed after them.
             if (pend != 0) disposal_books.emplace_back(idx, pend);
@@ -7834,7 +8081,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // the fresh zeros (the authored s15 baselines re-seeded already).
         // The two old "lifetime" words are skipped — the composite
         // reads the restored live ledger (the v7 ledgers tail) instead.
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             (void)in.get<std::int64_t>();
             (void)in.get<std::int64_t>();
             // The old session kill credit is read and
@@ -7880,7 +8127,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 const std::uint32_t idx = in.get<std::uint32_t>();
                 const std::int8_t g = in.get<std::int8_t>();
                 const std::uint8_t lvl = in.get<std::uint8_t>();
-                if (!in.ok || idx >= rcells.size() || g < 0 || g > 3 ||
+                if (!in.ok || idx >= rcells.size() || g < 0 || g >= slots ||
                     is_biz_master(rcells[idx]))
                     return false;
                 rcells[idx].racket_gang = g;
@@ -7889,14 +8136,14 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             // (b) the HoF high-water fields override the scene
             // rebuild's authored seeds. Pre-v28: the seeds stand — exact,
             // no pre-v28 binary ever raised them.
-            for (std::size_t g = 0; g < 4; ++g)
+            for (std::size_t g = 0; g < slots; ++g)
                 for (std::size_t b = 0; b < 5; ++b)
                     w.hof_base_[g][b] = in.get<std::int32_t>();
             if (!in.ok) return false;
             // (c) the milestone latches + mgr[201] + the lead.
             // Pre-v28: the scene's authored latches stand and no lead (the
             // generators did not exist; the next rollover builds one).
-            for (std::size_t g = 0; g < 4; ++g)
+            for (std::size_t g = 0; g < slots; ++g)
                 w.news_latch_[g] = in.get<std::uint32_t>();
             w.news_city_blocks_ = in.get<std::uint32_t>();
             for (std::string* s :
@@ -7925,7 +8172,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // (a) the GangCommand FBI suspicion words. Pre-v29: the scene
     // rebuild's 0 stands (exact — no earlier binary kept the word).
     if (version >= 29) {
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             const std::int16_t v = in.get<std::int16_t>();
             if (g < w.gangs_.size()) w.gangs_[g].fbi_suspicion = v;
         }
@@ -8029,7 +8276,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             pol.race_repeat = (fl & 1) != 0;
             pol.principal_a_is_mayor = (fl & 2) != 0;
             pol.mayor_org = (fl & 4) != 0;
-            for (auto& e : pol.race_extras) e = in.get<std::int8_t>();
+            for (auto& e : first_gangs(pol.race_extras, in.slots)) e = in.get<std::int8_t>();
             pol.mayor_counter = in.get<std::int32_t>();
             const std::uint32_t nd = in.get<std::uint32_t>();
             if (!in.ok || pol.race_phase > 7 || nd > nstore) return false;
@@ -8038,8 +8285,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 d = in.get<std::uint32_t>();
                 if (d == 0 || d > nstore) return false;
             }
-            for (const std::int8_t e : pol.race_extras)
-                if (e < -1 || e > 3) return false;
+            for (const std::int8_t e : first_gangs(pol.race_extras, in.slots))
+                if (e < -1 || e >= slots) return false;
             if (!in.ok) return false;
         } else {
             // Pre-v33 (the old week%26 cadence: race at %26 == 20, day at
@@ -8060,7 +8307,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 pol.race_phase = static_cast<std::uint8_t>(
                     into >= 20 ? std::min<std::uint32_t>(into - 19, 5) : 5);
                 std::size_t k = 0;
-                for (std::size_t g = 0; g < 4; ++g)
+                for (std::size_t g = 0; g < slots; ++g)
                     if (pol.campaigning[g])
                         pol.race_extras[k++] = static_cast<std::int8_t>(g);
                 if (pol.principal_a_index1) pol.drafted.push_back(pol.principal_a_index1);
@@ -8097,7 +8344,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             w.econ_state_ ? w.econ_state_->records.size() : 0;
         if (!in.ok || nrec != have) return false;
         for (std::uint32_t k = 0; k < nrec; ++k)
-            for (std::uint16_t& v : w.econ_state_->records[k].owned_per_gang)
+            for (std::uint16_t& v : first_gangs(w.econ_state_->records[k].owned_per_gang, in.slots))
                 v = in.get<std::uint16_t>();
         if (!in.ok) return false;
         // (c) the attitude pairs + flag-A bytes, sparse and
@@ -8114,12 +8361,14 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t k = 0; k < na; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             if (!in.ok || i >= all.size()) return false;
-            for (std::uint8_t& v : all[i].attitude_hostility) v = in.get<std::uint8_t>();
-            for (std::uint8_t& v : all[i].attitude_fear) v = in.get<std::uint8_t>();
+            for (std::uint8_t& v : first_gangs(all[i].attitude_hostility, in.slots)) v = in.get<std::uint8_t>();
+            for (std::uint8_t& v : first_gangs(all[i].attitude_fear, in.slots)) v = in.get<std::uint8_t>();
             all[i].payroll_flags = in.get<std::uint8_t>();
+            if (slots.n > kGangs)
+                all[i].payroll_flags = static_cast<std::uint16_t>(all[i].payroll_flags | in.get<std::uint8_t>() << 8);
             // 0x51B4B0 sets the head's investigation bits 4..7
             // alongside the four payroll bits. The writer saves the full byte.
-            if (!in.ok || (all[i].payroll_flags > 0xF && all[i].raw_tag != 18)) return false;
+            if (!in.ok || ((all[i].payroll_flags & ~kPayrollPaidBits) != 0 && all[i].raw_tag != 18)) return false;
         }
         // (d) the payroll lists. Pre-v34: empty (exact).
         const std::uint32_t np = in.get<std::uint32_t>();
@@ -8159,7 +8408,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t k = 0; k < nc; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             if (!in.ok || i >= all.size()) return false;
-            for (std::uint8_t& v : all[i].attitude_crime) v = in.get<std::uint8_t>();
+            for (std::uint8_t& v : first_gangs(all[i].attitude_crime, in.slots)) v = in.get<std::uint8_t>();
         }
         if (!in.ok) return false;
     }
@@ -8236,12 +8485,12 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         const std::uint32_t nhp = in.get<std::uint32_t>();
         if (!in.ok || nhp != w.legacy_hire_pool_n_) return false;
         for (std::uint32_t k = 0; k < 4 * nhp; ++k) (void)in.get<std::uint8_t>();
-        for (std::int32_t& v : w.power_share_) v = in.get<std::int32_t>();
+        for (std::int32_t& v : first_gangs(w.power_share_, in.slots)) v = in.get<std::int32_t>();
         const std::uint32_t norg = in.get<std::uint32_t>();
         if (!in.ok || norg != w.newspaper_orgs_.size()) return false;
         for (NewspaperOrg& org : w.newspaper_orgs_) {
-            for (std::uint8_t& v : org.hostility) v = in.get<std::uint8_t>();
-            for (std::uint8_t& v : org.fear) v = in.get<std::uint8_t>();
+            for (std::uint8_t& v : first_gangs(org.hostility, in.slots)) v = in.get<std::uint8_t>();
+            for (std::uint8_t& v : first_gangs(org.fear, in.slots)) v = in.get<std::uint8_t>();
         }
         if (!in.ok) return false;
     } else {
@@ -8408,7 +8657,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // ---- v41 tail: latches. Pre-v41: 0.
     for (GangDef& gd : w.gangs_) gd.ai_recruit_latch = 0;
     if (version >= 41) {
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             const std::uint8_t v = in.get<std::uint8_t>();
             if (g < w.gangs_.size()) w.gangs_[g].ai_recruit_latch = v;
         }
@@ -8448,12 +8697,14 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 if (!in.ok || i >= all.size()) return false;
                 Entity& e = all[i];
                 e.look_tick = in.get<std::uint8_t>();
-                for (std::uint8_t& c : e.seen_cooldown) c = in.get<std::uint8_t>();
+                for (std::uint8_t& c : first_gangs(e.seen_cooldown, in.slots)) c = in.get<std::uint8_t>();
                 for (std::uint32_t& t : e.threat) {
                     t = in.get<std::uint32_t>();
                     if (t > all.size()) t = 0;
                 }
-                e.threat_count = static_cast<std::uint8_t>(in.get<std::uint8_t>() & 3u);
+                const auto count = in.get<std::uint8_t>();
+                e.threat_count = w.fix_original_bugs() ? std::min<std::uint8_t>(count, 4)
+                    : static_cast<std::uint8_t>(count & 3u);
             }
             if (!in.ok) return false;
         }
@@ -8559,6 +8810,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 for (std::uint32_t& s1 : m.slot) s1 = in.get<std::uint32_t>();
                 m.count = static_cast<std::uint8_t>(in.get<std::uint8_t>() & 3);
                 m.gang_bits = in.get<std::uint8_t>();
+                m.gang_high = in.slots.n > kGangs ? in.get<std::uint8_t>() : std::uint8_t{0};
                 m.pending1 = in.get<std::uint32_t>();
                 m.pending_code = in.get<std::uint8_t>();
             }
@@ -8592,7 +8844,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 if (!in.ok || i >= ne) return false;
                 all[i].territory_gang = tg;
             }
-            for (std::size_t g = 0; g < 4; ++g) {
+            for (std::size_t g = 0; g < slots; ++g) {
                 const std::int32_t a = in.get<std::int32_t>();
                 const std::int32_t b = in.get<std::int32_t>();
                 if (g < w.gangs_.size()) {
@@ -8632,8 +8884,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         gd.week_protection_take = 0;
         gd.week_raid_take = 0;
     }
-    for (auto& row : w.intel_)
-        for (RivalIntel& in2 : row) in2.income_task = 56;
+    for (auto& row : all_gangs(w.intel_))
+        for (RivalIntel& in2 : all_gangs(row)) in2.income_task = 56;
     if (version >= 51) {
         const std::size_t ne = w.entities_.size();
         const std::uint32_t nb = in.get<std::uint32_t>();
@@ -8645,7 +8897,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             if (!in.ok || i >= ne) return false;
             all[i].team_box = box;
         }
-        for (std::size_t g = 0; g < 4; ++g) {
+        for (std::size_t g = 0; g < slots; ++g) {
             const std::int32_t a = in.get<std::int32_t>();
             const std::int32_t b = in.get<std::int32_t>();
             if (g < w.gangs_.size()) {
@@ -8653,8 +8905,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 w.gangs_[g].week_raid_take = b;
             }
         }
-        for (std::size_t g = 0; g < 4; ++g)
-            for (std::size_t r = 0; r < 4; ++r) {
+        for (std::size_t g = 0; g < slots; ++g)
+            for (std::size_t r = 0; r < slots; ++r) {
                 const std::int32_t t = in.get<std::int32_t>();
                 if (!in.ok || t < 54 || t > 57) return false;
                 w.intel_[g][r].income_task = t;
@@ -8950,7 +9202,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             }
         }
         // The task trees.
-        for (GangStrategy& st : w.strategies_) {
+        for (GangStrategy& st : first_gangs(w.strategies_, in.slots)) {
             st.serial_ctr = in.get<std::uint32_t>();
             for (std::uint8_t& f : st.active) f = in.get<std::uint8_t>();
             const bool has_root = in.get<std::uint8_t>() != 0;
@@ -9027,13 +9279,13 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             const std::uint8_t wm = in.get<std::uint8_t>();
             const std::uint8_t jm = in.get<std::uint8_t>();
             const std::int8_t dg = in.get<std::int8_t>();
-            if (!in.ok || i >= pall.size() || wm > 4 || jm > 4 || dg < -1 || dg > 3) return false;
+            if (!in.ok || i >= pall.size() || wm > slots.n || jm > slots.n || dg < -1 || dg >= slots) return false;
             pall[i].case_witness_mark = wm;
             (void)jm;   // The juror mark lives on the keeper's cell (v281 tail)
             pall[i].deserted_gang = dg;
         }
         const std::uint32_t nseen = in.get<std::uint32_t>();
-        if (!in.ok || nseen > 4096u) return false;
+        if (!in.ok || nseen > in.left() / 12) return false;   // no bound but the file: the week's list has none
         for (std::uint32_t k = 0; k < nseen; ++k) {
             SeenRival r;
             r.looker_index1 = in.get<std::uint32_t>();
@@ -9280,7 +9532,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         const std::int64_t vassets = in.get<std::int64_t>();
         const std::int32_t vweeks = in.get<std::int32_t>();
         const std::int32_t vstart = in.get<std::int32_t>();
-        if (!in.ok || vtype > 3) return false;
+        // A custom game has one goal more: none.
+        if (!in.ok || vtype > (w.custom_game() ? 4 : 3)) return false;
         w.victory_.type = vtype;
         w.victory_.target_blocks = vblocks;
         w.victory_.target_assets = vassets;
@@ -9291,7 +9544,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         v62_news.race = in.get<std::uint8_t>() != 0;
         v62_news.camp = in.get<std::uint8_t>();
         v62_news.mayor_person = in.get<std::uint32_t>();
-        if (!in.ok || v62_news.mayor < -1 || v62_news.mayor > 3 || v62_news.camp > 15 ||
+        if (!in.ok || v62_news.mayor < -1 || v62_news.mayor >= slots || v62_news.camp > slots.mask() ||
             v62_news.mayor_person > w.entities_.all().size())
             return false;
         // Block +0x6E: the churn's last business count per block.
@@ -9304,18 +9557,18 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // ---- v63 tail: the police chief. Pre-v63: the rebuild's seed.
     if (version >= 63) {
         PoliceChief c;
-        for (std::uint8_t& v : c.a) v = in.get<std::uint8_t>();
-        for (std::uint8_t& v : c.b) v = in.get<std::uint8_t>();
-        for (std::uint8_t& v : c.c) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.a, in.slots)) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.b, in.slots)) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.c, in.slots)) v = in.get<std::uint8_t>();
         c.bribed = in.get<std::uint8_t>();
-        if (!in.ok || c.bribed > 15) return false;
+        if (!in.ok || c.bribed > slots.mask()) return false;
         w.chief_ = c;
     }
     // ---- v64 tail: gang +0x27C. Pre-v64: empty lists.
-    for (auto& l : w.recruit_lists_) l.clear();
+    for (auto& l : all_gangs(w.recruit_lists_)) l.clear();
     if (version >= 64) {
         const std::size_t n_ent = w.entities_.all().size();
-        for (auto& l : w.recruit_lists_) {
+        for (auto& l : first_gangs(w.recruit_lists_, in.slots)) {
             const std::uint32_t n = in.get<std::uint32_t>();
             if (!in.ok || n > n_ent) return false;
             for (std::uint32_t k = 0; k < n; ++k) {
@@ -9366,7 +9619,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             if (!from_l6 && !minted) continue;
             const auto i1 = static_cast<std::uint32_t>(i + 1);
             bool listed = false;
-            for (const auto& l : w.recruit_lists_)
+            for (const auto& l : first_gangs(w.recruit_lists_, in.slots))
                 if (std::find(l.begin(), l.end(), i1) != l.end()) listed = true;
             if (!listed) w.reserve_list_.push_back(i1);
         }
@@ -9546,7 +9799,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t k = 0; k < np; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             const std::uint8_t m = in.get<std::uint8_t>();
-            if (!in.ok || i >= pall.size() || m > 0xF) return false;
+            if (!in.ok || i >= pall.size() || m > slots.mask()) return false;
             pall[i].tip_marks = m;
         }
         CityGrid* g = w.grid_ ? &*w.grid_ : nullptr;
@@ -9555,7 +9808,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t k = 0; k < nc; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             const std::uint8_t m = in.get<std::uint8_t>();
-            if (!in.ok || i >= g->cells().size() || m > 0xF) return false;
+            if (!in.ok || i >= g->cells().size() || m > slots.mask()) return false;
             g->cells_mutable()[i].occ_tip_marks = m;
         }
     }
@@ -9731,7 +9984,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         if (!in.ok || (nn > 0 && (!g || nn > g->cells().size()))) return false;
         for (std::uint32_t k = 0; k < nn; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
-            const std::uint16_t v = in.get<std::uint16_t>();
+            std::uint32_t v = in.get<std::uint16_t>();
+            if (slots.n > kGangs) v |= static_cast<std::uint32_t>(in.get<std::uint16_t>()) << 16;
             if (!in.ok || i >= g->cells().size()) return false;
             g->cells_mutable()[i].gang_nibbles = v;
         }
@@ -9996,7 +10250,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // ---- v115 tail: the gangs' +0x834 week counters. v118: not saved -
     // the reader skips them for 115..117 and every load leaves all four at 0 (0x657D90 builds
     // each gang fresh through 0x6CAB20, whose ctor zeroes +0x834 @0x6CB1A8).
-    for (int g = 0; g < 4; ++g) {
+    for (int g = 0; g < slots; ++g) {
         if (version >= 115 && version < 118) (void)in.get<std::int32_t>();
         w.justice_.set_gang_crimes_week(g, 0);
     }
@@ -10054,11 +10308,11 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // ---- v120 tail (L09): the F.B.I. head. Pre-v120: the rebuild's seed.
     if (version >= 120) {
         PoliceChief c;
-        for (std::uint8_t& v : c.a) v = in.get<std::uint8_t>();
-        for (std::uint8_t& v : c.b) v = in.get<std::uint8_t>();
-        for (std::uint8_t& v : c.c) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.a, in.slots)) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.b, in.slots)) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(c.c, in.slots)) v = in.get<std::uint8_t>();
         c.bribed = in.get<std::uint8_t>();
-        if (!in.ok || c.bribed > 15) return false;
+        if (!in.ok || c.bribed > slots.mask()) return false;
         w.fbi_head_ = c;
     }
     // ---- v121 tail (L01): the churned cells' civic_kind. Pre-v121: kept as the scenario
@@ -10087,6 +10341,10 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             }
             const std::uint32_t nl = in.get<std::uint32_t>();
             if (!in.ok) return false;
+            // The file's list is the whole list. The fresh scene has marks of its own, and a
+            // cell the played game had since taken off a list came back on it with every load.
+            if (w.grid_)
+                for (Cell& c : w.grid_->cells_mutable()) c.list_host = c.list_pass = -1;
             for (std::uint32_t k = 0; k < nl; ++k) {
                 const std::uint32_t ix = in.get<std::uint32_t>();
                 const std::int8_t host = in.get<std::int8_t>();
@@ -10097,7 +10355,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 c.list_pass = pass;
             }
         } else {
-            for (std::size_t g = 0; g < 4 && g < w.gangs_.size(); ++g) {
+            for (std::size_t g = 0; g < slots && g < w.gangs_.size(); ++g) {
                 const std::uint32_t a1 = w.gangs_[g].accountant_index1;
                 if (w.politics_.tax_evading[g] && w.specialist_live(g, a1)) pe[a1 - 1].evade_tax = true;
             }
@@ -10125,17 +10383,17 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t k = 0; k < nb; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             const std::uint8_t m = in.get<std::uint8_t>();
-            if (!in.ok || i >= pall.size() || m > 15) return false;
+            if (!in.ok || i >= pall.size() || m > slots.mask()) return false;
             pall[i].bribed_mask = m;
         }
-        for (std::uint8_t& v : w.mayor_.crime) v = in.get<std::uint8_t>();
+        for (std::uint8_t& v : first_gangs(w.mayor_.crime, in.slots)) v = in.get<std::uint8_t>();
         w.mayor_.tip_marks = in.get<std::uint8_t>();
         w.chief_.tip_marks = in.get<std::uint8_t>();
         if (!in.ok) return false;
     } else {
         w.mayor_.tip_marks = 0;
         w.chief_.tip_marks = 0;
-        for (std::size_t g = 0; g < 4; ++g)
+        for (std::size_t g = 0; g < slots; ++g)
             w.mayor_.crime[g] =
                 (!w.synth_rail_fleet_ && w.extras_.mayor_person)
                     ? w.extras_.mayor_person->crime[g]
@@ -10175,14 +10433,14 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // The keepers' +0x20 channel.
         if (w.grid_) {
             for (Cell& c : w.grid_->cells_mutable())
-                for (std::uint8_t& v : c.occ_crime) v = 0;
+                for (std::uint8_t& v : first_gangs(c.occ_crime, in.slots)) v = 0;
             const std::uint32_t nc = in.get<std::uint32_t>();
             if (!in.ok || nc > w.grid_->cells().size()) return false;
             for (std::uint32_t k = 0; k < nc; ++k) {
                 const std::uint32_t i = in.get<std::uint32_t>();
                 if (!in.ok || i >= w.grid_->cells().size()) return false;
                 Cell& c = w.grid_->cells_mutable()[i];
-                for (std::uint8_t& v : c.occ_crime) v = in.get<std::uint8_t>();
+                for (std::uint8_t& v : first_gangs(c.occ_crime, in.slots)) v = in.get<std::uint8_t>();
             }
         }
         if (!in.ok) return false;
@@ -10193,7 +10451,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (Cell& c : w.grid_->cells_mutable()) {
             if (!c.is_business() || c.master_col != 0xFFFF || c.master_row != 0xFFFF) continue;
             if (!keeper_is_class15(c)) continue;
-            for (int g = 0; g < 4; ++g)
+            for (int g = 0; g < slots; ++g)
                 c.occ_crime[static_cast<std::size_t>(g)] = w.keeper_crime_baseline(
                     c, g, c.fine_col / 5u, c.fine_row / 5u);
         }
@@ -10232,7 +10490,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                     static_cast<std::uint8_t>(cf[k] & 1u);
     }
     // ---- v139 tail (L22), the +0x29C demote grudge lists. Pre-v139: empty.
-    for (auto& lst : w.demote_grudge_) {
+    for (auto& lst : first_gangs(w.demote_grudge_, in.slots)) {
         lst.clear();
         if (version >= 139) {
             const std::uint32_t n = in.get<std::uint32_t>();
@@ -10291,7 +10549,8 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         if (!in.ok || (nt > 0 && (!g || nt > g->cells().size()))) return false;
         for (std::uint32_t k = 0; k < nt; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
-            const std::uint8_t v = in.get<std::uint8_t>();
+            std::uint16_t v = in.get<std::uint8_t>();
+            if (slots.n > kGangs) v = static_cast<std::uint16_t>(v | in.get<std::uint8_t>() << 8);
             if (!in.ok || i >= g->cells().size()) return false;
             g->cells_mutable()[i].gang_tiers = v;
         }
@@ -10317,7 +10576,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     // ---- v166 tail (L46). Pre-v166: 0.
     w.gang_elim_cmd1_.fill(0);
     if (version >= 166) {
-        for (int g = 0; g < 4; ++g) w.gang_elim_cmd1_[g] = in.get<std::uint32_t>();
+        for (int g = 0; g < slots; ++g) w.gang_elim_cmd1_[g] = in.get<std::uint32_t>();
         if (!in.ok) return false;
     }
     // ---- v167 tail (L30): each newspaper org's own +0x44 byte.
@@ -10385,6 +10644,11 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         auto& all = w.entities_.all_mutable();
         const std::uint32_t nl = in.get<std::uint32_t>();
         if (!in.ok || nl > all.size()) return false;
+        // The file lists every link there is; one the base city holds is not kept.
+        for (Entity& e : all) {
+            e.squad_index1 = 0;
+            e.detached = false;
+        }
         for (std::uint32_t k = 0; k < nl; ++k) {
             const std::uint32_t i = in.get<std::uint32_t>();
             const std::uint32_t sq = in.get<std::uint32_t>();
@@ -10552,7 +10816,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     }
     // ---- v208 tail (lane GAPBOOK): the accepted targeted Recruits. Pre-v208: empty (a book the
     // save did not keep; the next rollover's walk finds nothing for them).
-    for (auto& book : w.recruit_wage_reports_) book.clear();
+    for (auto& book : all_gangs(w.recruit_wage_reports_)) book.clear();
     if (version >= 208) {
         const std::uint32_t np208 = in.get<std::uint32_t>();
         if (!in.ok || !w.grid_ || np208 > w.grid_->cells().size()) return false;
@@ -10568,7 +10832,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             c208.premises->produced_total = tot208;
             c208.premises->dispatched = d208;
         }
-        for (auto& book : w.recruit_wage_reports_) {
+        for (auto& book : first_gangs(w.recruit_wage_reports_, in.slots)) {
             const std::uint32_t n208 = in.get<std::uint32_t>();
             if (!in.ok || n208 > w.entities_.size()) return false;
             for (std::uint32_t k = 0; k < n208; ++k) book.push_back(in.get<std::uint32_t>());
@@ -10648,16 +10912,16 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         const std::size_t have_l = w.econ_state_ ? w.econ_state_->records.size() : 0;
         if (!in.ok || nl != have_l) return false;
         for (std::uint32_t k = 0; k < nl; ++k)
-            for (std::uint16_t& v : w.econ_state_->records[k].racket_per_gang)
+            for (std::uint16_t& v : first_gangs(w.econ_state_->records[k].racket_per_gang, in.slots))
                 v = in.get<std::uint16_t>();
         const std::uint32_t ni = in.get<std::uint32_t>();
         const std::size_t have_i = w.econ_state_ ? w.econ_state_->illegal_records.size() : 0;
         if (!in.ok || ni != have_i) return false;
         for (std::uint32_t k = 0; k < ni; ++k)
-            for (std::uint16_t& v : w.econ_state_->illegal_records[k].racket_per_gang)
+            for (std::uint16_t& v : first_gangs(w.econ_state_->illegal_records[k].racket_per_gang, in.slots))
                 v = in.get<std::uint16_t>();
-        for (std::int32_t& v : w.census_racket_total_) v = in.get<std::int32_t>();
-        for (std::int32_t& v : w.census_run_total_) v = in.get<std::int32_t>();
+        for (std::int32_t& v : first_gangs(w.census_racket_total_, in.slots)) v = in.get<std::int32_t>();
+        for (std::int32_t& v : first_gangs(w.census_run_total_, in.slots)) v = in.get<std::int32_t>();
         if (!in.ok) return false;
     } else {
         w.run_racket_census();
@@ -10671,14 +10935,14 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             if (!in.ok || n216 > all216.size()) return false;
             for (std::uint32_t k = 0; k < n216; ++k) {
                 const std::uint32_t idx = in.get<std::uint32_t>();
-                std::array<std::uint32_t, 4> words{};
-                for (std::uint32_t& v : words) v = in.get<std::uint32_t>();
+                PerGang<std::uint32_t> words{};
+                for (std::uint32_t& v : first_gangs(words, slots)) v = in.get<std::uint32_t>();
                 if (!in.ok || idx >= all216.size()) return false;
                 all216[idx].caseload = words;
             }
         } else {
             for (const CrimeEvent& c : w.justice_.crimes()) {
-                if (c.gang < 0 || c.gang >= 4) continue;
+                if (c.gang < 0 || c.gang >= slots) continue;
                 for (const std::uint32_t o1 : {c.judge_index1, c.attorney_index1})
                     if (o1 != 0 && o1 <= all216.size())
                         ++all216[o1 - 1].caseload[static_cast<std::size_t>(c.gang)];
@@ -10707,7 +10971,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             }
             return true;
         };
-        for (GangLists& gl : w.gang_lists_) {
+        for (GangLists& gl : first_gangs(w.gang_lists_, in.slots)) {
             if (!get_list(gl.lt_fc, nent, true) || !get_list(gl.lt_11c, nent, true) ||
                 !get_list(gl.pool, nent, true) || !get_list(gl.parked, nent, true) ||
                 !get_list(gl.posted, nent, true))
@@ -10848,7 +11112,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         const std::uint32_t norg = in.get<std::uint32_t>();
         if (!in.ok || norg != w.newspaper_orgs_.size()) return false;
         for (NewspaperOrg& org : w.newspaper_orgs_) {
-            for (std::uint8_t& b : org.crime) b = in.get<std::uint8_t>();
+            for (std::uint8_t& b : first_gangs(org.crime, in.slots)) b = in.get<std::uint8_t>();
             org.bribed = in.get<std::uint8_t>();
             org.tip_marks = in.get<std::uint8_t>();
             if (!in.ok) return false;
@@ -11503,7 +11767,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
             for (Cell& c : kc)
                 if (c.type == 7 && w.grid_->charity_subkind(c.fine_col, c.fine_row) == 0) {
                     c.occupied = 0;
-                    for (int g = 0; g < 4; ++g) {
+                    for (int g = 0; g < slots; ++g) {
                         c.occ_hostility[g] = 128;
                         c.occ_fear[g] = 128;
                         c.occ_crime[g] = 0;
@@ -11517,16 +11781,16 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t q = 0; q < n; ++q) {
             const std::uint32_t idx = in.get<std::uint32_t>();
             const std::uint8_t occ = in.get<std::uint8_t>();
-            std::uint8_t hs[4], fs[4], cs[4];
-            for (int g = 0; g < 4; ++g) hs[g] = in.get<std::uint8_t>();
-            for (int g = 0; g < 4; ++g) fs[g] = in.get<std::uint8_t>();
-            for (int g = 0; g < 4; ++g) cs[g] = in.get<std::uint8_t>();
+            std::uint8_t hs[kMaxGangs], fs[kMaxGangs], cs[kMaxGangs];
+            for (int g = 0; g < slots; ++g) hs[g] = in.get<std::uint8_t>();
+            for (int g = 0; g < slots; ++g) fs[g] = in.get<std::uint8_t>();
+            for (int g = 0; g < slots; ++g) cs[g] = in.get<std::uint8_t>();
             const std::uint8_t tip = in.get<std::uint8_t>();
             const std::uint8_t bribed = in.get<std::uint8_t>();
             if (!in.ok || !w.grid_ || idx >= w.grid_->cells().size()) return false;
             Cell& c = w.grid_->cells_mutable()[idx];
             c.occupied = occ;
-            for (int g = 0; g < 4; ++g) {
+            for (int g = 0; g < slots; ++g) {
                 c.occ_hostility[g] = hs[g];
                 c.occ_fear[g] = fs[g];
                 c.occ_crime[g] = cs[g];
@@ -11582,7 +11846,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::uint32_t q = 0; q < n; ++q) {
             const std::uint32_t idx = in.get<std::uint32_t>();
             const std::uint8_t m = in.get<std::uint8_t>();
-            if (!in.ok || idx >= w.grid_->cells().size() || m > 4) return false;
+            if (!in.ok || idx >= w.grid_->cells().size() || m > slots.n) return false;
             w.grid_->cells_mutable()[idx].occ_juror_mark = m;
         }
     } else if (w.grid_) {
@@ -11708,7 +11972,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         if (version >= 288) {
             pol.mayor_flags = in.get<std::uint8_t>();
             const std::uint32_t n = in.get<std::uint32_t>();
-            if (!in.ok || (pol.mayor_flags & 0xf0) || n > all.size()) return false;
+            if (!in.ok || (pol.mayor_flags & ~slots.mask()) != 0 || n > all.size()) return false;
             for (std::uint32_t q = 0; q < n; ++q) {
                 const std::uint32_t i = in.get<std::uint32_t>();
                 if (!in.ok || i >= all.size() || all[i].raw_tag != 21 || all[i].retired_judge)
@@ -12020,6 +12284,131 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     } else {
         for (auto& r : w.orders_.bouts_) r.set_step_direction();
     }
+    // ---- v303 tail: the seats. Pre-v303: the scene's own human, one player.
+    std::vector<std::int32_t> v303_counts;
+    if (version >= 303) {
+        const auto mask = in.get<std::uint8_t>();
+        if (!in.ok || mask > slots.mask()) return false;
+        const std::size_t was = w.seat_slot(-1);
+        for (std::size_t g = 0; g < slots; ++g) {
+            if (g >= w.gangs_.size()) {
+                if (mask & (1u << g)) return false;
+                continue;
+            }
+            w.gangs_[g].human = (mask & (1u << g)) != 0;
+        }
+        for (GangDef& g : w.gangs_)
+            for (std::uint8_t& st : first_gangs(g.pending_stance, in.slots)) st = in.get<std::uint8_t>();
+        w.police_scene_built_ = in.get<std::uint8_t>() != 0;
+        if (!in.ok) return false;
+        // Four players leave no rival whose task tree would tell World::advance that the opening week has
+        // been planned. The scene is built right before that plan, so it tells here.
+        if (w.multiplayer()) w.opening_plan_checked_ = w.police_scene_built_;
+        if (w.grid_)
+            for (Cell& c : w.grid_->cells_mutable()) {
+                for (int g = 0; g < slots; ++g) c.occ_hostility[g] = c.occ_fear[g] = 128;
+                c.occupied = c.closed_weeks = 0;
+                c.list_pass = -1;
+            }
+        const auto kept = in.get<std::uint32_t>();
+        if (!in.ok || kept > (w.grid_ ? w.grid_->cells().size() : 0u)) return false;
+        for (std::uint32_t k = 0; k < kept; ++k) {
+            const auto ix = in.get<std::uint32_t>();
+            if (!in.ok || ix >= w.grid_->cells().size()) return false;
+            Cell& c = w.grid_->cells_mutable()[ix];
+            for (int g = 0; g < slots; ++g) c.occ_hostility[g] = in.get<std::uint8_t>();
+            for (int g = 0; g < slots; ++g) c.occ_fear[g] = in.get<std::uint8_t>();
+            c.occupied = in.get<std::uint8_t>();
+            c.closed_weeks = in.get<std::uint8_t>();
+            c.list_pass = in.get<std::int8_t>();
+        }
+        const auto ill = in.get<std::uint32_t>();
+        if (!in.ok || ill != (w.econ_state_ ? w.econ_state_->illegal_records.size() : 0u)) return false;
+        for (std::uint32_t k = 0; k < ill; ++k)
+            for (std::uint16_t& n : first_gangs(w.econ_state_->illegal_records[k].owned_per_gang, in.slots))
+                n = in.get<std::uint16_t>();
+        if (!in.ok) return false;
+        // The one-player fields above landed on the scene's own human: follow him.
+        if (const std::size_t seat = w.seat_slot(-1); seat != was) {
+            std::swap(w.straight_weeks_[seat], w.straight_weeks_[was]);
+            std::swap(w.boss_convicted_[seat], w.boss_convicted_[was]);
+            std::swap(w.boss_chair_[seat], w.boss_chair_[was]);
+            std::swap(w.lost_election_[seat], w.lost_election_[was]);
+        }
+        if (w.multiplayer()) {
+            for (int g = 0; g < slots; ++g) w.justice_.set_gang_crimes_week(g, in.get<std::int32_t>());
+            if (!w.get_mail([&](std::uint32_t& x) { x = in.get<std::uint32_t>(); return in.ok; }))
+                return false;
+            for (std::size_t g = 0; g < slots; ++g) {
+                w.straight_weeks_[g] = in.get<std::int32_t>();
+                const auto flags = in.get<std::uint8_t>();
+                const auto result = in.get<std::uint8_t>();
+                if (!in.ok || flags > 7 || result > static_cast<std::uint8_t>(Outcome::LoseGaveUp))
+                    return false;
+                w.boss_convicted_[g] = (flags & 1) != 0;
+                w.boss_chair_[g] = (flags & 2) != 0;
+                w.lost_election_[g] = (flags & 4) != 0;
+                w.seat_outcome_[g] = static_cast<Outcome>(result);
+            }
+            auto& dead = w.orders_.dead_log_;
+            if (in.get<std::uint32_t>() != dead.size() || !in.ok) return false;
+            for (DeadLogNode& n : dead) n.hidden = in.get<std::uint8_t>();
+            for (World::SeatPaper& p : first_gangs(w.seat_paper_, in.slots))
+                for (auto* lines : {&p.law, &p.crime, &p.death}) {
+                    const auto n = in.get<std::uint32_t>();
+                    if (!in.ok || n > 100000u) return false;
+                    lines->clear();
+                    for (std::uint32_t k = 0; k < n; ++k) {
+                        const auto len = in.get<std::uint32_t>();
+                        if (!in.ok || len > 65535u) return false;
+                        std::string line(len, '\0');
+                        in.raw(line.data(), len);
+                        if (!in.ok) return false;
+                        lines->push_back(std::move(line));
+                    }
+                }
+            const auto n = in.get<std::uint32_t>();
+            if (!in.ok || n != w.spies_.spies().size()) return false;
+            v303_counts.resize(n * slots.size() * (slots.size() + 1));
+            for (std::int32_t& c : v303_counts) c = in.get<std::int32_t>();
+            if (!in.ok) return false;
+        }
+    } else {
+        // Every player write sets both rows, and a Begin makes them equal. Only before the first
+        // Begin can they differ, and there an untouched entry keeps the scene's pending byte.
+        const bool begun = w.week_ > 0 || !w.planning();
+        // The first Begin builds the police scene (an import comes with its own).
+        if (!begun && !w.imported_play()) w.police_scene_built_ = false;
+        for (std::size_t g = 0; g < w.gangs_.size(); ++g) {
+            GangDef& gd = w.gangs_[g];
+            if (!gd.human) continue;
+            for (std::size_t i = 0; i < slots; ++i)
+                if (begun || gd.stance[i] != authored_stance[g][i]) gd.pending_stance[i] = gd.stance[i];
+        }
+    }
+    // ---- v304 tail. Pre-v304: the scene's own values, and the v13 block's zeros.
+    if (version >= 304) {
+        for (Entity& e : w.entities_.all_mutable()) {
+            const auto what = in.get<std::uint8_t>();
+            if (!in.ok || what > 3) return false;
+            if (what == 1 || what == 2) e.gender = in.get<std::uint8_t>();
+            if (what == 2) for (std::uint8_t& v : e.police_stats) v = in.get<std::uint8_t>();
+            if (what == 3) e.ctor_gap54 = in.get<std::uint8_t>();
+        }
+        if (!in.ok) return false;
+    }
+    // ---- v306 tail: the goal marks, set once the slots are committed.
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> v306_marks;
+    if (version >= 306) {
+        const auto n = in.get<std::uint32_t>();
+        if (!in.ok || n > v13_slots.size()) return false;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            const auto idx = in.get<std::uint32_t>();
+            const auto bits = in.get<std::uint8_t>();
+            if (!in.ok || idx >= w.entities_.size() || bits == 0) return false;
+            v306_marks.emplace_back(idx, bits);
+        }
+    }
     // A gang command has one +0x7C, the gang's word; an earlier file's personal word on
     // the designated boss has no retail counterpart (no GOCS bump).
     for (std::size_t g = 0; g < w.gang_boss_index1_.size(); ++g) {
@@ -12179,7 +12568,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                     const auto& man = all[m];
                     const auto car = man.vehicle_index1;
                     if (!man.aboard || trip[m] != SIZE_MAX || man.kind != EntityKind::Person ||
-                        man.gang < 0 || man.gang >= 4 || !car || car > all.size()) continue;
+                        man.gang < 0 || man.gang >= slots || !car || car > all.size()) continue;
                     const auto driver = all[car - 1].driver_index1;
                     if (!driver || driver > all.size() || trip[driver - 1] == SIZE_MAX) continue;
                     const auto& head = v13_journeys[trip[driver - 1]];
@@ -12205,6 +12594,10 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         for (std::size_t k = 0; k < w.movement_.states_.size(); ++k)
             w.movement_.agent_of_[w.movement_.states_[k].entity_index] =
                 static_cast<std::int32_t>(k);
+        // The press men roll on their own stream, as bind() marks them. Unmarked, one of them
+        // took a draw of the shared stream on the first tick after a load, and the city parted there.
+        for (MovementSystem::State& s : w.movement_.states_)
+            s.private_stream = w.entities_.all()[s.entity_index].source_section == 0xF9;
         // The fighters of the v60 tail are pinned on the states just committed
         // (the pin is not saved; pinned while the tail was read, it landed on
         // the states this replaces).
@@ -12322,6 +12715,18 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
         // The order book: saved slots (queues + executor scratch) replace
         // the bind's empty ones; index handles stay valid because the store
         // round-trips positionally (validated against ent_n above).
+        // Through v301 area Recruit phase 3 was the post-sweep wait.
+        // Migrate suspended orders too, after reading all the sparse areas.
+        if (version < 302) {
+            const auto migrate = [](Order& o) {
+                if (o.kind == OrderKind::Recruit && o.phase() == 3 && !o.area.empty() &&
+                    o.target_index1 == 0 && o.target_id == 0) o.set_phase(4);
+            };
+            for (auto& slot : v13_slots) {
+                if (auto* o = slot.q.current_mutable()) migrate(*o);
+                for (auto& o : slot.q.pending_mutable()) migrate(o);
+            }
+        }
         w.orders_.slots_ = std::move(v13_slots);
         w.orders_.slot_of_.assign(store_n, -1);
         for (std::size_t k = 0; k < w.orders_.slots_.size(); ++k) {
@@ -12329,6 +12734,12 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 static_cast<std::int32_t>(k);
             w.orders_.slots_[k].goal_gen = w.orders_.slots_[k].q.generation();   // v278
         }
+        // A person who joined after the last extend() (a body dropped at the rollover) has no
+        // slot in the file and takes one at the next extend(). That walk starts at the table's end, so
+        // the table stops after the last man with a slot, as it did in the game that was saved.
+        std::size_t seen = store_n;
+        while (seen > 0 && w.orders_.slot_of_[seen - 1] < 0) --seen;
+        w.orders_.slot_of_.resize(seen);
         // The two generation watches are anchored on the queues
         // just committed, as bind() anchors them on its own. A queue's
         // generation is not saved (the staged queues above were rebuilt by
@@ -12361,6 +12772,21 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 sl.chase_gave_up = true;
                 sl.chase_gave_up_gen = gen;
             }
+        }
+        // v306: a shoot goal is begun only where the file says so; the next look at any other starts it.
+        if (version >= 306)
+            for (auto& sl : w.orders_.slots_) sl.goal_gen = sl.q.generation() - 1;
+        for (const auto& [idx, bits] : v306_marks) {
+            if (idx >= w.orders_.slot_of_.size() || w.orders_.slot_of_[idx] < 0) continue;
+            auto& sl = w.orders_.slots_[static_cast<std::size_t>(w.orders_.slot_of_[idx])];
+            const std::uint32_t gen = sl.q.generation();
+            if (bits & 1) sl.goal_gen = gen;
+            sl.goal_fresh = (bits & 2) != 0;
+            sl.holster_complete = (bits & 4) != 0;
+            if (bits & 8) { sl.throw_on = true; sl.throw_gen = gen; }
+            sl.restop_gap = (bits & 16) != 0;
+            if (bits & (32 | 64)) { sl.flee_gen_set = true; sl.flee_gen = bits & 32 ? gen : gen - 1; }
+            if (bits & 128) { sl.shoot_pinned = true; w.movement_.set_pinned(idx, true); }
         }
         w.orders_.abductions_ = std::move(v13_abductions);
         // Live crew meetings.
@@ -12497,6 +12923,12 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
     w.entities_.restore_chains(v161_counter, std::move(v161_stamps));
     // The session start's book build refills the snitches' transient info counts (not saved).
     w.snitch_fill_all();
+    if (!v303_counts.empty()) {   // a multiplayer image keeps the week's own counts: every peer agrees
+        std::size_t k = 0;
+        for (SpyPatrol::Spy& spy : w.spies_.spies_mutable())
+            for (auto& row : first_gangs(spy.count, in.slots))
+                for (std::size_t t = 0; t <= slots.size(); ++t) row[t] = v303_counts[k++];
+    }
     if (version >= 184) w.person_id_counter_ = v184_counter;
     else {
         w.seed_person_id_counter();   // Pre-v184, one past the largest authored id
@@ -12679,8 +13111,8 @@ bool peek_generation_identity(const std::string& path, SaveGenIdentity* out) {
     const std::uint8_t llen = in.get<std::uint8_t>();
     std::string leader(llen, '\0');
     in.raw(leader.data(), llen);
-    std::array<std::uint8_t, 4> garage{};
-    for (auto& g : garage) g = in.get<std::uint8_t>();
+    PerGang<std::uint8_t> garage{};
+    for (int g = 0; g < kGangs; ++g) garage[static_cast<std::size_t>(g)] = in.get<std::uint8_t>();
     if (!in.ok) return false;
     if (out) {
         out->present = true;
@@ -12742,9 +13174,16 @@ bool peek_generation_identity(const std::string& path, SaveGenIdentity* out) {
             if (generator == 0 || generator >= (version >= 301 ? 301 : 299)) return false;
             if (out) out->generator_stamp = generator;
         }
+        if (version >= 305 && (staged & 32)) {
+            auto custom = get_custom_game(in);
+            if (!custom || !get_more_garages(in, garage)) return false;
+            if (out) out->custom = std::move(custom);
+            if (out) out->garages = garage;
+        }
         if (!in.ok) return false;
         if (out) {
             out->has_garage_rule = true;
+            out->fix_original_bugs = version >= 302 && (staged & 16) != 0;
             out->garage_staged = (staged & 1) != 0;
             out->full_traffic = version >= 300 && (staged & 2) != 0;
         }

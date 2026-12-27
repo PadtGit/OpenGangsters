@@ -53,7 +53,7 @@ void NewsDigestFeed::rebase(const World& w) {
     prev_mayor_ = pol.mayor_gang;
     prev_race_ = pol.race_active;
     prev_camp_ = 0;
-    for (std::size_t g = 0; g < 4; ++g)
+    for (std::size_t g = 0; g < kMaxGangs; ++g)
         if (pol.campaigning[g])
             prev_camp_ |= static_cast<std::uint8_t>(1u << g);
     digest_.mayor_person = pol.mayor_person_index1;
@@ -99,7 +99,7 @@ void NewsDigestFeed::rollover(const World& w) {
     {
         const auto& pol = w.politics();
         std::uint8_t camp_now = 0;
-        for (std::size_t g = 0; g < 4; ++g)
+        for (std::size_t g = 0; g < kMaxGangs; ++g)
             if (pol.campaigning[g])
                 camp_now |= static_cast<std::uint8_t>(1u << g);
         digest_.race_begun = (!prev_race_ && pol.race_active)

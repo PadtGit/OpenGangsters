@@ -106,7 +106,7 @@ WeekStat fu1_frame(std::vector<long long> assets, std::vector<int> blocks,
 // remainder walk from gang 0 (at most four a pass) until the four make 100.
 GOC_TEST(fu1_power_shares_retail_formula) {
     WeekStat a = fu1_frame({5000000, 3000000, 2000000, 0}, {30, 15, 9, 0}, {20, 10, 10, 0});
-    goc::core::stats_power_shares(a);
+    goc::core::stats_power_shares(a, goc::GangSlots{});
     EXPECT_EQ(a.gang_power.size(), std::size_t{4});
     // own 5030 / 3015 / 2013 / 0 of 10058 -> 50 / 29 / 20 / 0, one short: gang 0 +1.
     EXPECT_EQ(a.gang_power[0], 51);
@@ -115,11 +115,11 @@ GOC_TEST(fu1_power_shares_retail_formula) {
     EXPECT_EQ(a.gang_power[3], 0);
     // An empty frame (every gang 0): the walk hands each gang a point until 100.
     WeekStat z = fu1_frame({0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0});
-    goc::core::stats_power_shares(z);
+    goc::core::stats_power_shares(z, goc::GangSlots{});
     for (int g = 0; g < 4; ++g) EXPECT_EQ(z.gang_power[static_cast<std::size_t>(g)], 25);
     // The wealth term caps at 20000 (f0 >= 20,000,000); three short: gangs 0-2 +1.
     WeekStat c = fu1_frame({90000000, 20000000, 0, 0}, {0, 0, 3, 0}, {0, 0, 0, 1});
-    goc::core::stats_power_shares(c);
+    goc::core::stats_power_shares(c, goc::GangSlots{});
     // own 20000 / 20000 / 1 / 1 of 40002 -> 49 / 49 / 0 / 0 (98), then +1 to gangs 0, 1.
     EXPECT_EQ(c.gang_power[0], 50);
     EXPECT_EQ(c.gang_power[1], 50);
@@ -210,7 +210,7 @@ GOC_TEST(fu1_violent_filings_count_on_the_gang_and_save) {
     EXPECT(goc::core::load_world_state(*w2, "Scene1", tmp));
     EXPECT_EQ(w2->justice().gang_crimes_week(h), 0);
     EXPECT_EQ(w2->justice().gang_crimes_week((h + 1) % 4), 0);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // ACB1: v116; merge 51: W51L61 v118, W51L58 v119, W51L09 v120 Merge 52: W51L01 v121, W51L05 v123, W51L11 v125 (v122 / v124 unused).; merge 53: W51L03 v127, W51L15 v130, W51L25 v133, W51L36 v134; merge 54: W51L22 v139, W51L42 v151, W51L54 v156, W51L33 v160, W51L24 v161; merge 55: W51L41 v163, W51L29 v165, W51L46 v166, W51L30 v167, W51L47 v169, W51L51 v175, W51POLICE v181, W51L21B v184, W51L504 v186, W51SNITCH v187, W51L368 v189 (header), W51L28B v190, PR5CHIEF v191, PR4LASTWEEK v192, v193, GENCITYFBI v196, W51L500+GAPTRAFFIC v202; gapcity v204; people2 v215; civilians v224; w51left v233; civilians r3 v234; cards r2 v236; birds v238; gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // ACB1: v116; merge 51: W51L61 v118, W51L58 v119, W51L09 v120 Merge 52: W51L01 v121, W51L05 v123, W51L11 v125 (v122 / v124 unused).; merge 53: W51L03 v127, W51L15 v130, W51L25 v133, W51L36 v134; merge 54: W51L22 v139, W51L42 v151, W51L54 v156, W51L33 v160, W51L24 v161; merge 55: W51L41 v163, W51L29 v165, W51L46 v166, W51L30 v167, W51L47 v169, W51L51 v175, W51POLICE v181, W51L21B v184, W51L504 v186, W51SNITCH v187, W51L368 v189 (header), W51L28B v190, PR5CHIEF v191, PR4LASTWEEK v192, v193, GENCITYFBI v196, W51L500+GAPTRAFFIC v202; gapcity v204; people2 v215; civilians v224; w51left v233; civilians r3 v234; cards r2 v236; birds v238; gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
 }
 
 // 0x4DE430's police arms (@0x4DE983 class 17/18 +16, @0x4DF3EA class 32 +64, x a2/100)

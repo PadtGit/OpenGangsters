@@ -10,6 +10,7 @@
 #include <array>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/economy/economy.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
@@ -125,7 +126,7 @@ void weekly_finance_pass(std::vector<GangDef>& gangs, EntityStore& entities,
                          std::vector<GangLedger>* report_ledgers,
                          int opponents_ai = 0,
                          std::int32_t election_cost_divisor = 4,   // Stanza 2a
-                         const std::array<bool, 4>* hq_returned = nullptr);   // B
+                         const PerGang<bool>* hq_returned = nullptr);   // B
 
 // 0x41E140 (thunk 0x405691) on one ledger delivery item `sc` of gang `g`.
 // True = done with it: released (no truck), good 3, delivered, or a refused (0x10) item now

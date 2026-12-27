@@ -389,13 +389,13 @@ GOC_TEST(w51l25_remade_record_keeps_id_and_takes_ctor_values) {
     EXPECT_EQ(static_cast<int>(all[i].beaten), 0);
     EXPECT_EQ(all[i].held_by1, 0u);
     EXPECT(all[i].order_ended);
-    const std::array<std::uint8_t, 4> hood = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> hood = all[i].attitude_crime;
     for (int k = 0; k < 4; ++k) EXPECT(hood[static_cast<std::size_t>(k)] != 77);
     // Class 28's baseline is 50 where the hood's is Constants[69]; class 31's is 10 (as bytes).
     w->remake_person(i, 28);
-    const std::array<std::uint8_t, 4> head28 = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> head28 = all[i].attitude_crime;
     w->remake_person(i, 31);
-    const std::array<std::uint8_t, 4> lt31 = all[i].attitude_crime;
+    const goc::PerGang<std::uint8_t> lt31 = all[i].attitude_crime;
     for (std::size_t k = 0; k < 4; ++k) {
         EXPECT_EQ(static_cast<int>(static_cast<std::uint8_t>(lt31[k] - head28[k])),
                   static_cast<int>(static_cast<std::uint8_t>(10 - 50)));

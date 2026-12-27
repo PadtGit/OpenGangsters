@@ -11,6 +11,7 @@
 #include "assets/heads/heads.h"
 #include "core/map/city_gen.h"
 #include "game/app.h"
+#include "game/ui/custom_setup.h"
 #include "game/ui/fb_rgba.h"
 #include "game/ui/scaled_blit.h"
 #include "present/views/iso_view.h"
@@ -165,6 +166,17 @@ MenuDumpPage parse_menu_dump_page(const std::string& token) {
         d.page = MenuPage::Briefing;
         d.briefing = 0;
         if (token.size() > 8) d.briefing = std::atoi(token.c_str() + 8);
+    }
+    else if (token.rfind("custom", 0) == 0) {
+        // "custom" / "customN": tab N; "customN:M" from row M on.
+        d.page = MenuPage::CustomGame;
+        d.tab = std::clamp(std::atoi(token.c_str() + 6), 0, ui::CustomSetup::kTabs - 1);
+        if (const std::size_t at = token.find(':'); at != std::string::npos) d.scroll = std::atoi(token.c_str() + at + 1);
+    }
+    else if (token.rfind("bugfixes", 0) == 0) {
+        // "bugfixes" / "bugfixesN": from line N on.
+        d.page = MenuPage::BugFixes;
+        d.scroll = std::atoi(token.c_str() + 8);
     }
     return d;
 }

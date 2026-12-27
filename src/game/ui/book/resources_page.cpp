@@ -335,12 +335,12 @@ void ResourcesPage::layout(const PageSpace& ps, WidgetList& wl) const {
         for (const Pick& pk : kRBmPick) {
             const int kind = kBmKind[pk.id - kResPickId0];
             const bool on = w.res_person_weapons(t1, kind) < W::kResCap;
-            add(pk.id, pk.r, a.mg_spres, on, [this, kind] {
+            add(pk.id, pk.r, a.mg_spres, on, [this, kind, arms = w.arms_percent()] {
                 // 0x530E00: price = word 4769+k, the pick lit, buy mode;
                 // Accept is off while the price beats the gang cash.
                 BookState& s = bx_.st;
                 s.res_kind = kind;
-                s.res_price = W::res_weapon_price(kind);
+                s.res_price = W::res_weapon_price(kind, arms);
                 s.res_buy = true;
                 s.res_sell = false;
                 bx_.cues.play(UiCue::Click);
@@ -349,10 +349,10 @@ void ResourcesPage::layout(const PageSpace& ps, WidgetList& wl) const {
     } else {
         for (int r = 0; r < W::kResVehicleRows; ++r) {
             const bool on = w.res_person_vehicles(t1, r) < W::kResCap;
-            add(kResPickId0 + r, kRVpPick[r], a.mg_spres, on, [this, r] {
+            add(kResPickId0 + r, kRVpPick[r], a.mg_spres, on, [this, r, arms = w.arms_percent()] {
                 BookState& s = bx_.st;
                 s.res_kind = r;
-                s.res_price = W::res_vehicle_price(r);
+                s.res_price = W::res_vehicle_price(r, arms);
                 s.res_buy = true;
                 s.res_sell = false;
                 bx_.cues.play(UiCue::Click);
@@ -714,7 +714,7 @@ int ResourcesPage::drag_source(const PageSpace& ps, float x, float y) const {
             if (sec == kResBlackMarket) {
                 // 0x530EC0: the sell quote = the buy word >> 1.
                 st.res_kind = k;
-                st.res_price = W::res_weapon_price(k) >> 1;
+                st.res_price = W::res_weapon_price(k, w.arms_percent()) >> 1;
                 st.res_sell = true;
                 st.res_buy = false;
             } else if (w.res_weapon_pool(g, k) >= W::kResCap) {
@@ -729,7 +729,7 @@ int ResourcesPage::drag_source(const PageSpace& ps, float x, float y) const {
                 continue;
             if (sec == kResVehiclePurchase) {
                 st.res_kind = r;
-                st.res_price = W::res_vehicle_price(r) >> 1;
+                st.res_price = W::res_vehicle_price(r, w.arms_percent()) >> 1;
                 st.res_sell = true;
                 st.res_buy = false;
             } else if (w.res_vehicle_pool(g, r) >= W::kResCap) {

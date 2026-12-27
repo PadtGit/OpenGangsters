@@ -1379,8 +1379,8 @@ GOC_TEST(violence_ext08_jobcard_options) {
     far_biz->racket_gang = -1;
     near_biz->racket_gang = 2;
     const auto set_claims = [&](const goc::core::Cell& c,
-                                std::array<std::uint8_t, 4> v) {
-        auto* cl = const_cast<std::array<std::uint8_t, 4>*>(
+                                goc::PerGang<std::uint8_t> v) {
+        auto* cl = const_cast<goc::PerGang<std::uint8_t>*>(
             grid.block_claims(c.fine_col / 5u, c.fine_row / 5u));
         if (cl) *cl = v;
     };

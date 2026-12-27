@@ -64,9 +64,9 @@ Entity l11_man(int gang, std::uint8_t tag, int suspicion, std::uint16_t type_ind
     return e;
 }
 
-std::array<GangSpecials, 4> l11_present() {
-    std::array<GangSpecials, 4> sp{};
-    for (auto& s : sp) s.present = true;
+goc::PerGang<GangSpecials> l11_present() {
+    goc::PerGang<GangSpecials> sp{};
+    for (int g = 0; g < 4; ++g) sp[static_cast<std::size_t>(g)].present = true;
     return sp;
 }
 }  // namespace

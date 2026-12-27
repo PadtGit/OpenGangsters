@@ -35,7 +35,7 @@ inline void make_kitchen_keeper_55E8B0(Cell& c, PersonInitCtx& ctx, std::uint64_
     c.occupied = 1;
     c.occ_phase = static_cast<std::uint8_t>(k.look_tick - serial);   // rand(0x1B9) -> +0x44
     c.occ_phase_set = 1;
-    for (std::size_t g = 0; g < 4; ++g) {
+    for (std::size_t g = 0; g < kMaxGangs; ++g) {
         c.occ_hostility[g] = k.attitude_hostility[g];
         c.occ_fear[g] = k.attitude_fear[g];
         c.occ_crime[g] = 0;   // 0x5A1580; the caller seeds the baseline

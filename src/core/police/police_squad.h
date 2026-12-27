@@ -84,7 +84,7 @@ private:
 // his old record is minted and the nodes are re-pointed at it (retail's old record, still named
 // by pointer; 0x75D6E0 / 0x75DA90 keep acting on it). Appends the squad to `list`.
 bool promote_to_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t man_index,
-                           SquadList list);
+                           SquadList list, GangSlots gangs = {});
 
 // D: `man_index` joins the squad of `head_index` (appended to +0x98, +0x88 := head). He leaves
 // the pool.
@@ -100,7 +100,8 @@ std::uint32_t squad_trim_member(EntityStore& ents, PoliceSquads& sq, std::size_t
 // pool tail with +0x88 := 0; each member leaves the squad (+0x88 := 0) to the pool tail. The
 // squad's car / captive / crime links are cleared (0x74AAB0). A payroll node that names the head
 // moves to a detached class-18 clone. Returns false when `head_index` leads no squad.
-bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_index);
+bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_index,
+                       GangSlots gangs = {});
 
 // G (0x7450F0): the head `head_index` died. The first member whose life state is clear of the
 // dying / dead bits (here: alive) becomes the new head: the squad moves to him in place in its
@@ -108,6 +109,6 @@ bool demote_squad_head(EntityStore& ents, PoliceSquads& sq, std::size_t head_ind
 // of C. No live member: the squad leaves its list and the dead head is dropped; returns 0. The
 // new head's entity index + 1 otherwise.
 std::uint32_t squad_head_died(EntityStore& ents, PoliceSquads& sq, std::size_t head_index,
-                              const OrderQueue* orders = nullptr);
+                              const OrderQueue* orders = nullptr, GangSlots gangs = {});
 
 }  // namespace goc::core

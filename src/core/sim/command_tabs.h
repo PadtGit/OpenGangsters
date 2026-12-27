@@ -72,11 +72,11 @@ inline std::vector<std::size_t> command_tabs(const World& w, int g, std::size_t 
         // U13: the sections 6-9 owner list (0x160 records on +0x1BC).
         // Teamsched round 10: a 0x6D5870 record of this week (fc_listed) is a fresh 0x284 on
         // +0xFC whatever authored id he carried before.
-        if (!e.fc_listed && e.source_section == 6 + g &&
+        if (!e.fc_listed && e.source_section == roster_section(g) &&
             std::find(owners.begin(), owners.end(), e.id) != owners.end())
             continue;
         // U17: the second authored list (+0x11C).
-        if (!e.fc_listed && e.source_section == 6 + g &&
+        if (!e.fc_listed && e.source_section == roster_section(g) &&
             std::find(second.begin(), second.end(), e.id) != second.end())
             continue;
         // U17: a meeting host the recode promoted to rank 28 is retail's

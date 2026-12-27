@@ -19,9 +19,7 @@ namespace goc::game {
 // ---- the human gang + the book roster ------------------------------------
 
 int human_gang_idx(const core::World& w) {
-    for (std::size_t g = 0; g < w.gangs().size(); ++g)
-        if (w.gangs()[g].human) return static_cast<int>(g);
-    return -1;
+    return w.local_gang();   // The one seam every page and view reads
 }
 
 std::size_t human_gang_slot(const core::World& w) {
@@ -29,14 +27,19 @@ std::size_t human_gang_slot(const core::World& w) {
     return h < 0 ? 0 : static_cast<std::size_t>(h);
 }
 
+const core::GangDef* local_gang_def(const core::World& w) {
+    const int g = w.local_gang();
+    return g < 0 ? nullptr : &w.gangs()[static_cast<std::size_t>(g)];
+}
+
 int gang_colour_row(const core::World& w, int g) {
-    if (g < 0 || static_cast<std::size_t>(g) >= w.gangs().size()) return g & 3;
-    return w.gangs()[static_cast<std::size_t>(g)].colour_index & 3;
+    if (g < 0 || static_cast<std::size_t>(g) >= w.gangs().size()) return g & (kMaxGangs - 1);
+    return w.gangs()[static_cast<std::size_t>(g)].colour_index & (kMaxGangs - 1);
 }
 
 present::poi::GangRows gang_rows(const core::World& w) {
     present::poi::GangRows rows = present::poi::kIdentityRows;
-    for (int g = 0; g < 4; ++g)
+    for (int g = 0; g < kMaxGangs; ++g)
         rows[static_cast<std::size_t>(g)] = static_cast<std::uint8_t>(gang_colour_row(w, g));
     return rows;
 }
@@ -139,17 +142,23 @@ std::string leader_initial_name(const std::string& first,
 // Successions are AI-only (run_weekly_succession skips me.human), so
 // the designated arm can never freeze a renamed human header.
 
+const data::NamesDat* WorldQueries::names() const { return names_ && w_.names() ? w_.names() : names_; }
+
+const data::EconomicsTable* WorldQueries::econ() const {
+    return econ_ && w_.economics_table() ? w_.economics_table() : econ_;
+}
+
 // T1: retail's getters over the person's own identity bytes (vt+0x70 / +0x74 /
 // 0x461AF0, core::person_name_parts); the id-keyed pick only for a person without them.
 std::string WorldQueries::person_name(const core::Entity& e) const {
-    if (!names_) return {};
-    return core::person_full_name(names_, e);
+    if (!names()) return {};
+    return core::person_full_name(names(), e);
 }
 
 bool WorldQueries::person_triple(const core::Entity& e, std::string& first, std::string& nick,
                                  std::string& sur) const {
     core::PersonName n;
-    if (!core::person_name_parts(names_, e, n) || n.first.empty()) return false;
+    if (!core::person_name_parts(names(), e, n) || n.first.empty()) return false;
     first = n.first;
     nick = n.nick;
     sur = n.sur;
@@ -159,7 +168,7 @@ bool WorldQueries::person_triple(const core::Entity& e, std::string& first, std:
 bool WorldQueries::person_ident(const core::Entity& e, std::string& nick,
                                 std::string& sur) const {
     core::PersonName n;
-    if (!core::person_name_parts(names_, e, n) || n.first.empty()) return false;
+    if (!core::person_name_parts(names(), e, n) || n.first.empty()) return false;
     nick = n.first;   // the forename doubles as the nickname here (whole cell, T1)
     sur = n.sur;
     return true;
@@ -239,15 +248,15 @@ std::string WorldQueries::member_label(
 // Shared by the plan rolodex rows + job-card target readouts (§3.10: the rolodex
 // shows "details of any target").
 std::string WorldQueries::cell_place_name(int fc, int fr) const {
-    if (!econ_ || !w_.grid() || fc < 0 || fr < 0) return {};
+    if (!econ() || !w_.grid() || fc < 0 || fr < 0) return {};
     std::string nm;
-    if (auto ci = make_cell_info(*w_.grid(), *econ_, fc, fr, w_.economy()))
+    if (auto ci = make_cell_info(*w_.grid(), *econ(), fc, fr, w_.economy()))
         nm = ci->kind_name;
     if (nm.empty()) return {};
     const core::Cell* kc = w_.grid()->at(static_cast<std::uint32_t>(fc),
                                          static_cast<std::uint32_t>(fr));
     if (kc) kc = game::resolve_master(*w_.grid(), *kc);
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     if (kc && (kc->is_business() || kc->type == 2 || kc->type == 4) &&
         !kc->known_to(human) &&
         !(human >= 0 &&
@@ -268,11 +277,11 @@ std::string WorldQueries::cell_place_name(int fc, int fr) const {
 // "Unknown". An index off the table (retail reads past it) reads "Unknown".
 std::string WorldQueries::cell_get_name(const core::Cell& m) const {
     const core::Economy* eco = w_.economy();
-    if (!econ_ || !eco) return "Unknown";
+    if (!econ() || !eco) return "Unknown";
     const auto& gs = eco->state().group_starts;
     const auto rec = [&](long k) -> std::string {
-        return k >= 0 && static_cast<std::size_t>(k) < econ_->size()
-                   ? (*econ_)[static_cast<std::size_t>(k)].name
+        return k >= 0 && static_cast<std::size_t>(k) < econ()->size()
+                   ? (*econ())[static_cast<std::size_t>(k)].name
                    : std::string("Unknown");
     };
     switch (m.kind_code) {
@@ -293,7 +302,7 @@ std::string WorldQueries::cell_get_name(const core::Cell& m) const {
 
 // 0x754570: the chip text by GetType of the cell under the pointer.
 std::string WorldQueries::rooftop_chip_text(const core::Cell& m) const {
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     switch (m.kind_code) {
         case 1:   // a block-centre Lot the gang does not know reads "Unknown"
             if (m.fine_col % 5 == 2 && m.fine_row % 5 == 2 && !m.known_to(human))
@@ -372,7 +381,7 @@ std::int32_t WorldQueries::donate_quote_at(int fc, int fr) const {
 
 std::int32_t WorldQueries::bribe_quote_for(std::size_t ent_idx) const {
     const auto& all = w_.entities().all();
-    const int g = human_gang_idx(w_);
+    const int g = viewer();
     if (ent_idx >= all.size() || g < 0) return 0;
     const int q = core::value_score_person(all[ent_idx], static_cast<std::uint32_t>(ent_idx) + 1,
                                            g, &w_.justice(), w_.constants(), &all);
@@ -381,7 +390,7 @@ std::int32_t WorldQueries::bribe_quote_for(std::size_t ent_idx) const {
 
 std::int32_t WorldQueries::bribe_quote_for_place(std::uint8_t place, std::uint8_t org, int fc,
                                                  int fr) const {
-    const int g = human_gang_idx(w_);
+    const int g = viewer();
     if (g < 0 || g > 3) return 0;
     if (place == core::Order::kTargetKeeper) {
         const core::CityGrid* grid = w_.grid();
@@ -487,7 +496,7 @@ std::string WorldQueries::order_status_text(std::size_t ent_idx) const {
             if (o.target_index1 > 0 && o.target_index1 - 1 < all.size()) {
                 core::PersonName n;
                 line += " ";
-                if (core::person_name_parts(names_, all[o.target_index1 - 1], n) &&
+                if (core::person_name_parts(names(), all[o.target_index1 - 1], n) &&
                     !n.first.empty())
                     line += std::string(1, n.first[0]) + "." + n.sur;
             }
@@ -528,7 +537,7 @@ std::string WorldQueries::order_band_text(std::size_t ent_idx) const {
 // charity sub-kind, 8 startGrp6 + the civic kind, 9 startGrp7, 10 startGrp3; 4, 5, other
 // "Unknown".
 std::string WorldQueries::cell_vt248_name(std::uint16_t col, std::uint16_t row) const {
-    if (!w_.grid() || !econ_) return "Unknown";
+    if (!w_.grid() || !econ()) return "Unknown";
     const core::Cell* c = w_.grid()->at(static_cast<std::uint32_t>(col),
                                         static_cast<std::uint32_t>(row));
     if (!c) return "Unknown";
@@ -536,8 +545,8 @@ std::string WorldQueries::cell_vt248_name(std::uint16_t col, std::uint16_t row) 
     if (!m) m = c;
     const data::EconState* es = w_.econ_state();
     const auto rec = [&](long long i) -> std::string {
-        return i >= 0 && i < static_cast<long long>(econ_->size())
-                   ? (*econ_)[static_cast<std::size_t>(i)].name
+        return i >= 0 && i < static_cast<long long>(econ()->size())
+                   ? (*econ())[static_cast<std::size_t>(i)].name
                    : std::string();
     };
     const auto gs = [&](int g) -> long long { return es ? es->group_starts[static_cast<std::size_t>(g)] : -1; };
@@ -560,11 +569,11 @@ std::string WorldQueries::cell_vt248_name(std::uint16_t col, std::uint16_t row) 
 // 0x68E6D0(mode = order +0x48, kind = order +0x49): the Set up type's name.
 std::string WorldQueries::setup_type_name(int mode, int kind) const {
     if (mode == 2) return core::illegal_row_name(kind);
-    if (!econ_) return {};
+    if (!econ()) return {};
     const data::EconState* es = w_.econ_state();
     const auto rec = [&](long long i) -> std::string {
-        return i >= 0 && i < static_cast<long long>(econ_->size())
-                   ? (*econ_)[static_cast<std::size_t>(i)].name
+        return i >= 0 && i < static_cast<long long>(econ()->size())
+                   ? (*econ())[static_cast<std::size_t>(i)].name
                    : std::string();
     };
     const auto gs = [&](int g) -> long long { return es ? es->group_starts[static_cast<std::size_t>(g)] : -1; };
@@ -582,7 +591,7 @@ std::string WorldQueries::setup_type_name(int mode, int kind) const {
 // when valid, else the first free field unit (tags 28/29; the command is on no book list).
 std::size_t WorldQueries::popup_unit(const std::vector<std::size_t>& roster,
                                      int roster_sel) const {
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     if (human < 0) return SIZE_MAX;
     const auto& all = w_.entities().all();
     if (!roster.empty()) {
@@ -608,7 +617,7 @@ std::size_t WorldQueries::popup_unit(const std::vector<std::size_t>& roster,
 // of the human gang (retail verbs re-validate the payload person against
 // the page's live list at drop time).
 bool WorldQueries::live_member(std::size_t ent_idx) const {
-    const int hgi = human_gang_idx(w_);
+    const int hgi = viewer();
     if (hgi < 0) return false;
     const auto& all = w_.entities().all();
     return ent_idx < all.size() && all[ent_idx].alive &&
@@ -636,7 +645,7 @@ const core::Cell* WorldQueries::biz_cell(int fc, int fr) const {
 // surfaces — title, body intel lines, owner header, chip name (0x6B3C90 /
 // 0x6B1840 / 0x754570).
 bool WorldQueries::biz_ours(const core::Cell* cc) const {
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     if (!cc || human < 0) return false;
     if (cc->racket_gang == human || cc->runner_gang == human) return true;
     if (cc->premises && cc->premises->owner_gang == human) return true;
@@ -652,7 +661,7 @@ bool WorldQueries::biz_ours(const core::Cell* cc) const {
 // The populate's +0x150 || +0x154 intel predicate (12 body sites).
 bool WorldQueries::biz_known(const core::Cell* cc) const {
     if (!cc) return false;
-    if (cc->known_to(human_gang_idx(w_))) return true;
+    if (cc->known_to(viewer())) return true;
     return biz_ours(cc);
 }
 
@@ -661,7 +670,7 @@ bool WorldQueries::biz_known(const core::Cell* cc) const {
 // operates on a business the player's own hood runs).
 std::size_t WorldQueries::biz_manager(int fc, int fr) const {
     const core::Cell* cc = biz_cell(fc, fr);
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     if (!cc || human < 0 || cc->runner_entity == 0) return SIZE_MAX;
     const std::size_t idx = static_cast<std::size_t>(cc->runner_entity - 1);
     const auto& all = w_.entities().all();
@@ -675,7 +684,7 @@ std::size_t WorldQueries::biz_manager(int fc, int fr) const {
 BizActionGates WorldQueries::biz_action_gates(int fc, int fr) const {
     BizActionGates ga;
     const core::Cell* cc = biz_cell(fc, fr);
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     if (!cc || human < 0) return ga;
     // Retail refuses a disposal without text.
     const auto rs = w_.disposal_gate(cc->fine_col, cc->fine_row, human, false);
@@ -788,7 +797,7 @@ std::vector<BizLine> WorldQueries::biz_body_lines(const CellInfo& info,
         // controller that is not the command), the control line, the enders, the same rows, then
         // Cost (0x628D10 = +0x60) / Time (+0x35, "%i weeks") while the works state (vt+0xC8) is set.
         // The recode's "Protection: %s a week (level %d)" row is gone: 0x6B1840 has no such string.
-        const int human = human_gang_idx(w_);
+        const int human = viewer();
         const Rgba pal21{49, 24, 0, 255};   // palette 21 (game.pal)
         const bool ours = biz_ours(cell);
         const auto& all = w_.entities().all();
@@ -909,7 +918,7 @@ std::vector<BizLine> WorldQueries::premises_body_lines(const CellInfo& /*info*/,
     const core::CellPremises& pr = *cell->premises;
     const bool ours = biz_ours(cell);
     if (!biz_known(cell)) return out;     // ours without known: no page (both arms need +0x154)
-    const int human = human_gang_idx(w_);
+    const int human = viewer();
     const auto& all = w_.entities().all();
     const core::Entity* ctrl = nullptr;
     if (cell->runner_entity > 0 && cell->runner_entity <= all.size()) {

@@ -41,14 +41,14 @@ bool is_part(const Cell& c) {
 
 int lot_record_hostility(const Cell& m, int g, const std::vector<Entity>* entities,
                          const std::vector<GangDef>* gangs) {
-    if (g < 0 || g > 3) return -1;
+    if (g < 0 || g >= kMaxGangs) return -1;
     const auto gi = static_cast<std::size_t>(g);
     int h = -1, fe = 0;
     if (m.runner_entity > 0 && entities && m.runner_entity <= entities->size()) {
         const Entity& r = (*entities)[m.runner_entity - 1];
         h = r.attitude_hostility[gi];
         fe = r.attitude_fear[gi];
-    } else if (m.runner_entity == 0 && m.runner_gang >= 0 && m.runner_gang <= 3 &&
+    } else if (m.runner_entity == 0 && m.runner_gang >= 0 && m.runner_gang < kMaxGangs &&
                gangs && static_cast<std::size_t>(m.runner_gang) < gangs->size()) {
         // vt+0xA8 = 0x525700 returns cell+0x2C, the gang command
         // (kind 0x1E) of a lot a gang runs directly. 0x5A4400 reads
@@ -65,7 +65,7 @@ int lot_record_hostility(const Cell& m, int g, const std::vector<Entity>* entiti
 }
 
 bool lot_owned_or_held_by(const Cell& m, int local) {
-    return local >= 0 && local <= 3 && (m.runner_gang == local || m.racket_gang == local);
+    return local >= 0 && local < kMaxGangs && (m.runner_gang == local || m.racket_gang == local);
 }
 
 std::uint8_t block_security_value(const CityGrid& grid, std::size_t blk, int local,

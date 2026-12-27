@@ -388,7 +388,10 @@ void FireSystem::street_molotov(const FireContext& ctx, const Projectile& p,
         for (std::size_t i = 0; i < all.size(); ++i) {
             Entity& e = all[i];
             if (e.kind != EntityKind::Person || e.raw_tag < 0x10) continue;
-            if (e.fine_col != p.col || e.fine_row != p.row) continue;
+            // OB-2: keep the impact point fixed while moving the lookup cell.
+            const bool neighbours = ctx.grid && ctx.grid->fix_original_bugs();
+            if (e.fine_col != p.col + (neighbours ? pass % 3 - 1 : 0) ||
+                e.fine_row != p.row + (neighbours ? pass / 3 - 1 : 0)) continue;
             if (e.aboard || e.custody) continue;
             const int dx = 96 * static_cast<int>(e.fine_col) + e.sub_x - px;
             const int dy = 96 * static_cast<int>(e.fine_row) + e.sub_y - py;
@@ -413,7 +416,10 @@ void FireSystem::street_bomb(const FireContext& ctx, const Projectile& p,
         for (std::size_t i = 0; i < all.size(); ++i) {
             Entity& e = all[i];
             if (e.kind != EntityKind::Person || e.raw_tag < 0x10) continue;
-            if (e.fine_col != p.col || e.fine_row != p.row) continue;
+            // OB-2: keep the impact point fixed while moving the lookup cell.
+            const bool neighbours = ctx.grid && ctx.grid->fix_original_bugs();
+            if (e.fine_col != p.col + (neighbours ? pass % 3 - 1 : 0) ||
+                e.fine_row != p.row + (neighbours ? pass / 3 - 1 : 0)) continue;
             if (!e.on_map() && !e.burning) continue;
             const int dx = 96 * static_cast<int>(e.fine_col) + e.sub_x - px;
             const int dy = 96 * static_cast<int>(e.fine_row) + e.sub_y - py;
@@ -787,7 +793,7 @@ long long FireSystem::apply_damage(const FireContext& ctx, Cell& master,
             if (master.runner_entity > 0 && ctx.entities &&
                 master.runner_entity <= ctx.entities->size()) {
                 const Entity& r = ctx.entities->all()[master.runner_entity - 1];
-                if (r.alive && r.gang >= 0 && r.gang < 4) vc.owner_slot = r.gang;
+                if (r.alive && r.gang >= 0 && r.gang < kMaxGangs) vc.owner_slot = r.gang;
             }
             const int value6_5 =
                 6 * ctx.economy->value(vc, master.biz_profit) / 5;
@@ -951,7 +957,7 @@ void FireSystem::cell_violence_event(const FireContext& ctx, std::uint16_t col,
     // business / residential master runs it on itself and each linked type-3 / type-9 cell,
     // 0x627700 / 0x58ED30; a type-8 cell on the block's type-8 cells of the same kind,
     // 0x6FD910); each cell answers with its master's occupier.
-    if (const int og = cell_occupier_gang(*master); og <= 3) {
+    if (const int og = cell_occupier_gang(*master); og < kMaxGangs) {
         step_gang_tier(*master, og);
         const std::size_t tblk = ctx.grid->cell_index_of(*master) / 25;
         for (int k = 0; k < 25; ++k) {   // column-major, as 0x627700 / 0x58ED30 / 0x6FD910
@@ -1314,7 +1320,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
     if (!ctx.grid || v.cls == 0) return;
     // The attitude setters guard `idx <= 3`: a gangless perp moves nothing
     // indexed by his gang; the block-claim rider does not depend on him.
-    const bool pg_ok = perp_gang >= 0 && perp_gang <= 3;
+    const bool pg_ok = perp_gang >= 0 && perp_gang < kMaxGangs;
     const auto pg = static_cast<std::size_t>(pg_ok ? perp_gang : 0);
     const auto add_clamped = [](std::uint8_t& b, int d) {   // 0x5A2B10/0x5A2BB0
         const int x = static_cast<int>(b) + d;
@@ -1329,7 +1335,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
             break;
         case 30:   // the gang host (cases 28-31 @0x4DE68C): vt+0x68 =
                    // 0x6DF6C0 — the argument is read as a BYTE, then floored
-            if (pg_ok && ctx.gangs && v.gang >= 0 && v.gang <= 3 &&
+            if (pg_ok && ctx.gangs && v.gang >= 0 && v.gang < kMaxGangs &&
                 static_cast<std::size_t>(v.gang) < ctx.gangs->size()) {
                 GangDef& gd = (*ctx.gangs)[static_cast<std::size_t>(v.gang)];
                 const int scaled = static_cast<int>(gd.hostility[pg]) *
@@ -1397,7 +1403,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
                     host_set(20 * a2 / 100 + 100);
                     break;
                 case 26: case 27:   // (+0x84 & 0x1F) == 15: gangless
-                    if (p->gang < 0 || p->gang > 3) fear_scale();
+                    if (p->gang < 0 || p->gang >= kMaxGangs) fear_scale();
                     else host_set(v6);
                     break;
                 case 28: case 29: case 31:
@@ -1425,20 +1431,20 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
     // Every arm tests `if (city[169])` before the mayor's add (f.408-f.418).
     const bool mayor_present = !ctx.politics || ctx.politics->mayor_org;
     const auto mayor_add = [&](int gang, int d) {
-        if (!ctx.mayor || !mayor_present || gang < 0 || gang > 3) return;
+        if (!ctx.mayor || !mayor_present || gang < 0 || gang >= kMaxGangs) return;
         add_clamped(ctx.mayor->hostility[static_cast<std::size_t>(gang)], d);
     };
     // 0x5A2B10: g (perp +0x84 & 0x1F) above 3 does nothing; the byte clamps 0..255.
     const auto police_add = [&](int gang, int d) {
-        if (!ctx.police_chief || gang < 0 || gang > 3) return;
+        if (!ctx.police_chief || gang < 0 || gang >= kMaxGangs) return;
         add_clamped(ctx.police_chief->a[static_cast<std::size_t>(gang)], d);
     };
     const auto fbi_head_add = [&](int gang, int d) {
-        if (!ctx.fbi_head || gang < 0 || gang > 3) return;
+        if (!ctx.fbi_head || gang < 0 || gang >= kMaxGangs) return;
         add_clamped(ctx.fbi_head->a[static_cast<std::size_t>(gang)], d);
     };
     const auto person_add = [&](Entity& e, int d) {
-        if (perp_gang < 0 || perp_gang > 3) return;
+        if (perp_gang < 0 || perp_gang >= kMaxGangs) return;
         const int x = static_cast<int>(e.attitude_hostility[pg]) +
                       static_cast<std::int16_t>(d);   // 0x5A2B10 takes the int16 low word
         e.attitude_hostility[pg] = static_cast<std::uint8_t>(x < 0 ? 0 : (x > 255 ? 255 : x));
@@ -1446,7 +1452,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
     // The list walks. `skip1` is a3 (entity index + 1) where the arm tests it.
     const auto walk_tags = [&](int tag, int d, std::uint32_t skip1, bool building,
                                bool skip_elected) {
-        if (!ctx.entities || perp_gang < 0 || perp_gang > 3) return;
+        if (!ctx.entities || perp_gang < 0 || perp_gang >= kMaxGangs) return;
         auto& all = ctx.entities->all_mutable();
         for (std::size_t i = 0; i < all.size(); ++i) {
             Entity& e = all[i];
@@ -1470,7 +1476,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
     const auto press = [&](int d_org, int d_member, std::uint32_t skip_person1, int skip_org) {
         if (!ctx.reporters) return;
         const auto& orgs = ctx.reporters->orgs();
-        if (perp_gang >= 0 && perp_gang <= 3 && ctx.newspaper_orgs)
+        if (perp_gang >= 0 && perp_gang < kMaxGangs && ctx.newspaper_orgs)
             for (std::size_t oi = 0; oi < orgs.size() && oi < ctx.newspaper_orgs->size(); ++oi) {
                 if (orgs[oi].gone || static_cast<int>(oi) == skip_org) continue;
                 add_clamped((*ctx.newspaper_orgs)[oi].hostility[pg], d_org);
@@ -1560,7 +1566,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
     if (const auto* own = ctx.grid->block_claims(
             static_cast<std::uint32_t>(v.fine_col / 5),
             static_cast<std::uint32_t>(v.fine_row / 5)))
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < kMaxGangs; ++i)
             if ((*own)[static_cast<std::size_t>(i)] != 0) {
                 mayor_add(i, 4 * a2 / 100);
                 police_add(i, 4 * a2 / 100);
@@ -1603,7 +1609,7 @@ void FireSystem::violence_cascade(const FireContext& ctx, int perp_gang,
                         add_clamped(c->occ_fear[pg],
                                     c->racket_gang == perp_gang ? d48 : d8);
                     if (claims)
-                        for (std::size_t i = 0; i < 4; ++i)
+                        for (std::size_t i = 0; i < kMaxGangs; ++i)
                             if ((*claims)[i] != 0)
                                 add_clamped(c->occ_hostility[i], d8);
                 }
@@ -1667,7 +1673,7 @@ void FireSystem::convert_to_ruins(const FireContext& ctx, Cell& master) {
         rec.number_present =
             (rec.number_present < 96) ? 32 : rec.number_present - 64;
         const int g = master.premises->owner_gang;
-        if (g >= 0 && g < 4 && rec.owned_per_gang[static_cast<std::size_t>(g)] > 0)
+        if (g >= 0 && g < kMaxGangs && rec.owned_per_gang[static_cast<std::size_t>(g)] > 0)
             --rec.owned_per_gang[static_cast<std::size_t>(g)];
     } else if (ctx.econ && master.is_business()) {
         const int kind = (master.type == 9)
@@ -1692,8 +1698,9 @@ void FireSystem::convert_to_ruins(const FireContext& ctx, Cell& master) {
         // owner keeps the binding (runner_gang survives), so his bit stays
         // — and everyone else's knowledge of the LOT survives the collapse
         // (the 0x527CE0 rebuild-copy semantics: known_mask is not reset).
-        if (c.racket_gang >= 0) conceal_cell_from_gang(c, c.racket_gang);
-        if (c.premises && c.premises->owner_gang >= 0 &&
+        if (!grid.fix_original_bugs() && c.racket_gang >= 0)
+            conceal_cell_from_gang(c, c.racket_gang);
+        if (!grid.fix_original_bugs() && c.premises && c.premises->owner_gang >= 0 &&
             c.premises->owner_gang != land_owner)
             conceal_cell_from_gang(c, c.premises->owner_gang);
         c.type = 1;
@@ -1726,7 +1733,7 @@ void FireSystem::convert_to_ruins(const FireContext& ctx, Cell& master) {
         // lot-conversion contract shared with lot_churn's to_lot + the
         // loader's churn replay — non-master residue is never serialized,
         // so it must be deterministically neutral on every path.
-        for (int g = 0; g < 4; ++g) {
+        for (int g = 0; g < kMaxGangs; ++g) {
             c.occ_hostility[g] = 128;
             c.occ_fear[g] = 128;
             c.occ_crime[g] = 0;
@@ -1924,7 +1931,7 @@ void FireSystem::weekly_post_works(const FireContext& ctx, IRng& rng) {
             master.occupied = 1;
             // 0x5A2CD0 seeds the reopened keeper's +0x20 with his baseline at
             // block (0, 0), off the h / f vacate_cell left (stale rolls them).
-            for (int g = 0; g < 4; ++g)
+            for (int g = 0; g < grid.gang_slots(); ++g)
                 master.occ_crime[g] = keeper_crime_baseline(grid, master, g, 0, 0);
         }
     }

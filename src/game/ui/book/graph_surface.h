@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
+
 namespace goc::game {
 class SprFont;
 }
@@ -25,6 +27,10 @@ struct GraphInput {
     std::array<std::array<int, 8>, 5> rows{};
     // The palette index of each slot (byte_7AF9FC[colour row]; 0 = no command) and the human's.
     std::array<std::uint8_t, 5> colour{};
+    // A custom game's gangs after the fourth.
+    int more = 0;
+    std::array<std::array<int, 8>, kMaxGangs - kGangs> more_rows{};
+    std::array<std::uint8_t, kMaxGangs - kGangs> more_colour{};
     int W = 480, H = 266;
     const SprFont* font = nullptr;   // Graphics\TooltipFont.spr
 };

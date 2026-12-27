@@ -67,6 +67,8 @@ public:
     std::uint32_t layers = 0;   // +0x200 (the 108-117 filter word)
     present::poi::GangRows gang_rows = present::poi::kIdentityRows;   // map+0x214
     const std::vector<core::GangDef>* gangs = nullptr;   // The gang commands
+    // The playing game's business table (a mod may bring its own); null draws with the player's.
+    const data::EconomicsTable* econ = nullptr;
 
     // Open centred on a world point (96 px per cell). `flash` = 0x754180
     // modes 1/2 (the street footprint flash, 2 s).

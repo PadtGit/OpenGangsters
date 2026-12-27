@@ -118,7 +118,7 @@ GenFixture& gen_fixture() {
 
 // One generated city installed into `w` with an explicit garage vector.
 bool install_city(goc::core::World& w, const goc::core::CityGenParams& p,
-                  const std::array<int, 4>* garage) {
+                  const goc::PerGang<int>* garage) {
     GenFixture& f = gen_fixture();
     if (!f.ok) return false;
     auto r = goc::core::generate_city(p, f.tables, f.app.ok() ? &f.app : nullptr,
@@ -144,7 +144,7 @@ GOC_TEST(rev2_c1_garage_identity_survives_a_gang_elimination) {
     if (!gen_fixture().ok) { std::printf("  (skipped: no install)\n"); return; }
     goc::core::CityGenParams p;
     p.seed = 4242;
-    const std::array<int, 4> garage{9, 4, 5, 3};
+    const goc::PerGang<int> garage{9, 4, 5, 3};
     goc::core::World w;
     EXPECT(install_city(w, p, &garage));
     if (!w.grid()) return;
@@ -182,7 +182,7 @@ GOC_TEST(rev2_c1_garage_identity_survives_a_gang_elimination) {
     for (std::size_t g = 0; g < 4; ++g) EXPECT_EQ(static_cast<int>(gi.garages[g]), garage[g]);
 
     // The regeneration chain: rebuild with the file's identity, then the snapshot.
-    std::array<int, 4> regen{};
+    goc::PerGang<int> regen{};
     for (std::size_t g = 0; g < 4; ++g) regen[g] = static_cast<int>(gi.garages[g]);
     goc::core::World w2;
     goc::core::CityGenParams p2 = p;
@@ -2116,10 +2116,10 @@ GOC_TEST(rev2_d7_a_deferred_ring_scan_is_not_a_failed_plan) {
     w->debug_run_ticks(2);
     EXPECT_EQ(mv.plan_source(man), 1);
     EXPECT(mv.goto_active(man) && !mv.goto_done(man));
-    EXPECT_EQ(all[man].fine_col, 124);
-    EXPECT_EQ(all[man].fine_row, 147);
-    EXPECT_EQ(all[man].sub_x, 23);
-    EXPECT_EQ(all[man].sub_y, 50);
+    // Where to is the draws' business (r7_refused_crawler_keeps_and_steps_its_head
+    // has the exact step, with constant draws). A refusal would leave him standing.
+    EXPECT(all[man].fine_col != pc || all[man].fine_row != pr || all[man].sub_x != 48 ||
+           all[man].sub_y != 48);
     all[man].fine_col = static_cast<std::uint16_t>(pc);
     all[man].fine_row = static_cast<std::uint16_t>(pr);
     all[man].sub_x = all[man].sub_y = 48;

@@ -59,11 +59,12 @@ public:
     // 0x6240C0 (the flock's ctor: frame = rand(0x245) % n), then vt+0xC 0x624220: rand(0x248) % 3
     // picks the followers (0: +0x2C, 1: +0x30, 2: both, each with its own rand(0x245) frame),
     // then 0x624550 places the flock.
-    static BirdFlock make(IRng& rng);
+    // `w` x `h`: the squares a flock may appear in, the original's 200 x 160 or a bigger city's own.
+    static BirdFlock make(IRng& rng, int w = 200, int h = 160);
     // 0x624550: the leader at (rand(0x249) % 200, rand(0x24A) % 160) subs 48 / 48, dx / dy from
     // rand(0x24B) & 1 / rand(0x24C) & 1 (0 -> -1), the facings from city+0x94C / +0x955, then
     // four draws place the followers on the leader's cell (draws taken with or without them).
-    static void respawn(BirdFlock& f, IRng& rng);
+    static void respawn(BirdFlock& f, IRng& rng, int w = 200, int h = 160);
     // 0x624020 on one part (`speed` = city+0x16D8).
     static void wobble(BirdPart& p, int speed, IRng& rng);
     // 0x624CE0 on one flock; true when it was re-placed (every part left the map at once).
@@ -73,7 +74,7 @@ public:
     std::vector<BirdFlock>& flocks() { return flocks_; }
     const std::vector<BirdFlock>& flocks() const { return flocks_; }
     // 0x50 generated flocks in list order (0x654C50).
-    void generate(IRng& rng);
+    void generate(IRng& rng, int w = 200, int h = 160);
     // The heavy branch's walk (0x663EF0 @0x66432A-@0x664362).
     void tick(const CityGrid* grid, int speed, IRng& rng);
 

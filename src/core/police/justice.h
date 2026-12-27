@@ -45,6 +45,7 @@
 #include <functional>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/entity.h"
 #include "core/map/city_grid.h"
 #include "core/police/fbi_pool.h"
@@ -163,8 +164,8 @@ struct FbiOpRecord {
 // THIS week's gang-suspicion rise (0 when the illegal lane is negative),
 // read by next week's racket-branch investigation roll.
 struct FbiState {
-    std::array<FbiOpRecord, 4> ops{};        // fbi+0x170
-    std::array<std::int32_t, 4> pressure{};  // fbi+0x190
+    PerGang<FbiOpRecord> ops{};        // fbi+0x170
+    PerGang<std::int32_t> pressure{};  // fbi+0x190
     // The department's ZEAL byte fbi+0x04 — the addend of the
     // street-crime investigation roll, the accountant flag, the racket
     // roll, 0x4F6220's manager bar and the 0x4F6750 crackdown (0x4F5AE0
@@ -211,6 +212,7 @@ struct JusticeWeekly {
     int street_wanted = 0;     // FBI street-flagging wanted writes
     int squad_solved = 0;      // Police crimes solved by their squad (0x7425E0)
     int fbi_solved = 0;        // F.B.I. crimes solved by their detail (0x580360)
+    std::uint8_t human_bosses_convicted = 0;   // Bit per gang
     bool human_boss_convicted = false;   // human tag-31 guilty verdict
     int human_boss_sentence = 0;   // sentence/10 clamp 1..52 (outcome pick
                                    // only — no jail term exists, 04 §11.1)
@@ -337,12 +339,15 @@ public:
     void set_defer_release(bool on) { defer_release_ = on; }
     // Each gang's command object (entity index + 1; the World's
     // boss latches), retail's class 30, which the recode spawns as raw_tag 31.
-    void set_gang_commands(const std::array<std::uint32_t, 4>& c) { commands_ = c; }
-    const std::array<std::uint32_t, 4>* gang_commands() const { return &commands_; }
+    void set_gang_commands(const PerGang<std::uint32_t>& c) { commands_ = c; }
+    const PerGang<std::uint32_t>* gang_commands() const { return &commands_; }
     // Each gang's list snapshot (0x6D93B0's walk order, entity indices;
     // World::gang_snapshot_6d93b0), set before the weekly. A man it lacks is walked after it in
     // store order.
-    void set_gang_walk_order(std::array<std::vector<std::uint32_t>, 4> w) { walk_order_ = std::move(w); }
+    void set_gang_walk_order(PerGang<std::vector<std::uint32_t>> w, GangSlots slots) {
+        walk_order_ = std::move(w);
+        walk_slots_ = slots;
+    }
     const std::vector<CrimeEvent>& crimes() const { return crimes_; }
     std::vector<CrimeEvent>& crimes_mutable() { return crimes_; }
     // The next formation stamp (never 0); the clock is saved (GOCS v167).
@@ -431,7 +436,7 @@ public:
     // `opponents` = the city+0x25BD AI-difficulty byte.
     void fbi_gang_suspicion_weekly(std::vector<struct GangDef>& gangs,
                                    const std::vector<struct GangLedger>& week,
-                                   const EntityStore& entities, int opponents);
+                                   const EntityStore& entities, int opponents, int ignored_percent = 100);
 
     // The number of live (pending/investigating/solved/court) crimes
     // charging `gang`.
@@ -561,10 +566,10 @@ public:
     // run_human_turn_head, at Begin). Retail keeps it on the gang command and does not save it:
     // every load leaves it 0 (GOCS v118).
     std::int32_t gang_crimes_week(int g) const {
-        return g >= 0 && g < 4 ? gang_crimes_week_[static_cast<std::size_t>(g)] : 0;
+        return g >= 0 && g < kMaxGangs ? gang_crimes_week_[static_cast<std::size_t>(g)] : 0;
     }
     void set_gang_crimes_week(int g, std::int32_t v) {
-        if (g >= 0 && g < 4) gang_crimes_week_[static_cast<std::size_t>(g)] = v;
+        if (g >= 0 && g < kMaxGangs) gang_crimes_week_[static_cast<std::size_t>(g)] = v;
     }
 
     // The squads the police weekly's goal-33 arm walks (set by the World before the
@@ -583,9 +588,10 @@ private:
     const data::CrimeTable* crimes_table_ = nullptr;
     const data::GameConstants* constants_ = nullptr;
     const CityGrid* grid_ = nullptr;   // Racket branch (set_grid)
-    std::vector<std::array<std::uint8_t, 4>> rig_jurors_;   // rig_juror_pool
-    std::array<std::vector<std::uint32_t>, 4> walk_order_{};   // set_gang_walk_order
-    std::array<std::uint32_t, 4> commands_{};   // set_gang_commands (a copy: a moved World keeps it)
+    std::vector<PerGang<std::uint8_t>> rig_jurors_;   // rig_juror_pool
+    PerGang<std::vector<std::uint32_t>> walk_order_{};   // set_gang_walk_order
+    GangSlots walk_slots_{};                             // the game's gangs, with it
+    PerGang<std::uint32_t> commands_{};   // set_gang_commands (a copy: a moved World keeps it)
     bool defer_release_ = false;                 // set_defer_release
     std::vector<CrimeEvent> crimes_;
     std::uint32_t detail_clock_ = 0;
@@ -599,7 +605,7 @@ private:
     // by weekly_tick into JusticeWeekly.filed/witnessed).
     int filed_since_tick_ = 0;
     int witnessed_since_tick_ = 0;
-    std::array<std::int32_t, 4> gang_crimes_week_{};   // FU1: gang +0x834 (not saved since v118)
+    PerGang<std::int32_t> gang_crimes_week_{};   // FU1: gang +0x834 (not saved since v118)
     std::array<ChiefPost, 2> chief_posts_{};
     unsigned chief_hits_ = 0;
     FbiState fbi_;                                  // ops + pressure

@@ -54,6 +54,8 @@ inline constexpr int kLawPickConstable = 5, kLawPickInvestigator = 6;
 inline constexpr int kClipListCount = 60;
 // First list index of each mode-0 category, and how many sub-lists it has.
 inline constexpr std::array<int, 8> kClipCatFirst{0, 7, 10, 11, 18, 22, 23, 27};
+// The known men of one colour row, whichever four the tabs show (lists 13 to 16 follow the tabs).
+inline constexpr int kClipColourList0 = 100;
 inline constexpr std::array<int, 8> kClipCatSubs{7, 3, 1, 7, 4, 1, 4, 3};
 
 // The 16 mask bytes +11660..: b0 = tray (1 people, 2 buildings, 4 mode 2,

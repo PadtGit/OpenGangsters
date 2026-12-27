@@ -122,6 +122,8 @@ inline constexpr int kRdBaseY = 70;     // ... and y 70 (inbox+0xD0/+0xD4)
 inline constexpr int kRdFilterId0 = 100;    // 4 category mutes
 inline constexpr int kRdGenMuteId0 = 104;   // 6 generation mutes
 inline constexpr int kRdNavId0 = 408;       // 6 bar buttons
+// With more than four gangs a colour's button has two halves: the lower one is the gang four colours on.
+inline constexpr int kRdMoreMuteId0 = 414;
 
 // The client height (strip + body + bar) of a body of body_h px.
 inline constexpr int reader_client_h(int body_h) {

@@ -6,6 +6,7 @@
 #include "core/sim/person_identity.h"
 #include "core/sim/world.h"
 #include "game/cell_info.h"
+#include "game/playing_tables.h"
 #include "game/sim_commands.h"
 #include "game/ui/book/clipboard_panel.h"
 #include "game/ui/book/lawyer_page.h"
@@ -137,9 +138,9 @@ void payroll_card_draw(const BookContext& bx, const BookPaint& p,
     // The name rows in state +14148 (colour 101, or 179 for a hostile officer), the money rows
     // in state 0 (101).
     const auto name_ink = ink(st.pay_card_hostile ? 179 : 101);
-    if (a.names_dat) {
+    if (const data::NamesDat* pools = playing_names(bx.app.world, a)) {
         core::PersonName pn;
-        (void)core::person_name_parts(&*a.names_dat, o, pn);
+        (void)core::person_name_parts(pools, o, pn);
         p.textB(kBPayFore, pn.first, name_ink);
         p.textB(kBPaySur, pn.sur, name_ink);
     }

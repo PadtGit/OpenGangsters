@@ -206,7 +206,7 @@ GOC_TEST(sweep14_income_classifier_0x6DF4C0) {
         if (c.runner_gang == 1) c.runner_gang = -1;
     biz->runner_gang = 1;
     biz->biz_profit = 100;
-    std::array<std::array<std::int32_t, 2>, 4> pre{};
+    goc::PerGang<std::array<std::int32_t, 2>> pre{};
     const auto run = [&](std::int32_t prot, std::int32_t rob) {
         gs[1].week_protection_take = prot;
         gs[1].week_raid_take = rob;

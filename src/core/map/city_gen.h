@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/entity/appearance.h"
 #include "core/move/birds.h"
 #include "core/entity/entity.h"
@@ -37,6 +38,8 @@
 #include "data/xtx/xtx_tables.h"
 
 namespace goc::core {
+
+class CustomRules;
 
 // ---- appearance tables (locations.dat rec20/rec24, passed as plain data
 // so goc_core keeps zero assets-layer dependency; the app fills these from
@@ -73,7 +76,9 @@ struct CityGenParams {
     // recode's 4-value menu scale: 0 Passive / 1 Normal / 2 Aggressive /
     // 3 Random — same mapping as the succession re-roll (world.cpp).
     int ai_difficulty = 1;
-    int opponents = 3;          // AI gangs (1..3); total gangs = opponents+1
+    int opponents = 3;          // AI gangs (1..3, a custom game up to 7); total gangs = opponents+1
+    int gang_count() const { return std::clamp(opponents, 1, rules ? kMaxGangs - 1 : kGangs - 1) + 1; }
+    GangSlots gang_slots() const { return {std::max(kGangs, gang_count())}; }
     int starting_cash = 30000;  // city[2416]
     int starting_crew = 6;      // city[2417], clamped 2..50
     std::string player_name;    // human gang display name (empty = rolled)
@@ -170,10 +175,16 @@ struct CityGenParams {
     // its city.
     bool generator_pre_v277 = false;
     bool generator_pre_v288 = false;   // pre-ext front runner and newspaper generation
+    bool fix_original_bugs = false;
     bool generator_pre_v301 = false;   // separate design and appearance streams
     bool generator_pre_v299 = false;   // isolated crew draws before the H replay boundary
     bool generator_pre_v294 = false;   // pre-R4 runner after the rosters on
     SpyPatrol::PickObserver debug_before_spy_pick{};
+    // A custom game's settings, or null. The generator takes the river, the railway, the business
+    // districts, how many of each business and every gang's start from them (in place of starting_cash
+    // and starting_crew). `constants` and the other tables come already changed (rule_tables.h).
+    const CustomRules* rules = nullptr;
+    std::uint8_t player_gangs = 1;   // with `rules`: a bit for each gang that gets a player's start
 };
 
 // Lane GAPMISC r2: one generated class-35 newspaper org's init draws. Step 18 of 0x654C50
@@ -187,8 +198,8 @@ struct CityGenParams {
 // / 86 + .. (0x702710 @0x702755-@0x702897). bx / by: the POI block.
 struct PressOrgRoll {
     int bx = 0, by = 0;
-    std::array<std::uint8_t, 4> hostility{}, fear{};
-    std::array<std::array<std::uint8_t, 4>, 8> walker_hostility{}, walker_fear{};
+    PerGang<std::uint8_t> hostility{}, fear{};
+    std::array<PerGang<std::uint8_t>, 8> walker_hostility{}, walker_fear{};
 };
 
 // One placed point of interest (block coords; the city+9200.. table of §5.9).
@@ -203,7 +214,7 @@ struct CityGenPoi {
 // existing store order so vehicle indices remain stable across reloads.
 struct GeneratedBoot {
     std::array<std::uint8_t, 5> train_gaps{};
-    std::array<std::uint8_t, 64> tram_gaps{};
+    std::vector<std::uint8_t> tram_gaps = std::vector<std::uint8_t>(64);   // one per tram
     std::vector<Entity> ambient;
     std::array<std::uint32_t, 10> hood_picks{};
     std::array<Entity, 10> hoods{};
@@ -212,7 +223,7 @@ struct GeneratedBoot {
     std::vector<Entity> spies;
     SpyPatrol patrol;
     std::uint32_t warmup_rng_state = 0;
-    std::array<std::vector<std::uint8_t>, 4> garage_gaps;
+    PerGang<std::vector<std::uint8_t>> garage_gaps;
     std::uint32_t hq_rng_state = 0;
     std::uint32_t supply_rng_state = 0;
     std::uint32_t roster_rng_state = 0;
@@ -303,6 +314,10 @@ data::EconState econ_state_from_tables(const data::EconomyTables& tables);
 // facing roll. 1 for a type outside the 41-record table.
 int citygen_prop_facings(int type);
 
+// The kinds of business (by record) whose number the city plan sets: the banks, the department stores round the
+// centre, the newspapers, the radio stations and the docks. The numbers in Economics do not decide these.
+bool city_plan_sets_number(int kind);
+
 // THE generator. `tables` is required; `appearance`, `names` and the street
 // pools are optional (missing -> flat-template cells / rolled placeholder
 // names). Returns nullopt only for degenerate params (W/H < 12 or > 128).
@@ -360,8 +375,9 @@ int premises_suspicion_multiplier(const Cell* front, int ill_type,
 // `businesses - 1` type-3/9 masters with no racket owner — the HQ front
 // (protected at placement) is the first business. RNG-free; applied by
 // World::load_generated from the staged victory.starting_blocks. Returns the
-// number of rackets granted.
+// number of rackets granted. `starts` (VictoryInfo::starts), when not empty, has each gang's own
+// number in place of `businesses`.
 int grant_starting_businesses(CityGrid& grid, const std::vector<GangDef>& gangs,
-                              int businesses);
+                              int businesses, const std::vector<GangStart>& starts = {});
 
 }  // namespace goc::core

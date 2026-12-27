@@ -343,7 +343,7 @@ GOC_TEST(w51_197_lot_security_counts_faction15_on_unowned_lot) {
         men[i].raw_tag = 29;
         men[i].gang = -1;
     }
-    std::array<std::vector<std::uint32_t>, 4> lists{};
+    goc::PerGang<std::vector<std::uint32_t>> lists{};
     EXPECT_EQ(goc::core::lot_security(m, &men, &lists), 5);
     lists[2].push_back(1);   // man 1 is on gang 2's recruit list: faction 2, not 15
     EXPECT_EQ(goc::core::lot_security(m, &men, &lists), 4);

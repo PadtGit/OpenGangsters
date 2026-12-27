@@ -6,7 +6,7 @@
 namespace goc::core {
 
 int person_resistance(const Entity& p, int g) {
-    if (g < 0 || g > 3) return 128;
+    if (g < 0 || g >= kMaxGangs) return 128;
     const auto gi = static_cast<std::size_t>(g);
     return static_cast<std::uint8_t>(
         (static_cast<int>(p.attitude_hostility[gi]) - p.attitude_fear[gi] +
@@ -15,7 +15,7 @@ int person_resistance(const Entity& p, int g) {
 }
 
 void person_add_hostility(Entity& p, int g, int delta) {
-    if (g < 0 || g > 3) return;
+    if (g < 0 || g >= kMaxGangs) return;
     // 0x5A2B10: the delta is the int16 low word (`movsx eax, di`).
     const int d = static_cast<std::int16_t>(delta);
     const int v = static_cast<int>(p.attitude_hostility[static_cast<std::size_t>(g)]) + d;
@@ -24,13 +24,13 @@ void person_add_hostility(Entity& p, int g, int delta) {
 }
 
 void person_set_fear(Entity& p, int g, int value) {
-    if (g < 0 || g > 3) return;
+    if (g < 0 || g >= kMaxGangs) return;
     p.attitude_fear[static_cast<std::size_t>(g)] =
         static_cast<std::uint8_t>(value < 0 ? 0 : (value > 255 ? 255 : value));
 }
 
 void person_add_fear(Entity& p, int g, int delta) {
-    if (g < 0 || g > 3) return;
+    if (g < 0 || g >= kMaxGangs) return;
     const int d = static_cast<std::int16_t>(delta);   // __int16 a3
     const int v = static_cast<int>(p.attitude_fear[static_cast<std::size_t>(g)]) + d;
     p.attitude_fear[static_cast<std::size_t>(g)] =
@@ -41,7 +41,7 @@ bool payroll_enlist(Entity& lawyer, std::size_t officer_index,
                     EntityStore& entities) {
     auto& all = entities.all_mutable();
     const int g = lawyer.gang;   // this[33] & 0x1F
-    if (g < 0 || g > 3 || officer_index >= all.size()) return false;
+    if (g < 0 || g >= kMaxGangs || officer_index >= all.size()) return false;
     Entity& officer = all[officer_index];
     if (&officer == &lawyer) return false;
     // `if (0x51B2C0(officer, g)) return;` — already on this gang's payroll.
@@ -56,7 +56,7 @@ bool payroll_enlist(Entity& lawyer, std::size_t officer_index,
         -(static_cast<int>(officer.attitude_hostility[static_cast<std::size_t>(g)]) >> 1));
     lawyer.payroll.push_back(node);   // tail append (this[52])
     officer.payroll_flags =
-        static_cast<std::uint8_t>(officer.payroll_flags | (1u << g));   // 0x51B320
+        static_cast<std::uint16_t>(officer.payroll_flags | payroll_bit(g));   // 0x51B320
     return true;
 }
 
@@ -68,11 +68,11 @@ bool payroll_dismiss(Entity& lawyer, std::size_t officer_index, EntityStore& ent
     if (it == lawyer.payroll.end()) return false;
     lawyer.payroll.erase(it);
     const int g = lawyer.gang;   // this[33] & 0x1F
-    if (officer_index < all.size() && g >= 0 && g <= 3) {
+    if (officer_index < all.size() && g >= 0 && g < kMaxGangs) {
         Entity& o = all[officer_index];
         const auto gi = static_cast<std::size_t>(g);
         person_add_hostility(o, g, 3 * static_cast<int>(o.attitude_hostility[gi]));
-        o.payroll_flags = static_cast<std::uint8_t>(o.payroll_flags & ~(1u << g));   // 0x51B390
+        o.payroll_flags = static_cast<std::uint16_t>(o.payroll_flags & ~payroll_bit(g));   // 0x51B390
     }
     return true;
 }
@@ -81,11 +81,11 @@ std::int64_t payroll_weekly_retainer(Entity& lawyer, std::int64_t cash,
                                      EntityStore& entities) {
     auto& all = entities.all_mutable();
     const int g = lawyer.gang;
-    if (g < 0 || g > 3) return 0;
+    if (g < 0 || g >= kMaxGangs) return 0;
     const auto gi = static_cast<std::size_t>(g);
     const auto clear_flag = [&](Entity& o) {   // 0x40105F -> 0x51B390
         o.payroll_flags =
-            static_cast<std::uint8_t>(o.payroll_flags & ~(1u << g));
+            static_cast<std::uint16_t>(o.payroll_flags & ~payroll_bit(g));
     };
     std::int64_t total = 0;   // v57
     int state = 0;            // v55: 0 full, 1 half, 2 letting go
@@ -158,7 +158,7 @@ std::int64_t payroll_weekly_retainer(Entity& lawyer, std::int64_t cash,
 bool police_sighting_ignores(const Entity& officer, const Entity& suspect) {
     const int g = suspect.gang;
     // `(v5 & 0x80) == 0 && (v5 & 0x1F) != 15`: at-large gang members only.
-    if (g < 0 || g > 3 || suspect.arrested) return false;
+    if (g < 0 || g >= kMaxGangs || suspect.arrested) return false;
     const auto gi = static_cast<std::size_t>(g);
     const int v = static_cast<int>(suspect.suspicion) +
                   static_cast<int>(officer.attitude_hostility[gi]);

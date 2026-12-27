@@ -1,4 +1,5 @@
 #include "game/ui/book/clipboard_panel.h"
+#include "game/ui/book/gang_tabs.h"
 #include "game/ui/book/payroll_card.h"
 #include "game/ui/book/lawyer_page.h"
 #include "game/ui/book/edit_line.h"
@@ -23,6 +24,7 @@
 #include "game/ui/hud_style.h"
 #include "game/ui/verb_picker.h"
 #include "game/world_queries.h"
+#include "present/views/gang_text.h"
 
 namespace goc::game::ui::book {
 
@@ -144,9 +146,11 @@ int gang_of_colour(const core::World& w, int colour) {
     return -1;
 }
 
+// -1 while the tabs show the four gangs that he is none of (gang_tabs.h).
 int own_colour(const BookContext& bx) {
     const int h = human_of(bx);
-    return h >= 0 ? bx.app.world.gangs()[static_cast<std::size_t>(h)].colour_index : 0;
+    const int row = h >= 0 ? bx.app.world.gangs()[static_cast<std::size_t>(h)].colour_index : 0;
+    return row / kGangs == gang_tab_row(bx, 0) / kGangs ? row : -1;
 }
 
 // 0x503880: always "%s, %s" (surname, forename), even with an empty surname
@@ -157,11 +161,10 @@ std::string row_text(const std::string& first, const std::string& sur) {
 
 // 0x503880: a known gangster's row wears his gang's colour (byte_7AF9FC).
 int row_ink(const BookContext& bx, const core::Entity& e) {
-    static constexpr int kGangInk[4] = {188, 8, 227, 209};
     const int h = human_of(bx);
     if (e.raw_tag >= 26 && e.raw_tag <= 31 && e.gang >= 0 && e.identity_known_to(h)) {
         const int c = bx.app.world.gangs()[static_cast<std::size_t>(e.gang)].colour_index;
-        if (c >= 0 && c < 4) return kGangInk[c];
+        if (is_gang(c)) return kGangInk[static_cast<std::size_t>(c)];
     }
     return 0;
 }
@@ -234,10 +237,10 @@ bool building_in_slot(const BookContext& bx, const core::Cell& c, int cat, int s
         case 0:   // All; an illegal site only once known
             return cat != 5 || known;
         case 1: case 2: case 3: case 4:
-            return known && held_by(c, gang_of_colour(w, sub - 1));
+            return known && held_by(c, gang_of_colour(w, gang_tab_row(bx, sub - 1)));
         case 5: {
             if (!known) return false;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < w.gang_slots(); ++k)
                 if (held_by(c, gang_of_colour(w, k))) return false;
             return true;
         }
@@ -250,6 +253,13 @@ bool building_in_slot(const BookContext& bx, const core::Cell& c, int cat, int s
             return false;
     }
 }
+
+// The first of a sub strip's four gang tabs, -1 when it has none: the gangsters' and every kind of building's.
+int gang_subs(int mode, int cat) {
+    return (mode == 0 && cat == 3) || (mode == 3 && cat == 2) ? 2 : mode == 1 && cat >= 0 ? 1 : -1;
+}
+// The place the switch to the other gangs takes: the eighth of the strip that has only seven.
+B gang_switch_at(int mode) { return mode == 1 ? cat_item(7) : sub_item(7); }
 
 const ClipStrip* sub_strip(int mode, int cat) {
     if (cat < 0) return nullptr;
@@ -728,7 +738,7 @@ ClipMask clipboard_verb_mask(int ui_id, int own) {
         for (int i : idx) m[static_cast<std::size_t>(i)] = v;
     };
     const std::uint8_t v3 =
-        static_cast<std::uint8_t>(0x3Cu & ~(1u << static_cast<unsigned>(2 + (own & 3))));
+        static_cast<std::uint8_t>(0x3Cu & ~(own < 0 ? 0u : 1u << static_cast<unsigned>(2 + (own & 3))));
     const std::uint8_t g3 = static_cast<std::uint8_t>(v3 | 3u);
     switch (ui_id) {
         case 1: fill({5}, 8); fill({7, 9, 10, 11, 13, 14, 15}, 0xFF); break;
@@ -811,6 +821,13 @@ std::vector<ClipRow> clipboard_people(const BookContext& bx, int list) {
     const int h = human_of(bx);
     if (h < 0) return out;
     const auto& all = w.entities().all();
+    int colour = -1;   // lists 13 to 16: the colour row
+    if (list >= kClipColourList0) {
+        colour = list - kClipColourList0;
+        list = 13;
+    } else if (list >= 13 && list <= 16) {
+        colour = gang_tab_row(bx, list - 13);
+    }
     // The bribed lists 32..59 are B() subsets of the mode-0 lists, 0x50AB60.
     if (list >= 32) {
         static constexpr int kSource[28] = {0, 1, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15,
@@ -946,7 +963,7 @@ std::vector<ClipRow> clipboard_people(const BookContext& bx, int list) {
             // list is the rival bosses alone, read off the gangs' commands (was: every
             // live tag-31 man). A burning boss (state 4: alive is false in the recode)
             // is still listed; the rows are sorted afterwards (0x406E92).
-            for (std::size_t g = 0; g < w.gangs().size() && g < 4; ++g) {
+            for (std::size_t g = 0; g < w.gangs().size(); ++g) {
                 if (static_cast<int>(g) == h) continue;
                 const std::uint32_t b1 = w.designated_boss_index1(g);
                 if (b1 == 0 || b1 > all.size()) continue;
@@ -977,7 +994,7 @@ std::vector<ClipRow> clipboard_people(const BookContext& bx, int list) {
             // on the city's mobile list (T1, 0x450F80). REDUCTION: a promoted meeting
             // host (a 0x160 on no list, U17) is listed: the recode cannot
             // tell him from the +0x1BC owners (class 28, +0xBC 0 both).
-            const int g = gang_of_colour(w, list - 13);
+            const int g = gang_of_colour(w, colour);
             if (g < 0) break;
             const std::uint32_t b1 = w.designated_boss_index1(static_cast<std::size_t>(g));
             if (b1 > 0 && b1 <= all.size()) {
@@ -997,6 +1014,7 @@ std::vector<ClipRow> clipboard_people(const BookContext& bx, int list) {
             for (std::size_t i = 0; i < all.size(); ++i) {
                 const core::Entity& e = all[i];
                 if (e.kind != core::EntityKind::Person) continue;
+                if (w.fix_original_bugs() && (!e.alive || e.died || e.burning || e.falling)) continue;
                 const bool lying = e.died && !e.purged && !e.delisted;
                 if (!(e.alive || e.burning || e.falling || lying)) continue;
                 if (e.gang != g || e.raw_tag < 28 || e.raw_tag > 31) continue;
@@ -1524,7 +1542,7 @@ std::vector<ClipRow> clipboard_diplomacy_rows(const BookContext& bx) {
     if (st.dip_unattached) return st.dip_tray == 0 ? clipboard_people(bx, 17) : std::vector<ClipRow>{};
     if (st.dip_gang < 0 || static_cast<std::size_t>(st.dip_gang) >= w.gangs().size()) return {};
     const int colour = w.gangs()[static_cast<std::size_t>(st.dip_gang)].colour_index;
-    if (st.dip_tray == 0) return clipboard_people(bx, 13 + (colour & 3));   // 0x751140
+    if (st.dip_tray == 0) return clipboard_people(bx, kClipColourList0 + colour);   // 0x751140: 13 + the colour
     std::set<std::string> names;
     const int h = human_of(bx);
     each_master(w, [&](const core::Cell& c) {
@@ -1570,8 +1588,8 @@ void clipboard_diplomacy_layout(const BookContext& bx, const PageSpace& ps, Widg
                        bx.st.dip_unattached = false;
                        bx.st.dip_gang = std::max(0, human_of(bx));   // the fallback if no red gang
                        const auto& gs = bx.app.world.gangs();
-                       for (std::size_t g = 0; g < gs.size() && g < 4; ++g)
-                           if ((gs[g].colour_index & 3) == 0) {
+                       for (std::size_t g = 0; g < gs.size(); ++g)
+                           if (gs[g].colour_index == 0) {
                                bx.st.dip_gang = static_cast<int>(g);
                                break;
                            }
@@ -1629,7 +1647,7 @@ void clipboard_diplomacy_draw(const BookContext& bx, const BookPaint& p, float m
         int ink = r.ink ? r.ink : 87;
         if (over) ink = 181;
         if (r.ent != SIZE_MAX && st.dip_row == r.ent) ink = 3;
-        p.textB(b, r.text, (*a.pal)[static_cast<std::uint8_t>(ink)]);
+        p.textB(b, r.text, present::ink_colour(*a.pal, static_cast<std::uint8_t>(ink)));
     }
 }
 
@@ -1690,6 +1708,13 @@ void clipboard_layout(const BookContext& bx, const PageSpace& ps, WidgetList& wl
                            rebuild(bx);
                            clip_press_repaint(bx);
                        });
+    if (gang_subs(cb.mode, cb.cat) >= 0)
+        gang_switch_layout(bx, ps, wl, gang_switch_at(cb.mode), [&bx] {
+            bx.st.cb.sel = -1;
+            rebuild(bx);
+            rebuild_tray(bx);
+            clip_press_repaint(bx);
+        });
     for (int i = 0; i < kClipRows && cb.scroll + i < n; ++i) {
         const B b = row_b(i);
         wl.add(kClipRowId0 + i,
@@ -1724,12 +1749,23 @@ void clipboard_draw(const BookContext& bx, const BookPaint& p, float mx, float m
     if (!cb.open) return;
     const AppAssets& a = bx.app.assets;
     const PageSpace& ps = p.ps;
-    const auto strip = [&](const ClipStrip& s, const B& pos, auto item, const auto& state) {
+    const auto strip = [&](const ClipStrip& s, const B& pos, auto item, const auto& state, int gangs = -1) {
         const auto& bank = s.bank_c ? a.mg_cc : a.mg_cb;
         p.put_hotB(bank, s.base, pos);
+        const bool second = gangs >= 0 && gang_tab_row(bx, 0) != 0;
+        if (second) {
+            std::array<WidgetRect, 4> tabs{};
+            for (int k = 0; k < 4; ++k)
+                tabs[static_cast<std::size_t>(k)] =
+                    frame_rect(bx, ps, item(gangs + k), static_cast<std::size_t>(s.lit) + gangs + k, s.bank_c);
+            second_gang_tabs(p, tabs);
+        }
         for (int i = 0; i < s.n; ++i) {
             const int st = state[static_cast<std::size_t>(i)];
-            if (st == 1)
+            if (st == 1 && second && i >= gangs && i < gangs + 4)
+                put_gang_picture(p, bank, static_cast<std::size_t>(s.lit) + gangs, gang_tab_row(bx, i - gangs),
+                                 ps.BX(item(i)), ps.BY(item(i)));
+            else if (st == 1)
                 p.put_hotB(bank, static_cast<std::size_t>(s.lit) + i, item(i));
             else if (st == 2)
                 p.put_hotB(bank, static_cast<std::size_t>(s.dis) + i, item(i));
@@ -1747,7 +1783,8 @@ void clipboard_draw(const BookContext& bx, const BookPaint& p, float mx, float m
     }
     strip(kCatStrip[std::clamp(cb.mode, 0, 3)], kCatPos, cat_item, cb.cat_state);
     if (const ClipStrip* ss = sub_strip(cb.mode, cb.cat))
-        strip(*ss, kSubPos, sub_item, cb.sub_state);
+        strip(*ss, kSubPos, sub_item, cb.sub_state, gang_subs(cb.mode, cb.cat));
+    if (gang_subs(cb.mode, cb.cat) >= 0) gang_switch_draw(bx, p, gang_switch_at(cb.mode), mx, my);
     const auto over = [&](const WidgetRect& r) {
         return point_in_rect(mx, my, r.x, r.y, r.w, r.h);
     };
@@ -1810,7 +1847,7 @@ void clipboard_draw(const BookContext& bx, const BookPaint& p, float mx, float m
             int ink = r.ink ? r.ink : 87;
             if (over(rr)) ink = 181;
             if (cb.sel == cb.scroll + i) ink = 3;
-            p.textB(b, r.text, (*a.pal)[static_cast<std::uint8_t>(ink)]);
+            p.textB(b, r.text, present::ink_colour(*a.pal, static_cast<std::uint8_t>(ink)));
             if (r.mark) p.put_hotB(a.mg_cb, 252, row_flag_b(i));
             if (r.tick) p.put_hotB(a.mg_cb, 253, row_flag_b(i));
         }

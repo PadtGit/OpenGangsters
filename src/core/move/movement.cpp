@@ -676,7 +676,7 @@ void MovementSystem::spot_ring_snap(SpotRing& r, IRng& rng) const {
     const auto hit = [&](int c, int w) { return pavement_point(c, w, rng, r); };
     const int x = r.col, y = r.row;
     for (int v = 0;; ++v) {
-        if (x - v < 0 && x + v >= 200 && y + v >= 160 && y - v < 0) return;
+        if (x - v < 0 && x + v >= grid_->search_w() && y + v >= grid_->search_h() && y - v < 0) return;
         if (hit(x, y + v) || hit(x, y - v) || hit(x + v, y) || hit(x - v, y)) return;
         for (int t = 1; t < v; ++t)
             if (hit(x + t, y + v) || hit(x + t, y - v) || hit(x - t, y + v) ||
@@ -1036,7 +1036,7 @@ bool MovementSystem::record_done(std::uint32_t record1) const {
 }
 
 void MovementSystem::record_join_5DD870(std::vector<Entity>& all, std::size_t index,
-                                        std::uint32_t record1, std::uint32_t face1, IRng& rng) {
+                                        std::uint32_t record1, std::uint32_t face1, IRng& rng, int hold) {
     if (index >= all.size() || record1 == 0 || record1 > records_.size()) return;
     Entity& e = all[index];
     const auto index1 = static_cast<std::uint32_t>(index) + 1u;
@@ -1049,7 +1049,7 @@ void MovementSystem::record_join_5DD870(std::vector<Entity>& all, std::size_t in
     marker_add(m, index1);
     BodyJoin j;
     spot_ring_next(m.ring, rng, j.col, j.row, j.sub_x, j.sub_y);
-    j.count = 12000;   // push 2EE0h @0x5DD8D4
+    j.count = hold;    // push 2EE0h @0x5DD8D4
     j.run = true;      // push 1 @0x5DD8EB
     j.target1 = face1;   // a3 (round 10)
     State* s = state_for(index);
@@ -1350,6 +1350,7 @@ bool MovementSystem::order_goto(std::size_t entity_index, int dest_col, int dest
     s->lane_indoor = false;
     s->exiting = false;
     s->in_col = s->in_row = 0xFFFF;
+    s->in_sx = s->in_sy = 48;   // No destination, no leftover point (v269 writes the bytes)
     // The new walk starts from where he stands. Every retail walk
     // install puts its goals at the head of the order's goal list (0x407FD1 = 0x5631B0 empties
     // the list first, or 0x405461 = 0x563080 / 0x40124E = 0x565C30 push on top; the tail append
@@ -1659,9 +1660,11 @@ bool MovementSystem::route_goals(std::size_t entity_index, int fc, int fr, int f
                 if (push) pr.drawing(arm_rng);
                 // 0x563DB0 L94,140-143 ignores the crawler status. Keep
                 // the stack between both connectors (0x564060).
-                pr.route(PedPos{c0, r0, x0, y0}, PedPos{c1, r1, x1, y1}, kPavementOnly);
-                for (auto it = pr.goals().rbegin(); it != pr.goals().rend(); ++it)
-                    m.push_back({it->x * 96 + it->sx, it->y * 96 + it->sy, it->dx, it->dy, false, it->flag});
+                const bool complete =
+                    pr.route(PedPos{c0, r0, x0, y0}, PedPos{c1, r1, x1, y1}, kPavementOnly);
+                if (!(fix_original_bugs_ && !complete && way_round(c0, r0, x0, y0, c1, r1, x1, y1, m)))
+                    for (auto it = pr.goals().rbegin(); it != pr.goals().rend(); ++it)
+                        m.push_back({it->x * 96 + it->sx, it->y * 96 + it->sy, it->dx, it->dy, false, it->flag});
                 out.insert(out.end(), m.begin(), m.end());
             }
             if (dmoved) {
@@ -1681,10 +1684,62 @@ bool MovementSystem::route_goals(std::size_t entity_index, int fc, int fr, int f
     if (push) r.drawing(arm_rng);
     // . A failed 0x564850 can leave a nonempty stack. 0x563DB0
     // returns 1 and 0x5D2740 L461,587,614-627 executes its actual head.
-    r.route(PedPos{fc, fr, fsx, fsy}, PedPos{tc, tr, tsx, tsy}, kPavementOnly);
+    const bool complete = r.route(PedPos{fc, fr, fsx, fsy}, PedPos{tc, tr, tsx, tsy}, kPavementOnly);
+    // With the fix he takes the way round. A place that no way leads to keeps the original's jump: a walk
+    // refused would leave him stuck where he is.
+    if (fix_original_bugs_ && !complete && way_round(fc, fr, fsx, fsy, tc, tr, tsx, tsy, out)) return true;
     for (auto it = r.goals().rbegin(); it != r.goals().rend(); ++it)
         out.push_back({it->x * 96 + it->sx, it->y * 96 + it->sy, it->dx, it->dy, false, it->flag});
     return !out.empty();
+}
+
+bool MovementSystem::way_round(int fc, int fr, int fsx, int fsy, int tc, int tr, int tsx, int tsy,
+                               std::vector<WorldGoal>& out) const {
+    const std::vector<std::uint32_t> cells = find_path(fc, fr, tc, tr);   // the last entry is the first step
+    if (cells.empty()) return false;
+    struct Run {
+        int dx, dy, c0, r0, c, r, lane;   // straight on from (c0, r0) to (c, r), `lane` px across the cells
+    };
+    std::vector<Run> runs;
+    int c = fc, r = fr;
+    for (auto it = cells.rbegin(); it != cells.rend(); ++it) {
+        const int nc = static_cast<int>(*it & 0xFFFF), nr = static_cast<int>(*it >> 16);
+        if (runs.empty() || runs.back().dx != nc - c || runs.back().dy != nr - r)
+            runs.push_back({nc - c, nr - r, c, r, c, r, 48});
+        runs.back().c = c = nc;
+        runs.back().r = r = nr;
+    }
+    const auto open = [this](const Run& k, int lane) {
+        for (int x = k.c0, y = k.r0;; x += k.dx, y += k.dy) {
+            for (const int along : {24, 72})
+                if (!street_quadrant(x, y, k.dx ? along : lane, k.dx ? lane : along)) return false;
+            if (x == k.c && y == k.r) return true;
+        }
+    };
+    for (Run& k : runs) k.lane = open(k, 24) ? 24 : open(k, 72) ? 72 : 48;
+    int x = fc * 96 + fsx, y = fr * 96 + fsy;
+    const auto to_x = [&](int v) {
+        if (v != x) out.push_back({v, y, v > x ? 1 : -1, 0});
+        x = v;
+    };
+    const auto to_y = [&](int v) {
+        if (v != y) out.push_back({x, v, 0, v > y ? 1 : -1});
+        y = v;
+    };
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const Run& k = runs[i];
+        const Run* next = i + 1 < runs.size() ? &runs[i + 1] : nullptr;
+        if (k.dx) {
+            to_y(k.r * 96 + k.lane);
+            to_x(k.c * 96 + (next ? next->lane : tsx));
+        } else {
+            to_x(k.c * 96 + k.lane);
+            to_y(k.r * 96 + (next ? next->lane : tsy));
+        }
+    }
+    to_x(tc * 96 + tsx);
+    to_y(tr * 96 + tsy);
+    return true;
 }
 
 bool MovementSystem::snap_toward(std::size_t entity_index, int& col, int& row, int& sx, int& sy,
@@ -1914,6 +1969,29 @@ bool MovementSystem::goto_arrived(std::size_t entity_index) const {
     const State* s = state_for(entity_index);
     return s ? (s->done && s->arrived) : false;
 }
+std::string MovementSystem::debug_indoor_leg(std::size_t i) const {
+    const State* s = state_for(i);
+    if (!s) return "none";
+    std::string out;
+    for (const int v : {static_cast<int>(s->lane_indoor), static_cast<int>(s->exiting),
+                        static_cast<int>(s->in_col), static_cast<int>(s->in_row),
+                        static_cast<int>(s->in_sx), static_cast<int>(s->in_sy),
+                        static_cast<int>(s->mode), static_cast<int>(s->directed),
+                        // everything else a load has to bring back
+                        static_cast<int>(s->done), static_cast<int>(s->arrived), static_cast<int>(s->controlled),
+                        static_cast<int>(s->pinned), static_cast<int>(s->private_stream), static_cast<int>(s->held_now),
+                        static_cast<int>(s->repath), static_cast<int>(s->plan_wait), static_cast<int>(s->run),
+                        static_cast<int>(s->zone), static_cast<int>(s->zone_run), static_cast<int>(s->leg_stop),
+                        static_cast<int>(s->dest_sx), static_cast<int>(s->dest_sy), static_cast<int>(s->lane_x),
+                        static_cast<int>(s->lane_y), static_cast<int>(s->lane_at), static_cast<int>(s->lane.size()),
+                        static_cast<int>(s->lane_stop_x), static_cast<int>(s->lane_stop_y), static_cast<int>(s->act_hold),
+                        static_cast<int>(s->act_gate), static_cast<int>(s->vt80_clear), static_cast<int>(s->path.size()),
+                        s->idle_ticks, s->dx, s->dy, s->frame_accum, static_cast<int>(s->target_col),
+                        static_cast<int>(s->target_row), static_cast<int>(s->dest_col), static_cast<int>(s->dest_row)})
+        out += (out.empty() ? "" : " ") + std::to_string(v);
+    return out;
+}
+
 std::uint8_t MovementSystem::plan_source(std::size_t entity_index) const {
     const State* st = state_for(entity_index);
     return st ? st->plan_src : 0;
@@ -1978,6 +2056,7 @@ void MovementSystem::cancel_goto(std::size_t entity_index) {
         s->lane_indoor = false;
         s->exiting = false;
         s->in_col = s->in_row = 0xFFFF;
+        s->in_sx = s->in_sy = 48;
     }
 }
 
@@ -2106,6 +2185,7 @@ bool MovementSystem::enter_after_door(Entity& e, State& s) const {
     if (s.in_col == 0xFFFF) return false;
     const int tc = s.in_col, tr = s.in_row, tsx = s.in_sx, tsy = s.in_sy;
     s.in_col = s.in_row = 0xFFFF;
+    s.in_sx = s.in_sy = 48;
     s.dest_col = static_cast<std::uint16_t>(tc);
     s.dest_row = static_cast<std::uint16_t>(tr);
     s.dest_sx = static_cast<std::int8_t>(tsx);

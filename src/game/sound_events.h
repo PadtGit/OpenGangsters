@@ -23,7 +23,6 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -184,31 +183,13 @@ inline constexpr int kSampleSiren = 14;          // class 0xD, siren condition
 inline constexpr int kSampleHorn = 21;           // class 0xD, +88 == 6/7
 inline constexpr int kSampleSirenPrecinct = 69;  // class 0xD, precinct scan
 
-// ---- the construction sounds (lane gaps1to1 r2) ------
-// ConstructionSounds_Load 0x702270 (070/00702270.txt) loads the five
-// Sound\*.raw beds - Bulldozer, Saw, Hammering, Excavator, Jackhammer, in
-// that order - as static DSBuffers (loader 0x733460: headerless mono s16
-// 22050), then TWO DuplicateSoundBuffer copies of each (0x403251), 15 handles:
-// slots 0..4 the raws, slot 5 + 2r and 6 + 2r raw r's copies. Their player is
-// the object's own multimedia timer: 0x7023F0 (thunk 0x4054CA, started at the
-// session bring-up 0x72BA90 and after every load 0x703BC0 / 0x7045F0 / 0x7047D0;
-// stopped only by 0x702520 before a reload) sets timeSetEvent(1000 ms,
-// periodic) -> 0x702460 -> 0x702470: for each of the 15 handles in order,
-// rand() & 7 >= 3 and the buffer not playing (0x733BB0: status & 5 == 0) ->
-// volume -(rand() & 0x1FFF), pan (rand() & 0x3FFF) - 0x2000 (0x733A10 flags
-// 0x16: pan vt+0x40, volume vt+0x3C, @0x7024B3 / @0x7024C3), then Play once
-// (0x733910, not looped). No position, no site, no game state: the city's
-// background noise, on its own clock, outside the SoundMgr board. Synthetic
-// sample ids outside the Sound.dat def range route the app's buffer resolver
-// at the raw files.
-inline constexpr int kSampleConstructionBase = 0x100;
-inline constexpr int kConstructionRawCount = 5;
-inline constexpr bool is_construction_sample(int s) {
-    return s >= kSampleConstructionBase &&
-           s < kSampleConstructionBase + kConstructionRawCount;
-}
-// "Sound/<name>.raw" for slot i (the 0x702270 load order); "" outside 0..4.
-std::string construction_raw_rel(int i);
+// The construction sounds (0x702270: Sound\Bulldozer / Saw / Hammering / Excavator / Jackhammer .raw,
+// 15 handles, the 1000 ms timer 0x7023F0) belong to the LOADING screen and never to play. Each of the
+// four loads makes the object, starts the timer, loads, then stops the timer (0x702520 = 0x401A9B)
+// and frees the handles (0x702230 = 0x4062F3) before the session runs: 0x72BA90 (@0x72BBA4, and
+// @0x72BDA8 on its good end), 0x703BC0 (@0x703C2A, @0x703E16), 0x7045F0 (@0x7046AF, @0x7046FA),
+// 0x7047D0 (@0x70481E, @0x70492B). NOT PORTED: a load here is one step with no picture, mostly over
+// before the timer's first second.
 
 // ---- Log.dat pan/attenuation curve (0x6AABD0 / dynamic answer A3) -----------
 struct LogCurve {
@@ -344,14 +325,6 @@ struct LoopWant {
 class SoundEventService {
 public:
     static constexpr int kSpeechSlots = 3;   // SoundMgr +0x2810 queue depth
-    // The 0x702270 object's 15 handles (5 raws + 2 copies each), outside
-    // the event board's 5 voices (Sound.dat header +36).
-    static constexpr int kConstructionHandles = 15;
-    // The app's answer to 0x733BB0 for one handle: is (sample, instance) still playing.
-    void set_instance_probe(std::function<bool(int sample, int inst)> f) {
-        instance_playing_ = std::move(f);
-    }
-
     void set_pan_curve(PanCurve c) { curve_ = std::move(c); }
     const PanCurve& pan_curve() const { return curve_; }
     // Sound.dat defs for per-clip volume/distance/doppler (nullable).
@@ -570,11 +543,6 @@ private:
     core::Msvc1998Rng bed_rng_{0xA3B1E57u};
     // The 1000 ms timer's clock (wall-clock, every frame, paused or not)
     // and its rand() (own clone: presentation only, keeps the other rows' sequences).
-    void construction_timer(std::vector<AudioEvent>& out, double dt);
-    double build_clock_s_ = 0.0;
-    double build_next_s_ = 1.0;
-    core::Msvc1998Rng build_rng_{0x7024700u};
-    std::function<bool(int, int)> instance_playing_;
 };
 
 }  // namespace goc::game

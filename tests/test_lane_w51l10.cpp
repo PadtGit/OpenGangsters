@@ -316,7 +316,7 @@ GOC_TEST(w51l10_police_roll_negative_range_takes_abs) {
     const auto next = [&]() { return script[at++ % 11]; };
     Entity e;
     e.raw_tag = 17;
-    roll_police_officer(e, 0, &*c, false, next, next);
+    roll_police_officer(e, 0, &*c, false, next, next, goc::GangSlots{});
     EXPECT_EQ(static_cast<int>(at), 11);
     EXPECT_EQ(static_cast<int>(e.attitude_hostility[0]), 13 % 5);
     EXPECT_EQ(static_cast<int>(e.attitude_fear[0]), 15 % 7);

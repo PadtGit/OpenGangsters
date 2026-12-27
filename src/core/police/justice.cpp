@@ -182,7 +182,7 @@ std::uint32_t JusticeSystem::file_crime(int order_type, EntityStore& entities,
     // mobile-list unit, Entity::no_employer; not the command person, raw_tag 31, whose
     // +0x74 is never written). 0x43B370 copies it into the stats ring's field 4.
     if ((order_type == 21 || (order_type >= 23 && order_type <= 28)) && perp.gang >= 0 &&
-        perp.gang <= 3 && !perp.no_employer && perp.raw_tag != 31 &&
+        perp.gang < kMaxGangs && !perp.no_employer && perp.raw_tag != 31 &&
         perp.kind == EntityKind::Person)
         ++gang_crimes_week_[static_cast<std::size_t>(perp.gang)];
 
@@ -328,7 +328,7 @@ bool JusticeSystem::juror_seated_ok(std::uint32_t ref) const {
 }
 
 int JusticeSystem::juror_hostility(std::uint32_t ref, int g) const {
-    if (g < 0 || g > 3) return 0;   // 0x5A2AB0 reads 0 for g >= 4
+    if (g < 0 || g >= kMaxGangs) return 0;   // 0x5A2AB0 reads 0 for g >= 4
     if (ref >= kJurorRigBase) {
         const std::uint32_t k = ref - kJurorRigBase;
         return k >= 1 && k <= rig_jurors_.size() ? rig_jurors_[k - 1][static_cast<std::size_t>(g)] : 0;
@@ -338,7 +338,7 @@ int JusticeSystem::juror_hostility(std::uint32_t ref, int g) const {
 }
 
 void JusticeSystem::rig_juror_pool(std::size_t n) {
-    rig_jurors_.assign(n, std::array<std::uint8_t, 4>{128, 128, 128, 128});
+    rig_jurors_.assign(n, per_gang<std::uint8_t>(128));
 }
 
 void JusticeSystem::reseat_legacy_jurors() {
@@ -360,7 +360,7 @@ void JusticeSystem::reseat_legacy_jurors() {
 
 void JusticeSystem::rig_juror_hostility(std::uint32_t ref, int g, std::uint8_t v) {
     const std::uint32_t k = ref - kJurorRigBase;
-    if (ref >= kJurorRigBase && k >= 1 && k <= rig_jurors_.size() && g >= 0 && g <= 3)
+    if (ref >= kJurorRigBase && k >= 1 && k <= rig_jurors_.size() && g >= 0 && g < kMaxGangs)
         rig_jurors_[k - 1][static_cast<std::size_t>(g)] = v;
 }
 
@@ -419,7 +419,7 @@ bool JusticeSystem::witness_sweep(CrimeEvent& ev, EntityStore& entities, const E
             return true;   // type 2 / 13: the jumptable's default case, no sweep
         }
     }
-    const int g = (perp.gang >= 0 && perp.gang <= 3) ? perp.gang : -1;
+    const int g = (perp.gang >= 0 && perp.gang < kMaxGangs) ? perp.gang : -1;
     if (g < 0) return true;   // both getters read 0 for g >= 4: 0 - 0 never passes > 64
 
     auto& all = entities.all_mutable();
@@ -652,7 +652,7 @@ std::vector<std::uint32_t> JusticeSystem::held_man_released(std::uint32_t man_in
     const auto faction_of = [&](std::uint32_t s1) {
         if (s1 == 0 || s1 > all.size()) return -1;
         const int g = all[s1 - 1].gang;
-        return (g >= 0 && g <= 3) ? g : 15;
+        return (g >= 0 && g < kMaxGangs) ? g : 15;
     };
     constexpr std::size_t kNone = static_cast<std::size_t>(-1);
     std::size_t v2 = kNone;
@@ -1001,7 +1001,7 @@ std::size_t pick_detective(const std::vector<std::size_t>& pool, std::size_t fro
         if (pool[k] >= all.size()) continue;
         const Entity& o = all[pool[k]];
         int res = 128;
-        if (gang >= 0 && gang < 4) {
+        if (gang >= 0 && gang < kMaxGangs) {
             const auto g = static_cast<std::size_t>(gang);
             res = (static_cast<int>(o.attitude_hostility[g]) -
                    static_cast<int>(o.attitude_fear[g]) + 256) >> 1;
@@ -1454,7 +1454,7 @@ void JusticeSystem::police_investigation_weekly(EntityStore& entities, JusticeWe
                     const std::uint32_t s1 = c.suspects.front();
                     if (s1 > 0 && s1 <= all.size()) {
                         const int g = all[s1 - 1].gang;
-                        faction = (g >= 0 && g <= 3) ? g : 15;
+                        faction = (g >= 0 && g < kMaxGangs) ? g : 15;
                     }
                 }
                 if (on_payroll_of(head, faction)) {
@@ -1466,7 +1466,7 @@ void JusticeSystem::police_investigation_weekly(EntityStore& entities, JusticeWe
                     for (std::size_t j = 0; j < c.witnesses.size(); ++j) {
                         const std::uint32_t w1 = c.witnesses[j];
                         int hostility = 0, fear = 0;
-                        if (faction < 4 && w1 > 0 && w1 <= all.size()) {
+                        if (faction < kMaxGangs && w1 > 0 && w1 <= all.size()) {
                             hostility =
                                 all[w1 - 1].attitude_hostility[static_cast<std::size_t>(faction)];
                             fear = all[w1 - 1].attitude_fear[static_cast<std::size_t>(faction)];
@@ -1684,7 +1684,7 @@ void JusticeSystem::fbi_investigation_weekly(EntityStore& entities, JusticeWeekl
                     const Entity& mgr = all[cell->runner_entity - 1];
                     if (mgr.alive && mgr.raw_tag == 28) {
                         const int mg = mgr.gang;
-                        const int press = (mg >= 0 && mg < 4)
+                        const int press = (mg >= 0 && mg < kMaxGangs)
                                               ? fbi_.pressure[static_cast<std::size_t>(mg)]
                                               : 0;
                         solved = c.suspicion + skill + press >
@@ -1820,10 +1820,10 @@ void JusticeSystem::docket_pass(EntityStore& entities, std::uint8_t owner,
 void JusticeSystem::fbi_gang_suspicion_weekly(std::vector<GangDef>& gangs,
                                               const std::vector<GangLedger>& week,
                                               const EntityStore& entities,
-                                              int opponents) {
+                                              int opponents, int ignored_percent) {
     const auto& all = entities.all();
     const int op18 = row_for(18).suspicion;
-    for (std::size_t g = 0; g < gangs.size() && g < 4; ++g) {
+    for (std::size_t g = 0; g < gangs.size() && g < kMaxGangs; ++g) {
         GangDef& gd = gangs[g];
         if (!gd.active) continue;
         const bool ai = !gd.human;   // 0x407AF4 = the city+1532+g AI byte
@@ -1844,6 +1844,7 @@ void JusticeSystem::fbi_gang_suspicion_weekly(std::vector<GangDef>& gangs,
         }
         std::int64_t base = factor * legal / 10;
         if (base < 100) base = 100;
+        base = base * ignored_percent / 100;   // a custom game can let more illegal money pass
         int v2 = 0;
         const std::uint32_t a1 = gd.accountant_index1;
         if (a1 > 0 && a1 <= all.size() && all[a1 - 1].alive &&
@@ -1883,7 +1884,7 @@ void JusticeSystem::fbi_weekly_plan(EntityStore& entities,
     // Steps 1-2 run per gang under the GangCommand gate (0x4F5AE0:
     // the command alive and not arrested — the recode's command person is
     // the gang's tag-31 leader, alive and at large).
-    for (std::size_t g = 0; g < gang_n && g < 4; ++g) {
+    for (std::size_t g = 0; g < gang_n && g < kMaxGangs; ++g) {
         std::uint32_t boss1 = 0;
         for (std::size_t i = 0; i < all.size(); ++i) {
             const Entity& e = all[i];
@@ -2020,7 +2021,7 @@ void JusticeSystem::fbi_weekly_plan(EntityStore& entities,
             if (!mgr.alive || mgr.raw_tag != 28) continue;
             const int mg = mgr.gang;
             const int press =
-                (mg >= 0 && mg < 4) ? fbi_.pressure[static_cast<std::size_t>(mg)]
+                (mg >= 0 && mg < kMaxGangs) ? fbi_.pressure[static_cast<std::size_t>(mg)]
                                     : 0;
             if (c.suspicion + static_cast<int>(fbi_.zeal) + press >
                 static_cast<int>(mgr.organisation) +
@@ -2050,11 +2051,11 @@ void JusticeSystem::fbi_weekly_plan(EntityStore& entities,
     // the accountant, the lawyer, +0x13C, +0x15C, +0x1BC, the lieutenants' lists); a man the
     // recode lists but the snapshot lacks follows in store order.
     {
-        const int start = static_cast<int>(rng.below(4));
+        const int start = static_cast<int>(rng.below(walk_slots_.n));
         std::vector<std::size_t> seq;
         std::vector<char> seen(all.size(), 0);
-        for (int k = 0; k < 4; ++k) {
-            const int g = (start + k) % 4;
+        for (int k = 0; k < walk_slots_.n; ++k) {
+            const int g = (start + k) % walk_slots_.n;
             seq.clear();
             std::fill(seen.begin(), seen.end(), static_cast<char>(0));
             for (const std::uint32_t i : walk_order_[static_cast<std::size_t>(g)])
@@ -2103,7 +2104,7 @@ int JusticeSystem::verdict_roll(CourtCase& cc, CrimeEvent& crime,
     if (first1 == 0 || first1 > all.size()) return 3;
     const int g = all[first1 - 1].gang;   // < 0 = no faction 0..3
     const auto hostility = [g](const Entity& p) {
-        return (g >= 0 && g <= 3) ? static_cast<int>(p.attitude_hostility[static_cast<std::size_t>(g)])
+        return (g >= 0 && g < kMaxGangs) ? static_cast<int>(p.attitude_hostility[static_cast<std::size_t>(g)])
                                   : 0;
     };
 
@@ -2163,7 +2164,7 @@ int JusticeSystem::verdict_roll(CourtCase& cc, CrimeEvent& crime,
     // old Entity::stealth proxy); only a gang without one draws hired counsel
     // rand%40 + 80 — the draw happens in that branch alone, before the rand%66.
     int defence = -1;
-    if (gangs && g >= 0 && g <= 3 && static_cast<std::size_t>(g) < gangs->size()) {
+    if (gangs && g >= 0 && g < kMaxGangs && static_cast<std::size_t>(g) < gangs->size()) {
         const std::uint32_t att1 = (*gangs)[static_cast<std::size_t>(g)]
                                        .attorney_index1;
         if (att1 > 0 && att1 <= all.size() && all[att1 - 1].alive)
@@ -2329,6 +2330,7 @@ void JusticeSystem::court_case_sync(EntityStore& entities,
                                 // Sentence/10 picks prison vs chair (outcome flavor only —
                                 // 04 §11.1).
                                 out.human_boss_convicted = true;
+                                if (g < kMaxGangs) out.human_bosses_convicted |= static_cast<std::uint8_t>(1u << g);
                                 int weeks = rowdef.sentence / 10;
                                 if (weeks < 1) weeks = 1;
                                 if (weeks > 52) weeks = 52;
@@ -2350,7 +2352,7 @@ void JusticeSystem::court_case_sync(EntityStore& entities,
                         // Entity::stealth on tag-22 officials, the byte the
                         // verdict roll reads), not the judge's id hash.
                         if (fin_biz && crime->attorney_index1 > 0 &&
-                            crime->attorney_index1 <= all.size() && g <= 3) {
+                            crime->attorney_index1 <= all.size() && g < kMaxGangs) {
                             const int pros_skill =
                                 all[crime->attorney_index1 - 1].stealth;
                             if (loyalty_add + s.loyalty < pros_skill &&
@@ -2500,13 +2502,13 @@ std::uint32_t JusticeSystem::pick_official(EntityStore& entities, std::uint8_t t
         const Entity& p = all[i];
         if (p.kind != EntityKind::Person || !p.alive || p.raw_tag != tag || p.retired_judge) continue;
         std::int64_t sum = 0;
-        for (std::uint32_t w : p.caseload) sum += static_cast<std::int32_t>(w);
+        for (std::uint32_t w : all_gangs(p.caseload)) sum += static_cast<std::int32_t>(w);
         if (sum < least) {
             least = sum;
             best = static_cast<std::uint32_t>(i) + 1;
         }
     }
-    if (best != 0 && gang >= 0 && gang < 4) ++all[best - 1].caseload[static_cast<std::size_t>(gang)];
+    if (best != 0 && gang >= 0 && gang < kMaxGangs) ++all[best - 1].caseload[static_cast<std::size_t>(gang)];
     return best;
 }
 

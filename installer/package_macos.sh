@@ -4,7 +4,8 @@
 #
 # Usage (on a Mac, from any folder):  bash installer/package_macos.sh [--clean]
 #
-# Needs: Xcode 16+ command line tools, CMake 3.24+ and Ninja.
+# Needs: Xcode 16+ command line tools, CMake 3.24+ and Ninja. The libraries'
+# sources (SDL3, OpenSSL, GameNetworkingSockets, protobuf) are downloaded.
 # Output: dist/OpenGangsters-<version>-macos.zip
 #
 # The app is signed ad hoc, not with an Apple Developer ID, so macOS asks the
@@ -20,13 +21,42 @@ min_macos=11.0
 version="$(sed -nE 's/^[[:space:]]+VERSION ([0-9.]+).*/\1/p' "$root/CMakeLists.txt" | head -1)"
 [ -n "$version" ] || { echo "project VERSION not found in CMakeLists.txt"; exit 1; }
 
+# OpenSSL for multiplayer: macOS has none for programs, and Homebrew's is for one
+# processor and this Mac's own macOS. Static, for both processors. It trusts the
+# authorities in macOS' /etc/ssl/cert.pem and reads no settings file.
+ssl_version=3.5.10
+ssl_sha256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+ssl="$build/openssl"
+if [ ! -f "$ssl/ready-$ssl_version" ]; then
+    rm -rf "$ssl"; mkdir -p "$ssl/lib"
+    curl -fsSL --retry 3 -o "$ssl/src.tar.gz" \
+        "https://github.com/openssl/openssl/releases/download/openssl-$ssl_version/openssl-$ssl_version.tar.gz"
+    echo "$ssl_sha256  $ssl/src.tar.gz" | shasum -a 256 -c -
+    for a in arm64 x86_64; do
+        mkdir "$ssl/$a"
+        tar -xzf "$ssl/src.tar.gz" -C "$ssl/$a" --strip-components 1
+        (cd "$ssl/$a"
+         ./Configure "darwin64-$a-cc" no-shared no-module no-apps no-tests no-docs no-autoload-config \
+             --prefix=/usr/local --openssldir=/etc/ssl "-mmacosx-version-min=$min_macos" > configure.log
+         make -j"$(sysctl -n hw.ncpu)" build_libs > make.log 2>&1 || { tail -40 make.log; exit 1; })
+    done
+    for l in libcrypto libssl; do
+        lipo -create "$ssl/arm64/$l.a" "$ssl/x86_64/$l.a" -output "$ssl/lib/$l.a"
+    done
+    # One set of headers serves both: the game uses no part of them that depends on the processor.
+    diff -r "$ssl/arm64/include/openssl" "$ssl/x86_64/include/openssl" || echo "note: OpenSSL's headers differ as shown"
+    cp -R "$ssl/arm64/include" "$ssl/include"
+    touch "$ssl/ready-$ssl_version"
+fi
+
 # SDL3 is always built here: a Homebrew copy would be for one processor only.
 # The binaries carry only the bundle's rpaths (not the build tree's) and no
 # build folder paths (__FILE__ / assert strings are made relative to the root).
 cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=$min_macos \
-      -DGOC_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+      -DGOC_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DGOC_TRIM_PATHS=ON \
+      "-DOPENSSL_ROOT_DIR=$ssl" -DOPENSSL_USE_STATIC_LIBS=ON \
       -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON \
       "-DCMAKE_C_FLAGS=-ffile-prefix-map=$root/=" \
       "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$root/=" \
@@ -49,6 +79,12 @@ plutil -lint "$app/Contents/Info.plist"
 strip -x "$exe" "$sdl"
 cp "$root/README.md" "$root/THIRD_PARTY_NOTICES.md" "$stage/"
 if [ -f "$root/LICENSE" ]; then cp "$root/LICENSE" "$stage/"; fi
+mkdir "$stage/licenses"
+cp "$root/third_party/libsmacker/COPYING" "$stage/licenses/libsmacker-COPYING.txt"
+cp "$root/third_party/gamenetworkingsockets/LICENSE" "$stage/licenses/GameNetworkingSockets-LICENSE.txt"
+cp "$root/third_party/protobuf/LICENSE" "$stage/licenses/protobuf-LICENSE.txt"
+cp "$build/_deps/sdl3-src/LICENSE.txt" "$stage/licenses/SDL3-LICENSE.txt"
+cp "$ssl/arm64/LICENSE.txt" "$stage/licenses/OpenSSL-LICENSE.txt"
 
 # Both programs must hold both processors' code.
 for f in "$exe" "$sdl"; do

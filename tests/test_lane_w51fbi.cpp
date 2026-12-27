@@ -150,7 +150,7 @@ GOC_TEST(w51fbi_agent_roll_bytes) {
         FbiAgent a;
         goc::core::roll_fbi_agent(
             a, c.diff, fbi_constants(), [&]() { return stat[si++]; },
-            [&]() { return att[ai++]; });
+            [&]() { return att[ai++]; }, goc::GangSlots{});
         EXPECT_EQ(si, std::size_t{3});
         EXPECT_EQ(ai, std::size_t{8});
         const int want_weapon = c.skill >= 0xD2 ? 3 : c.weapon;

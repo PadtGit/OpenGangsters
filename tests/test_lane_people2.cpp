@@ -78,7 +78,7 @@ std::uint32_t p2_team_link(const World& w, std::uint32_t index1) {
     const auto& all = w.entities().all();
     if (index1 == 0 || index1 > all.size()) return 0;
     const Entity& e = all[index1 - 1];
-    std::array<std::uint32_t, 4> cmd{};
+    goc::core::GangCommands cmd{};
     for (std::size_t g = 0; g < 4; ++g) cmd[g] = w.designated_boss_index1(g);
     if (goc::core::person_class(e, index1, &cmd) == 31) return index1;
     return e.crew_leader_index1;
@@ -313,7 +313,8 @@ GOC_TEST(people2_generated_constables_run_0x516240_in_full) {
     const goc::data::GameConstants* k = r.assets.game_constants ? &*r.assets.game_constants : nullptr;
     struct Cop {
         std::uint16_t row;
-        std::array<std::uint8_t, 4> stats, host, fear;
+        std::array<std::uint8_t, 4> stats;
+        goc::PerGang<std::uint8_t> host, fear;
         std::uint8_t first, second, ethnic;
     };
     std::map<std::uint32_t, Cop> gen_roll, pre, now;
@@ -446,7 +447,7 @@ GOC_TEST(people2_buy_book_hands_off_to_the_team_link) {
     World w;
     EXPECT(w.load(*secs));
     const auto& all = w.entities().all();
-    std::array<std::uint32_t, 4> cmd{};
+    goc::core::GangCommands cmd{};
     for (std::size_t g = 0; g < 4; ++g) cmd[g] = w.designated_boss_index1(g);
     std::uint32_t member = 0, lieutenant = 0, loner = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {

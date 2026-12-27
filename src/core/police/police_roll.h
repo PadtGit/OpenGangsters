@@ -35,7 +35,7 @@ inline std::uint8_t police_weapon_for(std::uint8_t melee) {
 
 template <class StatNext, class AttitudeNext>
 void roll_police_officer(Entity& e, int difficulty, const data::GameConstants* constants,
-                         bool sergeant, StatNext&& stat, AttitudeNext&& attitude) {
+                         bool sergeant, StatNext&& stat, AttitudeNext&& attitude, GangSlots slots) {
     std::uint32_t span = 36, base = 5;   // the else arm (difficulty 1 and 3)
     std::uint8_t melee = 0;
     if (difficulty == 0) {
@@ -68,7 +68,7 @@ void roll_police_officer(Entity& e, int difficulty, const data::GameConstants* c
     const std::uint32_t fear_range = range(data::constant_or(constants, 18, 128));
     const std::int32_t fear_base = data::constant_or(constants, 19, 0);
     const std::int32_t squeal_base = data::constant_or(constants, 71, 200);
-    for (std::size_t k = 0; k < 4; ++k) {
+    for (std::size_t k = 0; k < slots; ++k) {
         const std::int32_t h =
             (host_base + static_cast<std::int32_t>(attitude() % host_range)) & 0xFF;
         std::int32_t f = static_cast<std::int32_t>(attitude() % fear_range) + fear_base;

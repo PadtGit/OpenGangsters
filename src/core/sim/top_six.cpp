@@ -64,7 +64,7 @@ bool top_six_submit(TopSix& t, const std::vector<Entity>& people,
 }
 
 TopSix top_six_rebuild(const std::vector<Entity>& people,
-                       const std::array<GangSpecials, 4>& gangs,
+                       const PerGang<GangSpecials>& gangs,
                        const std::vector<char>* posted,
                        const std::vector<std::uint32_t>* hood_list) {
     TopSix t;
@@ -141,13 +141,13 @@ TopSix top_six_rebuild(const std::vector<Entity>& people,
 // 0x5C4C20 (@0x5C4DDF-@0x5C4E12): every non-null slot is made known to the four
 // gangs, 0x4077C0 = 0x4615A0 for g = 0..3 (OR only: +0x84 |= ((1 << g) & 0xF) << 8). The
 // recode never stores a man's own gang bit (Entity::identity_known_to implies it).
-void top_six_mark_known(const TopSix& t, std::vector<Entity>& people) {
+void top_six_mark_known(const TopSix& t, std::vector<Entity>& people, GangSlots gangs) {
     for (std::size_t k = 0; k < t.slot.size(); ++k) {
         const std::uint32_t i1 = t.slot[k];
         if (i1 == 0 || i1 > people.size()) continue;
         Entity& e = people[i1 - 1];
-        std::uint8_t mask = 0x0F;
-        if (e.gang >= 0 && e.gang < 4) mask = static_cast<std::uint8_t>(mask & ~(1u << e.gang));
+        auto mask = static_cast<std::uint8_t>(gangs.mask());
+        if (e.gang >= 0 && e.gang < kMaxGangs) mask = static_cast<std::uint8_t>(mask & ~(1u << e.gang));
         e.identity_known_mask = static_cast<std::uint8_t>(e.identity_known_mask | mask);
     }
 }

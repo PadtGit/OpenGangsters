@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "data/gangs.h"
 #include "core/rng/draw_trace.h"
 #include "core/sim/legal_node.h"
 #include "core/economy/economy.h"
@@ -40,6 +41,7 @@
 #include "core/police/raid_squad.h"
 #include "core/police/witness.h"
 #include "core/rng/rng.h"
+#include "core/rules/rule_tables.h"
 #include "core/sim/gang.h"
 #include "core/sim/gang_lists.h"
 #include "core/sim/meetings.h"
@@ -92,15 +94,15 @@ struct WeeklyReport {
 // 0x6FA0A0) top = max(I/4, max skill), mean = (I/4 + sum skills) / 11,
 // stars = #skills > 52; for 26/27 (0x461B30 / 0x461B20 / 0x463440) I/4,
 // I/4, 0. g = his gang (the attitude terms are 0 for g outside 0..3).
-int wage_quote(const Entity& e);
+int wage_quote(const Entity& e, int percent = 100);
 // 0x4607B0 (thunk 0x404313): the same figure with the attitude terms read for
 // `faction` (the man's +0x84 & 0x1F: his employer, or the gang that listed him).
-int hire_value(const Entity& e, int faction);
+int hire_value(const Entity& e, int faction, int percent = 100);
 // 0x460870(class), the quote for a class byte the man does not
 // hold yet: base 100 for 26 / 27 / 31, 50 for 28 / 29 (else 0), the same terms as
 // 0x460A20, and when his stored demand +0x9A + 20 >= that figure it returns the demand
 // instead. The promotion confirm 0x5EDB40 and apply 0x67DC90 read it with 31.
-int wage_quote_for_class(const Entity& e, int cls);
+int wage_quote_for_class(const Entity& e, int cls, int percent = 100);
 
 // Weekly stat snapshot (graphs page source; pushed after each economy commit).
 // The retail Graphs section plots SEVEN series over the
@@ -127,11 +129,14 @@ struct WeekStat {
 // own = min(field0 / 1000, 20000) + field1 / 3 + field2 over the four gangs' sum (1 when
 // not positive), 100 * own / sum, then the remainder walk that brings the four to 100
 // (one point per gang from gang 0, up to four a pass). Writes s.gang_power.
-void stats_power_shares(WeekStat& s);
+void stats_power_shares(WeekStat& s, GangSlots slots);
 
 class World : private IBusinessOps {
 public:
     World();
+    // Set before boot. A saved city keeps its rules even when the menu changes.
+    void set_fix_original_bugs(bool enabled);
+    bool fix_original_bugs() const { return fix_original_bugs_; }
 
     // Build the world from a decompressed scenario's sections + its section-2 grid.
     // Returns false if the map fails to parse. Section 1 (live economy state:
@@ -152,7 +157,7 @@ public:
                         std::vector<GangDef>&& gangs,
                         std::vector<Entity>&& entities,
                         const VictoryInfo& victory,
-                        const std::array<int, 4>* garage_seed = nullptr,
+                        const PerGang<int>* garage_seed = nullptr,
                         const std::array<std::array<int, 2>, 6>* civic_doors = nullptr,
                         const std::uint8_t* fbi_zeal = nullptr,    // 0x4F3EA0's byte
                         const std::vector<FbiAgent>* fbi_pool = nullptr,   // 0x4F3EA0's agents
@@ -213,6 +218,7 @@ public:
     int advance(double real_dt_seconds, const FrameClock* fast = nullptr);
 
     const CityGrid* grid() const { return grid_ ? &*grid_ : nullptr; }
+    GangSlots gang_slots() const { return grid_ ? grid_->gang_slots() : GangSlots{}; }
     const EntityStore& entities() const { return entities_; }
     // Copy the scenario command strings onto an authored boss whose entity has none.
     void refill_authored_command_names();
@@ -230,6 +236,43 @@ public:
     const Scheduler& scheduler() const { return scheduler_; }
     // Weekly win/lose outcome (Outcome::None while the game continues).
     Outcome outcome() const { return outcome_; }
+
+    // ---- seats (recode; retail's city+0x505 is the local gang, city+0x5FC the
+    // AI bytes). GangDef::human is the SHARED rule: every peer agrees which gangs people play. The
+    // local gang is this PC's VIEW only: never saved, never hashed, never read by a rule.
+    bool human_gang(int g) const {
+        return g >= 0 && static_cast<std::size_t>(g) < gangs_.size() &&
+               gangs_[static_cast<std::size_t>(g)].human;
+    }
+    int first_human() const {   // -1 none
+        for (std::size_t g = 0; g < gangs_.size(); ++g)
+            if (gangs_[g].human) return static_cast<int>(g);
+        return -1;
+    }
+    std::size_t human_count() const {
+        std::size_t n = 0;
+        for (const GangDef& g : gangs_) n += g.human ? 1u : 0u;
+        return n;
+    }
+    bool multiplayer() const { return human_count() > 1; }
+    // Name the seats people play (bit g). Session start only; false (nothing changed) for an empty
+    // mask or a bit on a missing or inactive gang.
+    bool set_human_gangs(std::uint8_t mask);
+    // This seat gives up. Its gang stays in the city without orders, as after a defeat. The
+    // match ends at once when no person is left in it. False: the seat was not playing.
+    bool concede(int seat);
+    // The gang this PC plays; -1 (the default) = the first human, the single-player rule.
+    void set_local_gang(int g) { local_gang_ = g; }
+    int local_gang() const { return human_gang(local_gang_) ? local_gang_ : first_human(); }
+    // One seat's own result. Single player: outcome(). Multiplayer: None while the seat still plays.
+    Outcome outcome_for(int g) const {
+        if (!multiplayer() || g < 0 || g >= gang_slots()) return outcome_;
+        return seat_outcome_[static_cast<std::size_t>(g)];
+    }
+    bool seat_out(int g) const {   // beaten: outcome_for is a loss while the match goes on
+        return multiplayer() && g >= 0 && g < gang_slots() &&
+               outcome_is_lose(seat_outcome_[static_cast<std::size_t>(g)]);
+    }
     // (MODES-1): city+0x2EC2, the tutorial byte. Set by the session build's mode 6
     // (0x72BA90 L178) and cleared by every load (0x653560 L747); never saved (the 0x65D320
     // writer has no such byte). While set, the week-1/2 rollover latches outcome 1 with no
@@ -260,7 +303,7 @@ public:
     // rollover. Live men are `human_member_live`.
     bool human_member_tab(std::size_t unit) const;
     // The four gangs' command slots (person_class's `cmd`).
-    const std::array<std::uint32_t, 4>& gang_boss_indices() const { return gang_boss_index1_; }
+    const PerGang<std::uint32_t>& gang_boss_indices() const { return gang_boss_index1_; }
     std::uint32_t designated_boss_index1(std::size_t g) const {
         return g < gang_boss_index1_.size() ? gang_boss_index1_[g] : 0;
     }
@@ -289,6 +332,7 @@ public:
     // the victory targets, the go-straight $250k gate and the HoF wealth
     // term read — treasury + premises values + weapon power/2, staged.
     std::int64_t gang_wealth_rating(std::size_t g) const;
+    std::vector<std::int64_t> gang_wealth_ratings() const;   // every gang's, in one walk over the city
     // (D): the weekly rebuild of the command lists the rating walks (0x6E0890, rollover
     // step 20, after the sale pass), and its test hook.
     void rebuild_gang_lists();
@@ -296,8 +340,8 @@ public:
     // The ordered gang lists (gang_lists.h). The sim writes them at the retail sites
     // (list_add = 0x45C670, list_remove = 0x4A1740); the const readers (the gang page's tabs)
     // only order by them (order_lt_fc). GOCS v192.
-    const GangLists& gang_lists(std::size_t g) const { return gang_lists_[g & 3]; }
-    GangLists& gang_lists_mutable(std::size_t g) { return gang_lists_[g & 3]; }
+    const GangLists& gang_lists(std::size_t g) const { return gang_lists_[g & (kMaxGangs - 1)]; }
+    GangLists& gang_lists_mutable(std::size_t g) { return gang_lists_[g & (kMaxGangs - 1)]; }
     const OrderedList* crew_list_of(std::uint32_t leader1) const {
         const auto it = person_lists_.find(leader1);
         return it == person_lists_.end() ? nullptr : &it->second.crew;
@@ -354,7 +398,7 @@ public:
     // Lane GAPMISC r2: 0x6F0320's refill of each org's followers to 8 (main-stream 0x702710 draws).
     void run_press_refill();
     std::int32_t power_share(std::size_t g) const {
-        return g < 4 ? power_share_[g] : 0;
+        return g < gang_slots() ? power_share_[g] : 0;
     }
     // Test/debug hook: mutate a gang's treasury (bankruptcy paths etc.).
     void debug_set_gang_cash(std::size_t g, std::int64_t cash) {
@@ -374,8 +418,8 @@ public:
     void debug_set_week(std::uint32_t w) { week_ = w; }
     // Test/debug hooks: stage the evaluator's boss-conviction
     // latch (+1229) and the go-straight counter (+1256) directly.
-    void debug_set_boss_convicted(bool v) { boss_convicted_ = v; }
-    void debug_set_straight_weeks(int v) { straight_weeks_ = v; }
+    void debug_set_boss_convicted(bool v, int g = -1) { boss_convicted_[seat_slot(g)] = v; }
+    void debug_set_straight_weeks(int v, int g = -1) { straight_weeks_[seat_slot(g)] = v; }
     // Test/debug hooks: stage the +0x518 AI weekly budget and run
     // one gang's purchase lanes in isolation — the treasury-floor
     // regression surface (purchases must never spend into the survival
@@ -426,7 +470,7 @@ public:
     // the weekly hire's cull (0x6D7080) and the end of the AI's turn
     // (0x6D6070) put a free man back. GOCS v66.
     const std::vector<std::uint32_t>& reserve_list() const { return reserve_list_; }
-    const std::array<std::vector<std::uint32_t>, 4>& demote_grudge() const { return demote_grudge_; }
+    const PerGang<std::vector<std::uint32_t>>& demote_grudge() const { return demote_grudge_; }
     // S26: the persons the J9 decay 0x660E60 destroyed (index + 1; World::destroy_person).
     const std::vector<std::uint32_t>& destroyed_persons() const { return destroyed_; }
     // (lane bodies, GOCS v266): the limbo bank, city +0x24 (the list 0x663A00 drains at
@@ -473,6 +517,8 @@ public:
         teams[0].men = men;
         teams[0].orders = std::move(orders);
         teams[0].promoted = promoted;
+        prepare_ai_teams(g, teams);
+        commit_ai_team(g, teams.front());
         muster_ai_teams(g, std::move(teams));
     }
     // Test/debug hook: task 30 0x6760B0's Recruiting batch for gang g (the orders
@@ -513,6 +559,7 @@ public:
     bool debug_export_anchor(bool docks, int& col, int& row) const {
         return export_anchor(docks, col, row);
     }
+    bool imported_play() const { return rng_->imported_play(); }
     std::uint64_t debug_rng_state() const {
         std::uint64_t st = 0;
         if (!rng_ || !rng_->capture_state(st)) return 0;
@@ -520,25 +567,18 @@ public:
     }
     // S0: the per-actor draw trace (core/rng/draw_trace.h). Wraps the stream
     // (forwarding every call: the sim is byte-identical on or off); test / investigation only.
-    void enable_draw_trace(bool on) {
-        auto* t = dynamic_cast<TracingRng*>(rng_.get());
-        if (on && !t) rng_ = std::make_unique<TracingRng>(std::move(rng_));
-        else if (!on && t) rng_ = t->release_inner();
-    }
+    void enable_draw_trace(bool on) { rng_->enable(on); }
     const std::vector<DrawEntry>* draw_trace() const {
-        const auto* t = dynamic_cast<const TracingRng*>(rng_.get());
-        return t ? &t->entries() : nullptr;
+        return rng_->enabled() ? &rng_->entries() : nullptr;
     }
-    void clear_draw_trace() {
-        if (auto* t = dynamic_cast<TracingRng*>(rng_.get())) t->clear();
-    }
+    void clear_draw_trace() { rng_->clear(); }
     std::uint8_t debug_planner_crew(OrderKind k) const { return ai_planner_crew(k); }
     // The quota pass 0x6D7080 f.449-f.608 and the staff pay 0x4B4D40 alone.
     std::vector<std::size_t> debug_ai_quota_lieutenants(std::size_t g, std::vector<std::size_t>& pool) {
         return ai_quota_lieutenants(g, pool);
     }
     void debug_ai_staff_pay(std::size_t g) { ai_staff_pay(g); }
-    const std::vector<std::size_t>& debug_ai_week_hot(std::size_t g) const { return ai_week_hot_[g < 4 ? g : 0]; }
+    const std::vector<std::size_t>& debug_ai_week_hot(std::size_t g) const { return ai_week_hot_[g < gang_slots() ? g : 0]; }
     // Test/debug hook: the rollover's Buy settle (0x49B700 case 6).
     void debug_settle_week_buys() { settle_week_buys(); }
     // Test/debug hook: the human men's weekly order delete.
@@ -547,13 +587,13 @@ public:
     // took (0x6D4690's pool count) and the men 0x6D7080's quota made lieutenants
     // of fresh teams. Diagnostic only: not saved, rewritten by every AI week.
     const std::vector<std::size_t>& debug_ai_week_free(std::size_t g) const {
-        return ai_week_free_[g < 4 ? g : 0];
+        return ai_week_free_[g < gang_slots() ? g : 0];
     }
     const std::vector<std::size_t>& debug_ai_week_quota(std::size_t g) const {
-        return ai_week_quota_[g < 4 ? g : 0];
+        return ai_week_quota_[g < gang_slots() ? g : 0];
     }
     // The pool count the recruit wave's gate was given (0x6D4690 v99, hot men included).
-    std::size_t debug_ai_week_wave_pool(std::size_t g) const { return ai_week_wave_pool_[g < 4 ? g : 0]; }
+    std::size_t debug_ai_week_wave_pool(std::size_t g) const { return ai_week_wave_pool_[g < gang_slots() ? g : 0]; }
     // Test/debug read: gang g's last AI week, each order planted with the type
     // of the task that planted it (0x6751F0's creating GangTask, ecx). Diagnostic
     // only: not saved, rewritten by every AI week.
@@ -562,7 +602,7 @@ public:
         std::uint8_t task = 0;
     };
     const std::vector<AiPlantNote>& debug_ai_week_plants(std::size_t g) const {
-        return ai_week_plants_[g < 4 ? g : 0];
+        return ai_week_plants_[g < gang_slots() ? g : 0];
     }
     // Test hook: a fixture that stages one weekly pass skips the opening plan.
     void debug_skip_opening_plan() { opening_plan_checked_ = true; }
@@ -570,7 +610,7 @@ public:
     // this World (not saved; tests count the weekly plans with it).
     std::uint32_t debug_ai_think_runs() const { return ai_think_runs_; }
     // GAPBOOK: the 0x4D0010 book (accepted targeted Recruits per gang) and its rollover settle.
-    std::array<std::vector<std::uint32_t>, 4>& debug_recruit_wage_reports() {
+    PerGang<std::vector<std::uint32_t>>& debug_recruit_wage_reports() {
         return recruit_wage_reports_;
     }
     void debug_settle_recruit_wage_reports() { settle_recruit_wage_reports(); }
@@ -588,21 +628,21 @@ public:
     // The 0x6DEED0 intel block me holds on rival (rebuilt
     // by every gang-AI think; debug_rebuild_intel runs the builder alone).
     const RivalIntel& intel(std::size_t me, std::size_t rival) const {
-        return intel_[me & 3][rival & 3];
+        return intel_[me & (kMaxGangs - 1)][rival & (kMaxGangs - 1)];
     }
     void debug_rebuild_intel(std::size_t me, std::size_t rival) {
-        ai_rebuild_intel(me, rival);
+        ai_rebuild_intel(me, static_cast<int>(rival));
     }
     // Test hooks: the report moves alone, and the classifier
     // on explicit pre-fill takings; set_income_task pins a classified id.
-    std::array<std::array<std::int32_t, 2>, 4> debug_takings_reports() {
+    PerGang<std::array<std::int32_t, 2>> debug_takings_reports() {
         return run_weekly_takings_reports();
     }
     void debug_income_classifier(
-        const std::array<std::array<std::int32_t, 2>, 4>& pre) {
+        const PerGang<std::array<std::int32_t, 2>>& pre) {
         run_weekly_income_classifier(pre);
     }
-    const GangStrategy& debug_strategy(std::size_t g) const { return strategies_[g & 3]; }
+    const GangStrategy& debug_strategy(std::size_t g) const { return strategies_[g & (kMaxGangs - 1)]; }
     // The 0x6761B0 scout batch with `slots` idle units of gang g.
     std::vector<Order> debug_plan_scouts(std::size_t g, int nibble, std::size_t slots) {
         std::vector<std::size_t> units(slots, 0);
@@ -620,11 +660,11 @@ public:
     }
     void debug_run_city_list_weeklies() { run_city_list_weeklies(); }
     void debug_clear_scout_marks() {
-        for (OrderArea& a : ai_scout_marks_) a.clear_all();
+        for (OrderArea& a : all_gangs(ai_scout_marks_)) a.clear_all();
     }
     bool debug_ai_scatter_point(int& col, int& row, int r) { return ai_scatter_point(col, row, r); }
     void debug_set_income_task(std::size_t me, std::size_t rival, int task) {
-        intel_[me & 3][rival & 3].income_task = task;
+        intel_[me & (kMaxGangs - 1)][rival & (kMaxGangs - 1)].income_task = task;
     }
     // Test/debug hook: one weekly population upkeep pass.
     void debug_run_weekly_population() { run_weekly_population(); }
@@ -710,7 +750,11 @@ public:
         return true;
     }
     // New Game page: rename the human gang's leader.
-    void set_human_gang_name(const std::string& name) {
+    void set_human_gang_name(const std::string& name, int gang = -1) {
+        if (human_gang(gang)) {
+            gangs_[static_cast<std::size_t>(gang)].name = name;
+            return;
+        }
         for (GangDef& g : gangs_)
             if (g.human) { g.name = name; break; }
     }
@@ -753,7 +797,15 @@ public:
         justice_.set_crime_table(t);
         orders_.set_crime_table(t);
         meetings_.set_crime_table(t);   // U7: the crew prune (0x522EA0)
+        // A custom game's week. The clock counts two units for each unit of order time (0x654C50
+        // 720000 and 12000; a tick is 30).
+        if (const int week = week_time(); week != week_time_) {
+            week_time_ = week;
+            ticks_per_week_ = 2u * static_cast<std::uint32_t>(week);
+        }
     }
+    // The whole week in the units of the order times, city+0x86E8.
+    int week_time() const { return crime_table_ ? crime_table_->week() : data::CrimeTable::kWeek; }
     // Data\Constants.txt service (0x72AED0's 138 globals): population targets,
     // election gates/costs, bribe quotes, hire-pool attitude rolls, court
     // verdict multipliers. Consumers fall back to the stock values when absent.
@@ -762,6 +814,18 @@ public:
         justice_.set_constants(c);
     }
     const data::GameConstants* constants() const { return constants_; }
+    // The custom game this world plays, null for a normal one. Set before a load, which reads it and
+    // leaves it; a save holds it. The tables above may point into it, so the world keeps it alive.
+    void set_custom(std::shared_ptr<const CustomTables> c) { custom_ = std::move(c); }
+    const CustomGame* custom_game() const { return custom_ ? &custom_->game : nullptr; }
+    // A setting of this game, or `stock` in a normal one.
+    std::int32_t custom_value(Rule id, std::int32_t stock) const { return custom_ ? custom_->game.rules.get(id) : stock; }
+    // What wages and weapons cost here, in percent of the original's.
+    int wage_percent() const { return custom_value(Rule::Wages, 100); }
+    int arms_percent() const { return custom_value(Rule::ArmsPrices, 100); }
+    // A custom match on a ready-made map: a bit for each gang a person plays, so that load gives those the
+    // player's money and the others the rivals'. 0 = the map's own player.
+    void set_custom_players(std::uint8_t mask) { custom_players_ = mask; }
     // Business Suspicion.txt (150 legal kinds x 15 illegal types cover-quality
     // matrix, city-ctor load @0x651936): 0 = no cover, 1 = plausible front,
     // 2 = perfect front. Drives premises_suspicion() below.
@@ -906,8 +970,14 @@ public:
     std::string lawyer_person_name(std::uint32_t index1, bool with_nick = true) const;
     // The closed week's rows c + d (Law cat 2, ahead of g / l) and
     // k (Crimes cat 1), built at the rollover (GOCS v55).
-    const std::vector<std::string>& news_law_lines() const { return news_law_lines_; }
-    const std::vector<std::string>& news_crime_lines() const { return news_crime_lines_; }
+    const std::vector<std::string>& news_law_lines() const {
+        const SeatPaper* p = local_paper();
+        return p ? p->law : news_law_lines_;
+    }
+    const std::vector<std::string>& news_crime_lines() const {
+        const SeatPaper* p = local_paper();
+        return p ? p->crime : news_crime_lines_;
+    }
     // The closed week's press records + the row-o press-office
     // mask (0x596640): blocks in the 11x11 window of a block whose
     // centre is a type-7 lot run by a gang other than the human's (0x411E80)
@@ -925,7 +995,8 @@ public:
     // the week's death book (core/sim/news_sections.cpp); the book itself
     // is cleared weekly (retail 0x437D70, at Begin). GOCS v42.
     const std::vector<std::string>& news_death_lines() const {
-        return news_death_lines_;
+        const SeatPaper* p = local_paper();
+        return p ? p->death : news_death_lines_;
     }
     // The weekly top-6 most-wanted table city+0x1E4 (core/sim/
     // top_six.*), rebuilt at rollover step 39 (0x5C4C20); the live slots in
@@ -1011,11 +1082,11 @@ public:
     // command's news_person_name, else the gang name.
     std::string news_command_display_name(std::size_t g) const;
     std::uint32_t news_latch(std::size_t g) const {
-        return g < 4 ? news_latch_[g] : 0;
+        return g < gang_slots() ? news_latch_[g] : 0;
     }
     // Test/debug hook: pre-latch milestone bits (isolate one generator).
     void debug_set_news_latch(std::size_t g, std::uint32_t bits) {
-        if (g < 4) news_latch_[g] = bits;
+        if (g < gang_slots()) news_latch_[g] = bits;
     }
     // Test/debug hook: a person dies by `cause` (0 explosion /
     // 1 fire / 2 other) through the same count_kill the death sites use.
@@ -1056,7 +1127,7 @@ public:
         std::uint8_t top_code = 0;
         bool valid = false;
     };
-    const AiArmProbe& debug_last_ai_arming(std::size_t g) const { return arm_probe_[g & 3]; }
+    const AiArmProbe& debug_last_ai_arming(std::size_t g) const { return arm_probe_[g & (kMaxGangs - 1)]; }
     // The Die's gun destruction for one man (entity index + 1); the tests stage the death
     // flags themselves and call this where the old sweep ran.
     void debug_die_weapon(std::uint32_t index1) { die_weapon(index1 - 1); }
@@ -1115,7 +1186,7 @@ public:
     // is that current week (seeded from the s6-9 ledger rows on a retail
     // import, which therefore count once, not twice).
     std::int64_t hof_crime_composite(std::size_t g) const {
-        if (g >= 4) return 0;
+        if (g >= gang_slots()) return 0;
         std::int64_t v = hof_base_[g][4];
         if (g < gangs_.size())
             v += gangs_[g].ledger.legal_income +
@@ -1127,7 +1198,7 @@ public:
     // 0x6CAB20 @0x6CB39D, the stream loads 0x4474A0 @0x44770D / 0x6CCD60 @0x6CCF61 and the
     // HoF read 0x667DA0 @0x6680A4 only), so the recode's session credit is gone.
     std::int32_t hof_kills(std::size_t g) const {
-        if (g >= 4) return 0;
+        if (g >= gang_slots()) return 0;
         return hof_base_[g][0];
     }
     // The +1236/+1240/+1244 fields the scorer ADDS to the live metrics —
@@ -1136,13 +1207,13 @@ public:
     // record, persisted in the GOCS v28 tail (b)). +1248 (the crime one)
     // rides hof_crime_composite above.
     std::int32_t hof_base_blocks(std::size_t g) const {
-        return g < 4 ? hof_base_[g][1] : 0;
+        return g < gang_slots() ? hof_base_[g][1] : 0;
     }
     std::int32_t hof_base_members(std::size_t g) const {
-        return g < 4 ? hof_base_[g][2] : 0;
+        return g < gang_slots() ? hof_base_[g][2] : 0;
     }
     std::int32_t hof_base_wealth(std::size_t g) const {
-        return g < 4 ? hof_base_[g][3] : 0;
+        return g < gang_slots() ? hof_base_[g][3] : 0;
     }
     // Career stamp — the retail gang ctor's GetTickCount id
     // (cmd+2084, serialized verbatim; row 34): the HoF writer's
@@ -1171,6 +1242,8 @@ public:
         names_ = n;
         names_roller_ = NameRoller(n);   // The session name grids (city+0x1210)
     }
+    // The pools this game plays with (a custom game may bring its own); null in a table-less fixture.
+    const data::NamesDat* names() const { return names_; }
 
     // ---- universal ownership (05_economy §2/§3) ------------
     // Every business/building cell resolves to an owner: the running gang
@@ -1198,6 +1271,7 @@ public:
     void set_economics_table(const data::EconomicsTable* t) {
         economics_ = t;
     }
+    const data::EconomicsTable* economics_table() const { return economics_; }
     // Illegal Economics.xtx (the type-2 cell's five grammar columns, 0x526A40).
     // Optional; without it the old mechanical forms print.
     void set_illegal_economics_table(const data::IllegalEconomicsTable* t) {
@@ -1270,8 +1344,8 @@ public:
     // (0x669390): the census's per-gang totals, city +0xA0C + 4g
     // (cells whose racket, vt+0xB0, is gang g's command; this[643 + g]) and +0xA1C + 4g (cells whose
     // occupier, vt+0xA8 - a class-28 occupier's employer - is gang g's command; this[647 + g]).
-    std::int32_t census_racket_total(std::size_t g) const { return g < 4 ? census_racket_total_[g] : 0; }
-    std::int32_t census_run_total(std::size_t g) const { return g < 4 ? census_run_total_[g] : 0; }
+    std::int32_t census_racket_total(std::size_t g) const { return g < gang_slots() ? census_racket_total_[g] : 0; }
+    std::int32_t census_run_total(std::size_t g) const { return g < gang_slots() ? census_run_total_[g] : 0; }
     // 0x543630's counts, indexed by row record (the legal records, then the 15
     // illegal ones). gang 0xFF (the Business Types window): legal NumberPresent >> 6, the Empty
     // Land record the type-1 cells plus the type-2 cells `local_gang` does not know, each illegal
@@ -1460,7 +1534,7 @@ public:
     std::vector<std::size_t> debug_hq_move_roster(std::size_t g) const { return hq_move_roster(g); }
     std::vector<std::size_t> debug_gang_snapshot_6d93b0(std::size_t g) const { return gang_snapshot_6d93b0(g); }
     std::vector<std::size_t> debug_gang_update_order(std::size_t g) const {
-        return gang_update_order(g, gang_roster_fingerprints()[g & 3]);
+        return gang_update_order(g, gang_roster_fingerprints()[g & (kMaxGangs - 1)]);
     }
     std::uint32_t debug_gang_order_rebuilds() const { return gang_order_rebuilds_; }
     void debug_walk_force_updates(const std::function<void(std::size_t)>& visit) {
@@ -1658,7 +1732,7 @@ public:
     // R8 / the Change Details colour onto the human gang's slot and
     // the colours left onto the rivals in slot order (0x46B7C0's single-player fill of
     // city+0x214). A colour outside 0..3 picks nothing: every slot takes the next in turn.
-    void set_human_gang_colour(int colour);
+    void set_human_gang_colour(int colour, int gang = -1);   // -1 the first human
     // The reader's second toggle row: flip one generation mute
     // (inbox+146..151). False = no such slot.
     bool toggle_gen_mute(std::size_t slot);
@@ -1713,13 +1787,15 @@ public:
     // keeps his old ones, as retail's fill skips him). No human gang: nothing.
     void snitch_fill_all();
     // Spy::count[target] (0 for an unknown spy / target).
-    int snitch_count(std::uint32_t spy_entity, std::size_t target) const;
+    int snitch_count(std::uint32_t spy_entity, std::size_t target, int buyer = -1) const;
     // 0x631F40: the price of one target from one spy for `buyer` (0 for count 0).
     int snitch_price(std::uint32_t spy_entity, std::size_t target, std::size_t buyer) const;
+    // The whole offer for a toggle mask, as 0x751370 sums it.
+    int snitch_offer(std::uint32_t spy_entity, std::uint16_t mask, std::size_t buyer) const;
     // 0x751820: the purchase of the toggled targets (mask bits 0..3 = colour rows via
     // gang_of_colour_row, bit 4 = the available hoods) from `spy_entity`; `price` is the offer's
     // summed price (UI-computed, taken as given). Returns the names revealed, -1 for a bad buyer.
-    int snitch_buy(std::size_t buyer, std::uint32_t spy_entity, std::uint8_t mask, int price,
+    int snitch_buy(std::size_t buyer, std::uint32_t spy_entity, std::uint16_t mask, int price,
                    const std::array<std::uint32_t, 3>& table);
     // Prisoner actions on an abduction held by gang g (index into
     // orders().abductions()). they apply at once, as retail's do
@@ -1740,7 +1816,7 @@ public:
     std::uint8_t ai_planner_crew(OrderKind k) const;
     int order_risk(OrderKind k, bool small_area) const;
     // Consecutive clean weeks while the human gang is in go-straight mode.
-    int straight_weeks() const { return straight_weeks_; }
+    int straight_weeks(int g = -1) const { return straight_weeks_[seat_slot(g)]; }
     void set_anim_shapes(AnimBankShape shapes) {
         movement_.set_anim_shapes(std::move(shapes));
     }
@@ -2024,7 +2100,7 @@ private:
     void fill_team_start(std::size_t g, GroupTimeTeam& team) const;
     bool group_time_team(std::size_t g, std::size_t unit_index, GroupTimeTeam& team,
                          std::vector<Order>& held, std::size_t skip_entry = SIZE_MAX) const;
-    void group_time_env(OrderTimeEnv& env, bool draw) const;
+    void group_time_env(OrderTimeEnv& env, bool draw, std::size_t booking_gang = SIZE_MAX) const;
     // The unit's team head (entity index + 1; 0 = none), as
     // group_time_team picks it, and the Bomb orders its team has booked in the week plan
     // (the +0x19C 0x4917D0 last counted).
@@ -2280,7 +2356,7 @@ public:
     // ---- the human's hire screen ---------------
     // 0x602230 L77/138: +0x27C in list order, including stale cards.
     // The rollover (0x6DF710) removes nonzero life states.
-    std::vector<std::size_t> human_listed() const;
+    std::vector<std::size_t> human_listed(int g = -1) const;   // -1 the first human
     // The hire commands on one listed man (entity index). Each takes him off the
     // list (the 0x680980 / 0x680E40 / 0x681460 unlink) and registers him with the
     // gang (hire_register, 0x6D8D10); a tag 26 / 27 takes the accountant / lawyer
@@ -2298,12 +2374,12 @@ public:
     // (Team) `gangster` is not a live team head of the human's.
     enum class ListedHire : std::uint8_t { Team = 15, Lieutenant = 16, Pool = 26 };
     bool hire_listed(std::size_t entity_index, ListedHire how,
-                     std::size_t gangster = SIZE_MAX);
+                     std::size_t gangster = SIZE_MAX, int gang = -1);   // -1 the first human
     // cmd 47 (0x681980, "Move all hoods to pool"): every listed man not
     // a tag 26 / 27 is registered, +0xBC = +0xC0 = 0, and appended to the hood
     // pool +0x13C (0x45C670, ecx = gang+0x13C @0x681B36), in list order; the
     // 26 / 27s stay listed. Returns the number moved.
-    int hire_listed_all_to_pool();
+    int hire_listed_all_to_pool(int g = -1);
     // Sack a gang member (personnel page): releases the entity from the gang.
     void dismiss(std::size_t entity_index);
     // Weekly payroll preview: sum of live hired members' wages for gang g.
@@ -2327,7 +2403,7 @@ public:
     // The rival's stance toward g AS OF THE LAST ROLLOVER (the retail
     // "updates one week late" arrow); the live byte stays hidden.
     int rival_stance_lagged(std::size_t rival, std::size_t g) const {
-        return (rival < 4 && g < 4)
+        return (rival < gang_slots() && g < gang_slots())
                    ? stance_lagged_[rival][g]
                    : static_cast<int>(kStanceCeaseFire);
     }
@@ -2351,7 +2427,7 @@ public:
         kArmorySpeedster = 9,
     };
     static const char* armory_name(int slot);
-    static int armory_price(int slot);
+    static int armory_price(int slot, int percent = 100);
     const std::int32_t* armory(std::size_t g) const;
     bool buy_armory(std::size_t g, int slot);   // deducts gang cash
 
@@ -2367,8 +2443,8 @@ public:
     static constexpr int kResVehicleRows = 3;
     static constexpr int kResCap = 200;   // 0x5306E0 / 0x5304D0 (0xC8)
     // City price words 4769+k / 4775+r (0x530E00 psL19 / psL33).
-    static int res_weapon_price(int kind);
-    static int res_vehicle_price(int row);
+    static int res_weapon_price(int kind, int percent = 100);
+    static int res_vehicle_price(int row, int percent = 100);
     int res_weapon_pool(std::size_t g, int kind) const;
     // KIT1 (GOCS v109): the Vehicle Pool 0x5312D0 walks the command's garage
     // +0x19C and the lieutenant's page 0x5308F0 his own +0x220 list, counting each car by
@@ -2486,7 +2562,7 @@ public:
     // (8 x 96 B stats ring -> history()). Call AFTER load(sections,
     // save_dialect=true); a no-op for scenario-dialect sessions (extras
     // carry nothing to apply).
-    void apply_retail_overlay();
+    void apply_retail_overlay(bool original_save = true);
     // The setup sample (0x654C50 step 38, @0x6565C3 `0x43B370(stats)`): the first
     // ring frame a New City carries. Called by the Session once the economy strength is set
     // (field 0, the wealth rating, reads it); a scenario samples inside load().
@@ -2528,7 +2604,7 @@ private:
     // GOCS v24 generation identity: load_generated's explicit garage seed
     // vector (finalize_load prefers it over extras_.gang_detail); reset by
     // load() so authored scenes keep their sections 6-9 counts.
-    std::optional<std::array<int, 4>> garage_seed_override_;
+    std::optional<PerGang<int>> garage_seed_override_;
     // The save stamp a scenario boot sees (set_scenario_boot_stamp); consumed by the
     // scenario arm of finalize_load.
     std::uint32_t scenario_boot_stamp_ = 0;
@@ -2543,7 +2619,7 @@ private:
     TickProfile tick_profile_;
     SimTelemetry telemetry_;        // Event counters ([sim] channel)
     Scheduler scheduler_;
-    std::unique_ptr<IRng> rng_;
+    std::unique_ptr<TracingRng> rng_;
     std::uint32_t week_ = 0;
     // One working week = city[8633] = 720000 sim-ms; one tick advances
     // 30 sim-ms x speed, so the week is 720000/30 = 24000 scaled units
@@ -2552,6 +2628,7 @@ private:
     // schedule MINUTE (a slot is 60 of those) — half the true week, which
     // made every week-anchored cadence run 2x fast.
     std::uint32_t ticks_per_week_ = 24000;
+    int week_time_ = data::CrimeTable::kWeek;   // what ticks_per_week_ was last made from
     std::uint64_t week_tick_base_ = 0;
     // Heavy-phase alternator (city+0x86F8, ctor 0): sub_663EF0 runs the
     // big-family entity walk (person Update vt+0x4C — the stride movement +
@@ -2559,12 +2636,27 @@ private:
     // sets it. Effective person motion is ~16.7 Hz (2.88 s/cell walking);
     // small-family route movers (cars/trains, vt+0x38) run every tick.
     // Weekly rollover resets it to 0 (0x65FA00 step 1).
+    bool fix_original_bugs_ = false;
     bool heavy_phase_ = false;
     std::unique_ptr<data::EconState> econ_state_;  // live economy state (section 1)
     std::unique_ptr<Economy> economy_;             // formula engine over econ_state_
     WeeklyReport last_week_;
     int economy_strength_ = 100;            // scenario boot = 100% (sandbox maps 80/100/120)
     Outcome outcome_ = Outcome::None;
+    // The per-seat results of a multiplayer match (GOCS v303).
+    PerGang<Outcome> seat_outcome_{};
+    int local_gang_ = -1;   // The view (transient, see set_local_gang)
+    // A per-seat field's slot: g, or for -1 the first human (slot 0 with none).
+    std::size_t seat_slot(int g) const {
+        if (g < 0) g = first_human();
+        return g >= 0 && g < gang_slots() ? static_cast<std::size_t>(g) : 0;
+    }
+    // The seat's designated command (entity index + 1).
+    std::uint32_t human_command1(std::size_t g) const {
+        return static_cast<int>(g) == first_human() || g >= gang_slots() ? human_boss_index1_ : gang_boss_index1_[g];
+    }
+    Outcome evaluate_gang_outcome(std::size_t human);
+    Outcome evaluate_match_outcome();
     bool tutorial_ = false;                     // city+0x2EC2 (not saved)
     std::optional<std::string> description_;    // city[8630] (not saved)
     MovementSystem movement_;
@@ -2615,12 +2707,12 @@ private:
     std::function<void()> on_begin_instant_;   // (not saved)
     std::vector<WeekPlan> week_plans_;   // per-gang held plans (gangs_ index)
     std::vector<TeamSchedule> team_scheds_;   // The teams' row tables (GOCS v237)
-    std::array<AiArmProbe, 4> arm_probe_{};   // Not saved (a test probe)
+    PerGang<AiArmProbe> arm_probe_{};   // Not saved (a test probe)
     // Halt-purity instrument scratch (GOC_STATE_HASH sessions only):
     // the last combined section digest seen parked + the pump ordinal.
     std::uint64_t halt_hash_ = 0;
     std::uint64_t halt_pump_count_ = 0;
-    bool opening_plan_checked_ = false;   // not saved: see World::advance
+    bool opening_plan_checked_ = false;   // not saved: see World::advance and the loader's v303 tail
     // WK1 (GOCS v114): set by the loader for a pre-v114 save taken in the
     // planning window, whose rollover already ran the week planners (the old order);
     // its Begin then commits the human's teams without planning a second time. Not
@@ -2628,9 +2720,10 @@ private:
     bool week_planners_ran_ = false;
     std::uint32_t ai_think_runs_ = 0;   // WK1 test counter (debug_ai_think_runs)
     FireSystem fire_;   // ---- fire system ---- (projectiles + burn passes)
-    bool boss_convicted_ = false;   // human tag-31 conviction latch (LosePrison)
-    bool boss_chair_ = false;       // long-sentence conviction (LoseChair)
-    bool lost_election_ = false;    // human campaigned and lost (LoseElection)
+    // Per human gang (retail's +0x4CD byte sits on each gang).
+    PerGang<bool> boss_convicted_{};   // human tag-31 conviction latch (LosePrison)
+    PerGang<bool> boss_chair_{};       // long-sentence conviction (LoseChair)
+    PerGang<bool> lost_election_{};    // human campaigned and lost (LoseElection)
     PoliticsState politics_;
     CivicSentiment mayor_;   // Mayor-org channels (14)
     PoliceChief chief_;      // / S16: city+0x29C + 0x48
@@ -2644,32 +2737,33 @@ private:
     // The one-week-lagged stance snapshot (stance_lagged_[g][r] =
     // gang g's stance toward r at the last rollover) — the diplomacy
     // page's "their last-known setting" arrow. Serialized in v22.
-    std::array<std::array<std::uint8_t, 4>, 4> stance_lagged_{
-        {{2, 2, 2, 2}, {2, 2, 2, 2}, {2, 2, 2, 2}, {2, 2, 2, 2}}};
-    int straight_weeks_ = 0;
+    PerGang<PerGang<std::uint8_t>> stance_lagged_ = per_gang(per_gang<std::uint8_t>(2));
+    PerGang<int> straight_weeks_{};   // per gang (retail +1256)
     std::uint32_t human_boss_index1_ = 0;   // human tag-31 entity (LoseKilled)
     // ---- [gang-AI] designated boss per gang slot (first tag-31; entity
     // index + 1, 0 = none/unmodeled) — the succession pass's trigger source.
-    std::array<std::uint32_t, 4> gang_boss_index1_{};
-    std::array<std::uint32_t, 4> gang_elim_cmd1_{};   // The command an elimination left in its slot
+    PerGang<std::uint32_t> gang_boss_index1_{};
+    PerGang<std::uint32_t> gang_elim_cmd1_{};   // The command an elimination left in its slot
     // 0x669390's totals (city +0xA0C / +0xA1C, per gang). GOCS 214.
-    std::array<std::int32_t, 4> census_racket_total_{};
-    std::array<std::int32_t, 4> census_run_total_{};
+    PerGang<std::int32_t> census_racket_total_{};
+    PerGang<std::int32_t> census_run_total_{};
     // S14: diagnostic copies of the last AI week's pool (debug_ai_week_free /
     // debug_ai_week_quota); not saved.
-    std::array<std::vector<std::size_t>, 4> ai_week_free_{};
-    std::array<std::vector<std::size_t>, 4> ai_week_quota_{};
-    std::array<std::size_t, 4> ai_week_wave_pool_{};
-    std::array<std::vector<AiPlantNote>, 4> ai_week_plants_{};
+    PerGang<std::vector<std::size_t>> ai_week_free_{};
+    PerGang<std::vector<std::size_t>> ai_week_quota_{};
+    PerGang<std::size_t> ai_week_wave_pool_{};
+    PerGang<std::vector<AiPlantNote>> ai_week_plants_{};
     // The men this plan's staff pay (0x4B4D40) gave the person +0x84 bit 0x40000 (the heat
     // flag): the binding skips them. Cleared at each gang's plan; the reset 0x460300 clears the
     // bit before the next think, so it is never saved.
-    std::array<std::vector<std::size_t>, 4> ai_week_hot_{};
+    PerGang<std::vector<std::size_t>> ai_week_hot_{};
     std::uint32_t prev_human_crimes_ = 0;   // straight-week reset detector
     const data::ActionsTable* actions_table_ = nullptr;
     const data::HitDamageTables* combat_tables_ = nullptr;
     const data::CrimeTable* crime_table_ = nullptr;
     const data::GameConstants* constants_ = nullptr;
+    std::shared_ptr<const CustomTables> custom_;
+    std::uint8_t custom_players_ = 0;
     const data::IntTable* suspicion_table_ = nullptr;   // 150 x 15 cover matrix
     // generation/combat tables (§9).
     const data::CartTable* cart_table_ = nullptr;
@@ -2683,11 +2777,11 @@ private:
     // the runtime accumulators (lifetime income banks weekly off the
     // pre-reset ledger snapshots; kills attribute at the kill sites; the
     // accumulators + the career stamp ride the GOCS v26 tail).
-    std::array<std::array<std::int32_t, 5>, 4> hof_base_{};
+    PerGang<std::array<std::int32_t, 5>> hof_base_{};
     // gang+1260 (the paper's once-per-gang milestone bits), the
     // stats manager's city-block count mgr[201] (computed once — the
     // MOBSTER TAKES CONTROL denominator), this week's lead (GOCS v28 (c)).
-    std::array<std::uint32_t, 4> news_latch_{};
+    PerGang<std::uint32_t> news_latch_{};
     std::uint32_t news_city_blocks_ = 0;
     NewsLead news_lead_;
     // The late lead (GOCS v36 tail (b)), the rollover-local
@@ -2703,6 +2797,33 @@ private:
     // milestones and ahead of the campaign pair. GOCS v55 tail.
     NewsLead news_justice_lead_;
     std::map<std::uint32_t, std::vector<std::uint8_t>> lieutenant_areas_;
+    // The paper's frozen text names only what its reader's gang knows (0x5256A0 /
+    // 0x461600 on city+0x505). The news_*_lines_ lists are the FIRST human's (the single-player
+    // paper); each further human has his own here, built at the same rollover on every peer
+    // (GOCS v303). The line counts agree; only the wording differs.
+    struct SeatPaper { std::vector<std::string> law, crime, death; };
+    PerGang<SeatPaper> seat_paper_{};
+    mutable int news_viewer_ = -1;   // the seat a line is being worded for; -1 the local gang
+    int news_viewer() const { return news_viewer_ >= 0 ? news_viewer_ : local_gang(); }
+    const SeatPaper* local_paper() const {
+        const int l = local_gang();
+        return l >= 0 && l < gang_slots() && l != first_human() ? &seat_paper_[static_cast<std::size_t>(l)]
+                                                     : nullptr;
+    }
+    template <class Make>
+    void news_push(std::vector<std::string>& first, std::vector<std::string> SeatPaper::*list,
+                   Make make) {
+        const int f = first_human();
+        const int was = news_viewer_;
+        news_viewer_ = f;
+        first.push_back(make());
+        for (int g = f + 1; f >= 0 && g < gang_slots(); ++g) {
+            if (!human_gang(g)) continue;
+            news_viewer_ = g;
+            (seat_paper_[static_cast<std::size_t>(g)].*list).push_back(make());
+        }
+        news_viewer_ = was;
+    }
     std::vector<std::string> news_law_lines_;
     std::vector<std::string> news_crime_lines_;
     struct NewsBookEntry {
@@ -2720,17 +2841,17 @@ private:
     // mark_death_cells). Derived, not serialized: slots that join (a load,
     // a hire) start marked when they already lie dead.
     std::vector<std::uint8_t> death_marked_;
-    std::array<std::uint32_t, 4> news_week_bosses_{};
+    PerGang<std::uint32_t> news_week_bosses_{};
     // The authored command name triples {first, nick, last} + the authored
     // boss index1 they belong to (scene-derived at World::load, cleared for
     // generated cities; a successor boss prints his own identity).
-    std::array<std::array<std::string, 3>, 4> news_boss_names_{};
-    std::array<std::uint32_t, 4> news_authored_boss1_{};
+    PerGang<std::array<std::string, 3>> news_boss_names_{};
+    PerGang<std::uint32_t> news_authored_boss1_{};
     // Retired (the crime composite reads the live week — see
     // hof_crime_composite); kept zero only for the GOCS v26 layout, which
     // still writes the two words and ignores them on load.
-    std::array<std::int64_t, 4> hof_lifetime_legal_{};
-    std::array<std::int64_t, 4> hof_lifetime_illegal_{};
+    PerGang<std::int64_t> hof_lifetime_legal_{};
+    PerGang<std::int64_t> hof_lifetime_illegal_{};
     std::uint32_t career_stamp_ = 0;   // app-stamped; 0 in core-only boots
     const data::NamesDat* names_ = nullptr;             // owner name pools
     // Economics.xtx rows (police guard/patrol/post quota columns).
@@ -2738,17 +2859,17 @@ private:
     const data::IllegalEconomicsTable* illegal_economics_ = nullptr;
     // Section-5 L4 gang supply depots: anchor cell per gang (depot machine).
     struct DepotAnchor { std::int16_t col = -1, row = -1; };
-    std::array<DepotAnchor, 4> depot_anchor_{};
+    PerGang<DepotAnchor> depot_anchor_{};
     std::uint32_t legacy_hire_pool_n_ = 0;   // See debug_set_legacy_hire_pool
     std::vector<WeekStat> history_;
     std::vector<std::int8_t> relations_;          // n*n symmetric matrix
     std::vector<std::int32_t> armories_;          // n * kArmorySlots stock
     // S23: gang +0x27C per gang slot (see recruit_list). GOCS v64.
-    std::array<std::vector<std::uint32_t>, 4> recruit_lists_{};
+    PerGang<std::vector<std::uint32_t>> recruit_lists_{};
     // GAPBOOK (GOCS v208): per gang the targets of the week's accepted
     // targeted Recruits (0x4CF0A0: done in phase 2), which the report walk 0x49B700
     // case 0xF -> 0x4D0010 settles at the rollover (run_weekly_takings_reports).
-    std::array<std::vector<std::uint32_t>, 4> recruit_wage_reports_{};
+    PerGang<std::vector<std::uint32_t>> recruit_wage_reports_{};
     void settle_recruit_wage_reports();
     // GAPBOOK (GOCS v208): the city list +0x25EC of 0x668350 - per razed
     // tile (key x << 16 | y) its building's name (vt+0xF8) and five phrases (vt+0xFC(0..4)),
@@ -2763,11 +2884,11 @@ private:
     void prune_razed_texts();                             // 0x6686C0
     // The other gang lists in insertion order, and each leader's crew order (entity
     // index + 1 -> list). GOCS v192.
-    mutable std::array<GangLists, 4> gang_lists_{};   // mutable: flush_cell_installs (const, save)
+    mutable PerGang<GangLists> gang_lists_{};   // mutable: flush_cell_installs (const, save)
     std::map<std::uint32_t, PersonLists> person_lists_;
     // The local gang command's +0x29C demote grudge (entity index + 1, list order;
     // 0x67D3D0 @0x67D58D appends, the human weekly 0x6D6860 @0x6D691A walks and clears). GOCS v139.
-    std::array<std::vector<std::uint32_t>, 4> demote_grudge_{};
+    PerGang<std::vector<std::uint32_t>> demote_grudge_{};
     std::vector<std::uint32_t> reserve_list_;    // S26: city+0x124 (see reserve_list). GOCS v66.
     std::vector<std::uint32_t> destroyed_;       // S26: J9 tombstones (index + 1). GOCS v66.
     std::vector<std::uint32_t> limbo_;           // The limbo bank (index + 1). GOCS v266.
@@ -2836,6 +2957,81 @@ private:
             for (auto& q : police_squads_.squads(static_cast<SquadList>(l))) q.inbox.clear();
     }
     void person_mail_free() const { mail_.clear(); }                                      // 0x5148F0
+    // A multiplayer file carries every queued message (v303), so a peer that resumes from it
+    // plays what the others play. One stream of u32: boxes, latches, squad inboxes.
+    template <class Put> void put_mail(Put&& put) const {
+        const auto busy = [](const MailBox& b) { return !b.stack.empty() || b.slot.sender1 != 0; };
+        std::uint32_t n = 0;
+        for (const MailBox& b : mail_) n += busy(b) ? 1u : 0u;
+        put(n);
+        for (std::size_t i = 0; i < mail_.size(); ++i) {
+            const MailBox& b = mail_[i];
+            if (!busy(b)) continue;
+            put(static_cast<std::uint32_t>(i));
+            put(b.id);
+            put(b.slot.sender1);
+            put(b.slot.code);
+            put(static_cast<std::uint32_t>(b.stack.size()));
+            for (const MailNode& m : b.stack) { put(m.sender1); put(m.code); }
+        }
+        n = 0;
+        for (const PoliceLatch& l : police_latch_) n += l.sender1 != 0 ? 1u : 0u;
+        put(n);
+        for (std::size_t i = 0; i < police_latch_.size(); ++i)
+            if (police_latch_[i].sender1 != 0) {
+                put(static_cast<std::uint32_t>(i));
+                put(police_latch_[i].sender1);
+                put(police_latch_[i].code);
+            }
+        for (std::size_t l = 0; l < kSquadListCount; ++l) {
+            const auto& list = police_squads_.squads(static_cast<SquadList>(l));
+            put(static_cast<std::uint32_t>(list.size()));
+            for (const PoliceSquad& q : list) {
+                put(static_cast<std::uint32_t>(q.inbox.size()));
+                for (const auto& m : q.inbox) { put(m.man_index1); put(m.code); }
+            }
+        }
+    }
+    template <class Get> bool get_mail(Get&& get) {   // `get` is false once the file runs out
+        const std::uint32_t people = static_cast<std::uint32_t>(entities_.size());
+        std::uint32_t n = 0, i = 0, v = 0;
+        const auto pair = [&](std::uint32_t& who, std::uint8_t& code) {
+            if (!get(who) || who > people || !get(v) || v > 255) return false;
+            code = static_cast<std::uint8_t>(v);
+            return true;
+        };
+        const auto node = [&](auto& m) { return pair(m.sender1, m.code); };
+        mail_.clear();
+        police_latch_.clear();
+        if (!get(n) || n > people) return false;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            if (!get(i) || i >= people) return false;
+            if (mail_.size() < people) mail_.resize(people);
+            MailBox& b = mail_[i];
+            std::uint32_t depth = 0;
+            if (!get(b.id) || !node(b.slot) || !get(depth) || depth > 65535u) return false;
+            b.stack.assign(depth, MailNode{});
+            for (MailNode& m : b.stack)
+                if (!node(m)) return false;
+        }
+        if (!get(n) || n > people) return false;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            if (!get(i) || i >= people) return false;
+            if (police_latch_.size() < people) police_latch_.resize(people);
+            if (!node(police_latch_[i])) return false;
+        }
+        for (std::size_t l = 0; l < kSquadListCount; ++l) {
+            auto& list = police_squads_.squads(static_cast<SquadList>(l));
+            if (!get(n) || n != list.size()) return false;
+            for (PoliceSquad& q : list) {
+                if (!get(n) || n > 65535u) return false;
+                q.inbox.assign(n, {});
+                for (auto& m : q.inbox)
+                    if (!pair(m.man_index1, m.code)) return false;
+            }
+        }
+        return true;
+    }
     // police_look.cpp. The memory is the officer's MOBILE slots,
     // the same Entity::threat / threat_count / look_tick fields the gang look keeps (the
     // retail +0x2C.. / +0x28 bits 5-6 / +0x44 of every MOBILE), so it saves with them.
@@ -3107,9 +3303,9 @@ private:
     // the roster's fingerprint (members, links, the kept lists, the posted managers) changes.
     const std::vector<std::size_t>& gang_update_order(std::size_t g, std::uint64_t fp) const;
     struct GangOrderCache { std::uint64_t fp = 0; bool ok = false; std::vector<std::size_t> order; };
-    mutable std::array<GangOrderCache, 4> gang_order_cache_;
+    mutable PerGang<GangOrderCache> gang_order_cache_;
     mutable std::uint32_t gang_order_rebuilds_ = 0;
-    std::array<std::uint64_t, 4> gang_roster_fingerprints() const;
+    PerGang<std::uint64_t> gang_roster_fingerprints() const;
     // (0x6CFB30): the rollover's HQ check for gang g, after its alive / not
     // convicted gate. False = the gang's weekly ends here (no undamaged premises: the boss dies).
     bool weekly_hq_check(std::size_t g);
@@ -3343,6 +3539,9 @@ private:
     int run_recruit_supply(bool rebind = true);   // S25: 0x661160 (weekly, city build)
     long long supply_building_key(std::uint32_t col, std::uint32_t row) const;   // S26
     void destroy_person(std::size_t i);   // S26: J9 0x660E60's vt+0x08 (a tombstone)
+    void custom_scene();                        // A custom game's settings on a ready-made map
+    void custom_first_day();                    // the stances the gangs start with
+    int people_tenths() const;                  // tenths of a rival's income hits that go after a man
     // (GOCS v96): rebuild a pre-v96 writer's synthetic driver
     // block at store slot `at` (unbound), moving the load-built indices past it (the
     // press walkers, the spies, the L6 reserve). Returns the block size, 0 when none fits.
@@ -3485,7 +3684,7 @@ private:
     void police_disband_squads();
     void police_squads_reconcile();
     std::uint32_t replace_fallen_head(std::uint32_t head1);
-    void pump_police_backup(int scale);
+    void pump_police_backup(int scale, const std::vector<std::uint32_t>& held_heads);
     struct PoliceBackupSquad {
         std::uint32_t head = 0, car1 = 0;
         std::vector<std::uint32_t> men;
@@ -3501,19 +3700,18 @@ private:
     const data::EconomicsRow* police_econ_row(const Cell& c) const;
     bool police_anchor_cell(const Cell& c) const;   // 0x5C4610
     std::vector<const Cell*> police_anchor_cells() const;
-    // Strategic AI: weekly power ratings (city+0x2598 analog; 0x6DD2A0) shared by
-    // stop-them-winning and the task-25 power-extreme escalation.
-    std::vector<std::int64_t> gang_power_ratings();
+    std::int64_t gang_movable_wealth(std::size_t g) const;
+    std::int64_t cell_wealth(const Cell& c, int gi) const;
     // The city power share city+0x2598.. (0x6608E0).
-    std::array<std::int32_t, 4> power_share_{};
+    PerGang<std::int32_t> power_share_{};
     // B: gang g's 0x6CFB30 returned at its HQ check this rollover (the command died),
     // so the rest of its gang weekly (finance core, HoF high-water marks) is skipped. Transient:
     // set and read inside one rollover, never saved.
-    std::array<bool, 4> hq_returned_{};
+    PerGang<bool> hq_returned_{};
     // intel_[me][rival] (0x6DEED0; transient, rebuilt in
     // every run_weekly_gang_ai before the attack planner reads it).
-    std::array<std::array<RivalIntel, 4>, 4> intel_{};
-    std::array<GangStrategy, 4> strategies_{};   // (gang+0x344)
+    PerGang<PerGang<RivalIntel>> intel_{};
+    PerGang<GangStrategy> strategies_{};   // (gang+0x344)
     // (1): the city+0x44 newspaper orgs (section-5 L4).
     std::vector<NewspaperOrg> newspaper_orgs_;
     // GAPMISC r3: a generated org's POI index (0x654C50 step 18's creation order,
@@ -3525,14 +3723,14 @@ private:
     ReporterPatrol reporters_;
     void ai_stop_winner(std::size_t g);
     void ai_stance_machine(std::size_t g);
-    void ai_rebuild_intel(std::size_t g, std::size_t rival);   // 0x6DEED0
+    void ai_rebuild_intel(std::size_t g, int only = -1);   // 0x6DEED0, on one rival or on them all
     // The finance cores' order-result report moves (the
     // head weekly 0x48E140's vt+0x160 report, 0x49B700 / 0x4C7DE0) ahead of
     // the remit, returning each gang's pre-fill {+0x838, +0x83C}; and the
     // per-rival income classifier 0x6DF4C0 after it.
-    std::array<std::array<std::int32_t, 2>, 4> run_weekly_takings_reports();
+    PerGang<std::array<std::int32_t, 2>> run_weekly_takings_reports();
     void run_weekly_income_classifier(
-        const std::array<std::array<std::int32_t, 2>, 4>& pre_fill);
+        const PerGang<std::array<std::int32_t, 2>>& pre_fill);
     // The WeeklyAIThink step-4 hostility-window fold:
     // re-add ALL FOUR aged event rows into the live hostility (floor 106
     // after each add), then age the window (head -> aged, head zeroed).
@@ -3593,6 +3791,8 @@ private:
                          const std::vector<std::size_t>& quota_men,
                          std::vector<AiTeamWeek>& teams);
     // One meeting per team (the AI's muster).
+    void prepare_ai_teams(std::size_t g, const std::vector<AiTeamWeek>& teams);
+    void commit_ai_team(std::size_t g, AiTeamWeek& team);
     void muster_ai_teams(std::size_t g, std::vector<AiTeamWeek> teams);
     // Tasks 39 Recruit Lawyer (tag 27, 0x676D60)
     // and 53 Recruit Accountant (tag 26, 0x6768D0). Fills the gang's
@@ -3612,7 +3812,7 @@ private:
     // Retail 32 FBI's gate (0x4B1D50): the FBI department's
     // pressure dword fbi+0x190+4·g is positive.
     bool ai_fbi_watch(std::size_t g) const {
-        return g < 4 && justice_.fbi().pressure[g] > 0;
+        return g < gang_slots() && justice_.fbi().pressure[g] > 0;
     }
     // A filled +0x488 / +0x48C slot (the election gate's liveness test).
     bool ai_specialist_live(std::uint32_t index1) const {
@@ -3680,9 +3880,11 @@ private:
     mutable std::vector<std::size_t> tick_premises_, tick_keepers_, tick_runners_;
     bool in_sim_tick_ = false;
     mutable bool tick_cells_valid_ = false;
+    mutable std::uint64_t squares_indexed_ = 0;   // CityGrid::squares_handed_out() when they were listed
     mutable std::uint64_t indexed_revision_ = 0;
     bool walk_layout_valid_ = false;
     std::uint64_t walk_revision_ = 0;
+    std::uint64_t squares_seen_ = 0;   // CityGrid::squares_handed_out() at the end of the last advance()
     std::vector<const Cell*> ai_premises_view(std::size_t g) const;
     bool ai_rival_knows(std::size_t g, const Cell& c) const;
     bool ai_cell_flag20(const Cell& c) const;
@@ -3743,7 +3945,7 @@ private:
     void ai_patrol_territory(std::size_t g, std::size_t target_gang, int task, AiPlanCtx& c);
     // Each gang command's planner+0x57C (the blocks task 29 has scouted this turn),
     // W x H blocks, runtime only (no retail serializer); cleared every rollover (0x6CFB30 f.867).
-    std::array<OrderArea, 4> ai_scout_marks_{};
+    PerGang<OrderArea> ai_scout_marks_{};
     void ai_patrol_batch(std::size_t g, std::size_t target_gang, int task,
                          const OrderArea& blocks, int per_order, AiPlanCtx& c);
     void ai_attack_robbery(std::size_t g, std::size_t target_gang, AiPlanCtx& c);

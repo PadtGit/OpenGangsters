@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/sim/world.h"
+#include "game/playing_tables.h"
 #include "game/ui/book/hire_page.h"
 #include "game/ui/book/lawyer_page.h"
 #include "game/ui/scaled_blit.h"
@@ -40,7 +41,7 @@ void CourtPage::draw(const BookPaint& p) const {
     const auto& pal = *bx_.app.assets.pal;
     if (bx_.st.law_report != 0) return;   // the report is closed
     const std::vector<std::size_t> rows = most_wanted();
-    const auto& names = bx_.app.assets.names_dat;
+    const data::NamesDat* names = playing_names(world, bx_.app.assets);
     // The Most Wanted's page corner (0x475DA0 L26, drawn with the plate while the report is
     // up; 0x629870 adds the frame's hotspot).
     p.put_hotB(bx_.app.assets.mg_ll, 62, kBMwCorner);
@@ -50,7 +51,7 @@ void CourtPage::draw(const BookPaint& p) const {
         p.put_hotB(bx_.app.assets.mg_lr1, 4, hp_slot(kBHpPlate, static_cast<int>(i)));
         const auto& e = all[rows[i]];
         const assets::Rgba ink =
-            (e.gang >= 0 && e.gang < 4)
+            is_gang(e.gang)
                 ? goc::present::gang_text_colour_row(gang_colour_row(world, e.gang))
                 : pal[3];
         // The portrait 0x53E610 at record +250 / +252 (383, 44+69i) / (484, 56+86i),
@@ -67,13 +68,13 @@ void CourtPage::draw(const BookPaint& p) const {
         // command (class 30) answers with its three strings (0x6DE960 / 0x6DE970 / 0x6DE980).
         std::string fore, nick, sur;
         bool cmd = false;
-        if (e.gang >= 0 && e.gang < 4 &&
+        if (is_gang(e.gang) &&
             world.designated_boss_index1(static_cast<std::size_t>(e.gang)) == rows[i] + 1)
             cmd = world.command_name_triple(static_cast<std::size_t>(e.gang),
                                             static_cast<std::uint32_t>(rows[i] + 1), fore, nick, sur);
         if (!cmd && names) {
             core::PersonName pn;   // T1: retail's getters (person_identity.h)
-            (void)core::person_name_parts(&*names, e, pn);
+            (void)core::person_name_parts(names, e, pn);
             nick = pn.nick;
             fore = pn.first;
             sur = pn.sur;

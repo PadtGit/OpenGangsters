@@ -212,7 +212,7 @@ GOC_TEST(w51_458d_police_answer_through_the_squad) {
 // least is 0, then ++word[crime +0x40]. A +0x40 of 15 bumps none of the four words.
 GOC_TEST(w51_112_pick_least_caseload_stops_at_zero) {
     EntityStore ents;
-    const auto add = [&](std::uint8_t tag, std::array<std::uint32_t, 4> load, bool alive = true) {
+    const auto add = [&](std::uint8_t tag, goc::PerGang<std::uint32_t> load, bool alive = true) {
         Entity e;
         e.kind = EntityKind::Person;
         e.raw_tag = tag;
@@ -272,14 +272,14 @@ GOC_TEST(w51_112_weekly_reset_and_save) {
     EXPECT(fresh.has_value());
     if (fresh) {
         EXPECT(goc::core::load_world_state(*fresh, "Scene1", tmp));
-        EXPECT((fresh->entities().all()[j].caseload == std::array<std::uint32_t, 4>{3, 0, 1, 0}));
-        EXPECT((fresh->entities().all()[d].caseload == std::array<std::uint32_t, 4>{0, 2, 0, 0}));
+        EXPECT((fresh->entities().all()[j].caseload == goc::PerGang<std::uint32_t>{3, 0, 1, 0}));
+        EXPECT((fresh->entities().all()[d].caseload == goc::PerGang<std::uint32_t>{0, 2, 0, 0}));
     }
     std::error_code ec;
     fs::remove(tmp, ec);
     w->debug_run_officials_caseload_reset();
-    EXPECT((all[j].caseload == std::array<std::uint32_t, 4>{}));                 // no case: zeroed
-    EXPECT((all[d].caseload == std::array<std::uint32_t, 4>{0, 2, 0, 0}));       // his case keeps them
+    EXPECT((all[j].caseload == goc::PerGang<std::uint32_t>{}));                 // no case: zeroed
+    EXPECT((all[d].caseload == goc::PerGang<std::uint32_t>{0, 2, 0, 0}));       // his case keeps them
 }
 
 // 0x56D040: every constable the department init builds stands on the HQ point

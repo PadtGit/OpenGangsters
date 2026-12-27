@@ -26,6 +26,8 @@
     <string>public.app-category.strategy-games</string>
     <key>LSMinimumSystemVersion</key>
     <string>@MIN_MACOS@</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Multiplayer looks for games on your network and connects to the other players.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

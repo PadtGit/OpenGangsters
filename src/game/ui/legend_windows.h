@@ -103,7 +103,7 @@ bool legend_strip_step(LegendStrip& s, int run, int prot);
 // 0x544350: the Protected and All branches do, the Owned one does not). The callback stores the new
 // +360 / +364 (0x543630) itself.
 template <typename F>
-inline void legend_strip_run(LegendStrip& s, int run, int prot, F&& rebuild) {
+inline void legend_strip_run(LegendStrip& s, int run, int prot, F&& rebuild, bool fix_bugs = false) {
     if (run != 0) {
         if (s.owned == 2) s.owned = 0;
     } else {
@@ -113,7 +113,7 @@ inline void legend_strip_run(LegendStrip& s, int run, int prot, F&& rebuild) {
         }
         s.owned = 2;
     }
-    if (s.owned == 1 && s.seen_run != run) rebuild(false);
+    if (s.owned == 1 && s.seen_run != run) rebuild(fix_bugs);
     if (prot != 0) {
         if (s.prot == 2) s.prot = 0;
     } else {
@@ -197,6 +197,8 @@ public:
     void sync(unsigned layers, const core::World& world, const WorldQueries& wq,
               int local_gang, int screen_h, int S);
     void close_all();
+    // Another game may name its businesses otherwise (a mod): the list is made again when next needed.
+    void forget_kinds() { all_kinds_.clear(); all_names_.clear(); }
 
     // A press: the strip's faces (0x544700), the edit box (0x5FAAF0), the drop-down
     // (0x6FF460). A press outside an open drop-down closes it and is not taken.

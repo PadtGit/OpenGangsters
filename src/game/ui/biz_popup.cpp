@@ -339,7 +339,7 @@ void BizPopupWindow::draw(FrameContext& fc) {
             // with the portrait (the same step-3 branch).
             // 0x6B10A0 @0x6B15F0-@0x6B15FE rates classes 28-29 or 31;
             // the gang's command (class 30, the recode's raw_tag-31 boss) gets none.
-            const bool command = re.gang >= 0 && re.gang < 4 &&
+            const bool command = is_gang(re.gang) &&
                                  app_.world.designated_boss_index1(
                                      static_cast<std::size_t>(re.gang)) == ri + 1;
             if (re.kind == core::EntityKind::Person && re.alive && !command &&

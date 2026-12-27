@@ -54,6 +54,7 @@ public:
 
     std::size_t size() const { return types_.size(); }
     const CartAttackType& type(std::size_t i) const { return types_[i]; }
+    CartAttackType& edit_type(std::size_t i) { return types_[i]; }
 
     // The retail row choice: rows[section][rand % n]; section by
     // hit/miss x attack-from-behind. Null when the section is empty.

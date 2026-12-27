@@ -39,6 +39,7 @@ struct VehicleScriptTable;
 
 namespace goc::core {
 
+class RailSystem;
 class TrafficSystem;
 class CityGrid;
 struct Cell;
@@ -80,13 +81,14 @@ public:
     // One city tick: 0x611300 on every car in TrafficSystem::step_order() (round 18: the gang cars
     // in 0x6D7AD0's walk; round 19: then the police cars, 0x663EF0; then the vans
     // +0x23C, then the cars +0x25C: 0x663EF0).
-    void tick(TrafficSystem& ts, EntityStore& es, IRng& rng, int scale);
+    void tick(TrafficSystem& ts, EntityStore& es, IRng& rng, int scale, RailSystem* trams = nullptr);
     // Round 21: 0x611300 on the one car `k` (a ledger truck: 0x41DFA0's vt+0x38, @0x41E126 path).
     void step_one(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k, int scale);
     // Round 21: the van's vt+0x30 = 0x605FE0 (060/00605FE0.txt) -> 0x610F50 (061/00610F50.txt) on car
     // `k` at `at`: 0x6161E0(at, mode 1) the seat (its return not read), posed by the seat's code,
     // the seat held, the fresh mover fields, the stop roll rand(0x2EC) % 7; then +0x50 / +0x49 := 3.
-    void place_610F50(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k, const MoverPos6& at);
+    // False (Fix original bugs only): no free seat, and the van stays off the map.
+    bool place_610F50(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k, const MoverPos6& at);
     // Round 21: vt+0x34 = 0x615B90 on the one car `k` (weekly_reseat's per-car body; no queue empty).
     void reseat_615B90(TrafficSystem& ts, EntityStore& es, IRng& rng, std::size_t k, const VehicleAuxTable* aux);
     // Round 21: 0x618A20 (061/00618A20.txt) on car `k`: placed at `from` (off the map: vt+0x30) or

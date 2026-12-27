@@ -15,7 +15,7 @@ namespace goc::core {
 template<class Visit>
 void visit_recruit_sites(const CityGrid& grid, CivilianDirector& civilians,
                          MovementSystem& movement, IRng& rng, const data::GameConstants* constants,
-                         Visit visit) {
+                         GangSlots gangs, Visit visit) {
     struct StaffRule { bool civic; std::uint8_t key, tag, keep; };
     static const StaffRule kRules[] = {
         {false, 0, 26, 1},  {false, 67, 26, 5}, {false, 70, 27, 1},
@@ -45,8 +45,8 @@ void visit_recruit_sites(const CityGrid& grid, CivilianDirector& civilians,
         }
         // 0x661160: even a civic anchor with
         // no staffing rule takes its attitude rolls before the switch.
-        std::uint8_t seed_h[4], seed_f[4];
-        for (std::size_t k = 0; k < 4; ++k) {
+        PerGang<std::uint8_t> seed_h{}, seed_f{};
+        for (std::size_t k = 0; k < gangs; ++k) {
             // The mayor and the two force heads are already installed
             // at City Hall, the police station and the FBI office.
             if (c.occupied || (c.type == 8 && (c.civic_kind == 0 ||
@@ -70,7 +70,7 @@ void visit_recruit_sites(const CityGrid& grid, CivilianDirector& civilians,
             if (rule.civic == civic && rule.key == key) r = &rule;
         if (!r || !civilians.site_gate(c.fine_col, c.fine_row, movement, &rng)) continue;
         const auto install = [&](Entity& e) {
-            for (std::size_t k = 0; k < 4; ++k) {
+            for (std::size_t k = 0; k < gangs; ++k) {
                 e.attitude_hostility[k] = static_cast<std::uint8_t>(
                     seed_h[k] + static_cast<int>(rng.next_u32() & 0xFu) - 8);
                 // (jitter half): the fear goes through 0x405E7F = 0x5A42E0, which

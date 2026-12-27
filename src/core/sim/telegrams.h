@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "data/gangs.h"
+
 namespace goc::core {
 
 // Retail message record byte +1 (0..11) — the type the reader's category
@@ -56,6 +58,8 @@ struct TelegramRawEvent {
     std::uint32_t seen_index1 = 0;
     std::uint16_t cell_c = 0xFFFF;       // event anchor (reader GOTO)
     std::uint16_t cell_r = 0xFFFF;
+    // Whose inbox a site report (no reporter) goes to; -1 = the reporter's gang decides.
+    std::int8_t inbox_gang = -1;
 };
 
 // One composed telegram (the retail record: type byte + the body template
@@ -119,9 +123,10 @@ public:
     const std::vector<Telegram>& composed() const { return composed_; }
 
     // inbox+146..151: [0..3] = gang COLOUR rows (widgets 104-107), [4] =
-    // police (108), [5] = FBI (109). true = build skipped.
-    std::array<bool, 6>& gen_mute() { return gen_mute_; }
-    const std::array<bool, 6>& gen_mute() const { return gen_mute_; }
+    // police (108), [5] = FBI (109). true = build skipped. Behind them a custom game's colour rows 4 to 7.
+    static constexpr int mute_slot(int colour) { return colour < kGangs ? colour : colour + 2; }
+    std::array<bool, kMaxGangs + 2>& gen_mute() { return gen_mute_; }
+    const std::array<bool, kMaxGangs + 2>& gen_mute() const { return gen_mute_; }
 
     // The inbox insert 0x481C20 -> 0x481E20, against the reader's
     // LIVE per-category lists (not a same-week key): only types 0 (an
@@ -166,18 +171,18 @@ public:
     // The reader deleted a record (the live list loses it, so a later
     // duplicate is no longer suppressed).
     void erase(std::uint32_t id) {
-        for (auto& list : live_)
+        for (auto& list : all_gangs(live_))
             for (std::size_t i = 0; i < list.size(); ++i)
                 if (list[i].id == id) {
                     list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
                     return;
                 }
     }
-    const std::array<std::vector<Telegram>, 4>& live() const { return live_; }
+    const PerGang<std::vector<Telegram>>& live() const { return live_; }
     std::vector<std::uint32_t>& retired() { return retired_; }
     // A fresh scene starts with empty reader lists.
     void reset_live() {
-        for (auto& list : live_) list.clear();
+        for (auto& list : all_gangs(live_)) list.clear();
         retired_.clear();
     }
     // GAPBOOK: MessageInbox_WeeklyPurge 0x482450, run by the weekly rollover 0x65FA00 on the
@@ -191,7 +196,7 @@ public:
     // deleted with its list and never reaches the reader) and purges() counts the purges,
     // so the reader clears its own copy once per purge (MsgReader::weekly_purge).
     void weekly_purge() {
-        for (auto& list : live_) list.clear();
+        for (auto& list : all_gangs(live_)) list.clear();
         purge_mark_ = next_id_;
         ++purges_;
     }
@@ -207,8 +212,8 @@ private:
 
     std::vector<TelegramRawEvent> raw_;
     std::vector<Telegram> composed_;
-    std::array<bool, 6> gen_mute_{};
-    std::array<std::vector<Telegram>, 4> live_;
+    std::array<bool, kMaxGangs + 2> gen_mute_{};
+    PerGang<std::vector<Telegram>> live_;
     std::vector<std::uint32_t> retired_;
     std::uint32_t next_serial_ = 0;
     std::uint32_t next_id_ = 0;

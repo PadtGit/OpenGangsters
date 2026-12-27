@@ -256,7 +256,7 @@ GOC_TEST(gapmisc3_jury_is_seated_from_the_keepers_and_a_busy_keeper_is_skipped) 
     for (const std::uint32_t ref : b) EXPECT(std::find(pool.begin(), pool.end(), ref) != pool.end());
 }
 
-// 0x5A2AB0(g) on the juror is the keeper's +0x18[g]; 0 for g >= 4 (a gangless suspect).
+// 0x5A2AB0(g) on the juror is the keeper's +0x18[g]; 0 for a gang there cannot be (a gangless suspect).
 GOC_TEST(gapmisc3_juror_hostility_is_the_keepers_0x18_toward_the_gang) {
     auto w = g3_scene1();
     if (!w) { std::printf("  (skipped: no install)\n"); return; }
@@ -267,7 +267,7 @@ GOC_TEST(gapmisc3_juror_hostility_is_the_keepers_0x18_toward_the_gang) {
     auto& cells = const_cast<CityGrid*>(w->grid())->cells_mutable();
     cells[pool[0] - 1].occ_hostility[2] = 201;
     EXPECT_EQ(w->justice().juror_hostility(pool[0], 2), 201);
-    EXPECT_EQ(w->justice().juror_hostility(pool[0], 4), 0);
+    EXPECT_EQ(w->justice().juror_hostility(pool[0], goc::kMaxGangs), 0);
     EXPECT_EQ(w->justice().juror_hostility(pool[0], -1), 0);
 }
 

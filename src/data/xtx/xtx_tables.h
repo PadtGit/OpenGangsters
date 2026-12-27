@@ -72,6 +72,10 @@ public:
     const EconomicsRow& operator[](std::size_t i) const { return rows_[i]; }
     const std::vector<EconomicsRow>& rows() const { return rows_; }
     // Rows are stored in file order; index == the cell+0x44 "kind" byte.
+    // A mod's table with the names of the player's own, row by row.
+    void take_names(const EconomicsTable& from) {
+        for (std::size_t i = 0; i < rows_.size() && i < from.rows_.size(); ++i) rows_[i].name = from.rows_[i].name;
+    }
 
 private:
     std::vector<EconomicsRow> rows_;

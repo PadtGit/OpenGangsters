@@ -12,10 +12,13 @@
 
 namespace goc::core::election {
 
+// The race's places: the two officials (1, 2), then the gangs that stand. The original has room for four of them.
+inline constexpr int kSlots = 2 + kMaxGangs;
+
 // 0x40840E: the gang's 1-based slot in the race (3..6 = extras), 0 = not
 // standing.
 inline int slot_of(const PoliticsState& p, int gang) {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kMaxGangs; ++i)
         if (p.race_extras[static_cast<std::size_t>(i)] == gang) return i + 3;
     return 0;
 }
@@ -24,16 +27,16 @@ inline int slot_of(const PoliticsState& p, int gang) {
 inline int candidate_count(const PoliticsState& p) {
     int n = (p.principal_a_index1 != 0 || p.principal_a_is_mayor) ? 1 : 0;
     if (p.principal_b_index1 != 0) ++n;
-    for (const std::int8_t e : p.race_extras)
+    for (const std::int8_t e : all_gangs(p.race_extras))
         if (e >= 0) ++n;
     return n;
 }
 
 // ElectionRace_AddParticipant 0x4BC040: append the gang unless it already
-// stands (dedupe by the gang byte +248) or the four extra slots are full.
+// stands (dedupe by the gang byte +248) or the extra slots (the original's four) are full.
 inline bool add_participant(PoliticsState& p, int gang) {
-    if (gang < 0 || gang > 3 || slot_of(p, gang) != 0) return false;
-    for (auto& e : p.race_extras)
+    if (gang < 0 || gang >= kMaxGangs || slot_of(p, gang) != 0) return false;
+    for (auto& e : all_gangs(p.race_extras))
         if (e < 0) {
             e = static_cast<std::int8_t>(gang);
             return true;
@@ -44,19 +47,19 @@ inline bool add_participant(PoliticsState& p, int gang) {
 // 0x4BC0A0: remove the gang's extra slot and compact the rest down.
 inline void remove_participant(PoliticsState& p, int gang) {
     std::size_t w = 0;
-    for (std::size_t i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < kMaxGangs; ++i) {
         const std::int8_t e = p.race_extras[i];
         if (e < 0 || e == gang) continue;
         p.race_extras[w++] = e;
     }
-    while (w < 4) p.race_extras[w++] = -1;
+    while (w < kMaxGangs) p.race_extras[w++] = -1;
 }
 
 // Gang_TerritoryLandValueSum 0x6DD210 (thunk 0x407D01): the land-value sum
 // over the gang's claimed blocks (each cell carries its block's +0x68 LV;
 // cells are block-major, 25 per block).
 inline long long territory_lv_sum(const CityGrid& grid, std::size_t g) {
-    if (g > 3) return 0;
+    if (g >= kMaxGangs) return 0;
     long long sum = 0;
     for (std::uint32_t br = 0; br < grid.height(); ++br)
         for (std::uint32_t bc = 0; bc < grid.width(); ++bc) {

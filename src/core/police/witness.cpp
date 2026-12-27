@@ -23,7 +23,7 @@ bool gangster_tag(std::uint8_t t) { return t == 28 || t == 29 || t == 31; }
 // and is not src's gang (src+0x74 null, or owner+0xF8 != gang+0xF8).
 int owner_against(const Cell& home, const Entity& src) {
     if (home.type != 3 && home.type != 9) return -1;
-    if (home.racket_gang < 0 || home.racket_gang > 3) return -1;
+    if (home.racket_gang < 0 || home.racket_gang >= kMaxGangs) return -1;
     if (src.gang == home.racket_gang) return -1;
     return home.racket_gang;
 }
@@ -37,7 +37,7 @@ MarkerWitness& WitnessSystem::keeper(std::size_t cell_index) {
 
 void WitnessSystem::on_witnessed(Entity& src, int g,
                                  std::vector<GangDef>& gangs) {
-    if (g < 0 || g > 3) return;   // 0x462720's switch default
+    if (g < 0 || g >= kMaxGangs) return;   // 0x462720's switch default
     src.seen_cooldown[static_cast<std::size_t>(g)] = kSeenByte;   // 0x5D24F0
     if (static_cast<std::size_t>(g) >= gangs.size()) return;
     GangDef& gd = gangs[static_cast<std::size_t>(g)];
@@ -49,7 +49,7 @@ void WitnessSystem::on_witness_cleared(const Entity& src, int g,
                                        std::vector<GangDef>& gangs) {
     // 0x462620 (vt+0x94; the CIV16 side is the nullsub 0x5D24E0 — the +0x5C
     // byte is NOT cleared).
-    if (g < 0 || g > 3 || static_cast<std::size_t>(g) >= gangs.size()) return;
+    if (g < 0 || g >= kMaxGangs || static_cast<std::size_t>(g) >= gangs.size()) return;
     GangDef& gd = gangs[static_cast<std::size_t>(g)];
     --gd.witness_count;
     if (src.territory_gang == g) --gd.witness_on_turf;
@@ -60,13 +60,13 @@ void WitnessSystem::territory_update(Entity& e, const CityGrid& grid,
     const std::uint8_t was = e.territory_gang;
     const auto* claims = grid.block_claims(e.fine_col / 5u, e.fine_row / 5u);
     if (claims)
-        for (std::size_t g = 0; g < 4; ++g)   // the LAST covering gang wins
+        for (std::size_t g = 0; g < kMaxGangs; ++g)   // the LAST covering gang wins
             if ((*claims)[g] > 0) e.territory_gang = static_cast<std::uint8_t>(g);
     const std::uint8_t now = e.territory_gang;
     if (was == now) return;
-    if (was < 4 && e.seen_cooldown[was] && was < gangs.size())
+    if (was < kMaxGangs && e.seen_cooldown[was] && was < gangs.size())
         --gangs[was].witness_on_turf;
-    if (now < 4 && e.seen_cooldown[now] && now < gangs.size())
+    if (now < kMaxGangs && e.seen_cooldown[now] && now < gangs.size())
         ++gangs[now].witness_on_turf;
 }
 
@@ -86,10 +86,11 @@ void WitnessSystem::prune(MarkerWitness& m, int col, int row,
             std::abs(static_cast<int>(e->fine_col) - col) <= kPruneCells;
         if (!keep) {
             if (e)
-                on_witness_cleared(*e, (m.gang_bits >> (2 * i)) & 3, gangs);
+                on_witness_cleared(*e, m.slot_gang(i), gangs);
             // memcpy(slot+i, slot+i+1, 12 - 4i): the last dword stays.
             for (std::uint32_t k = i; k < 3; ++k) m.slot[k] = m.slot[k + 1];
-            const std::uint8_t b = m.gang_bits;
+            const std::uint8_t b = m.gang_bits, h = m.gang_high;
+            m.gang_high = static_cast<std::uint8_t>((h & ((1u << i) - 1u)) | ((h >> (i + 1)) << i));   // the same step for the third bits
             switch (i) {
                 case 0: m.gang_bits = static_cast<std::uint8_t>(b >> 2); break;
                 case 1:
@@ -132,7 +133,10 @@ void WitnessSystem::on_gangster_seen(MarkerWitness& m, std::size_t cell_index,
         p.src_index1 = src1;
         p.owner_gang = owner;
         p.cell_index = cell_index;
-        if (owner == human_gang) posts.push_back(p);
+        // Every human owner's inbox (the builder keeps the local one's).
+        if (owner == human_gang || (owner >= 0 && static_cast<std::size_t>(owner) < gangs.size() &&
+                                    gangs[static_cast<std::size_t>(owner)].human))
+            posts.push_back(p);
     };
     const int owner = owner_against(home, src);
     // Arm 1: src stands ON the keeper's home cell (+0x3E/+0x3F) — the
@@ -142,7 +146,8 @@ void WitnessSystem::on_gangster_seen(MarkerWitness& m, std::size_t cell_index,
     // Arm 2: a new witness record.
     if (m.is_witness_of(src1) || owner < 0) return;
     m.gang_bits = static_cast<std::uint8_t>(
-        m.gang_bits | (owner << (2 * (m.count & 3))));
+        m.gang_bits | ((owner & 3) << (2 * (m.count & 3))));
+    m.gang_high = static_cast<std::uint8_t>(m.gang_high | ((owner >> 2) << (m.count & 3)));
     m.slot[m.count & 3] = src1;
     m.count = static_cast<std::uint8_t>((m.count + 1) & 3);
     on_witnessed(src, owner, gangs);
@@ -283,7 +288,7 @@ int value_score_person(const Entity& person, std::uint32_t person_index1,
     // The squad's vt+0x64 is 0x74AA20, not the constable's 0x51B290: the first police-docket
     // crime his squad works (0x579770: +0x2C == him, no state test) holding a suspect of g (0x724D50)
     // quotes C[110] + C[111] * (crime +0x24 + res) / 510; else 0x51B290's pair.
-    if (person.raw_tag == 18 && justice && all && gang >= 0 && gang <= 3) {
+    if (person.raw_tag == 18 && justice && all && gang >= 0 && gang < kMaxGangs) {
         for (const CrimeEvent& c : justice->crimes()) {
             if (c.owner != 0 || c.investigator_index1 != person_index1) continue;
             for (const std::uint32_t s1 : c.suspects)
@@ -306,7 +311,7 @@ int value_score_person(const Entity& person, std::uint32_t person_index1,
                data::constant_or(k, data::GameConstants::kPoliceBribeMult, 500) *
                    res / 255;
     if (person.raw_tag == 25) return 2000 + 2000 * res / 255;
-    if (justice && gang >= 0 && gang <= 3) {
+    if (justice && gang >= 0 && gang < kMaxGangs) {
         const CrimeEvent* hit = nullptr;
         for (std::uint8_t owner = 0; owner < 2 && !hit; ++owner)
             for (const CrimeEvent& c : justice->crimes()) {
@@ -328,7 +333,7 @@ int value_score_keeper(const Cell& keeper_cell, int gang,
                        const data::GameConstants* k) {
     // a2 >= 4 reads 0 for both bytes (0x5A45B0's `a2 < 3 || a2 == 3`).
     int v = 0;
-    if (gang >= 0 && gang <= 3)
+    if (gang >= 0 && gang < kMaxGangs)
         v = static_cast<int>(keeper_cell.occ_hostility[gang]) -
             keeper_cell.occ_fear[gang];
     const int res = static_cast<std::uint8_t>((v + 256) >> 1);

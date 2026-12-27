@@ -153,7 +153,7 @@ std::size_t sb_man(World& w, int g, int kind, std::size_t skip = SIZE_MAX) {
 }
 
 int sb_class(const World& w, std::size_t i) {
-    std::array<std::uint32_t, 4> cmd{};
+    goc::core::GangCommands cmd{};
     for (std::size_t g = 0; g < 4; ++g) cmd[g] = w.designated_boss_index1(g);
     return goc::core::person_class(w.entities().all()[i], static_cast<std::uint32_t>(i) + 1,
                                    &cmd);

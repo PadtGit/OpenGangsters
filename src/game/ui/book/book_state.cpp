@@ -87,6 +87,7 @@ void reset_session(BookState& st) {
     st.dip_tab_state = {2, 2, 2};
     st.dip_card_shown = true;
     st.dip_toggle = {};
+    st.second_gangs = false;
     st.dip_price = 0;
     st.dip_clip = false;
     st.dip_accept = 2;

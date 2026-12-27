@@ -28,7 +28,7 @@ bool keeper_is_class15(const Cell& m) {
 
 std::uint8_t keeper_crime_baseline(const CityGrid& grid, const Cell& c, int g, std::uint32_t bx,
                                    std::uint32_t by, bool gang_exists) {
-    if (g < 0 || g > 3) return 0;
+    if (g < 0 || g >= kMaxGangs) return 0;
     const auto G = static_cast<std::size_t>(g);
     bool turf = false;
     if (gang_exists)
@@ -43,7 +43,7 @@ void priest_opinion_spread(const Entity& priest, CityGrid& grid) {
     opinion_spread(priest.anchor_col, priest.anchor_row, priest.attitude_hostility, grid);
 }
 
-void opinion_spread(int ax, int ay, const std::array<std::uint8_t, 4>& hostility,
+void opinion_spread(int ax, int ay, const PerGang<std::uint8_t>& hostility,
                     CityGrid& grid) {
     const int w = static_cast<int>(grid.fine_width());
     const int h = static_cast<int>(grid.fine_height());
@@ -57,7 +57,7 @@ void opinion_spread(int ax, int ay, const std::array<std::uint8_t, 4>& hostility
             const auto type = static_cast<std::int8_t>(c->type);   // vt+0x20, signed
             if (type <= 0 || type >= 11) continue;
             if (!is_own_master(*c) || !keeper_is_class15(*c)) continue;
-            for (std::size_t g = 0; g < 4; ++g) {
+            for (std::size_t g = 0; g < grid.gang_slots(); ++g) {
                 const int d = (static_cast<int>(hostility[g]) -
                                static_cast<int>(c->occ_hostility[g])) / 10;
                 add_saturating(c->occ_hostility[g], d);
@@ -69,7 +69,7 @@ void opinion_spread(int ax, int ay, const std::array<std::uint8_t, 4>& hostility
 void keeper_fear_decay(CityGrid& grid) {
     for (Cell& c : grid.cells_mutable()) {
         if (!is_own_master(c) || !keeper_is_class15(c)) continue;
-        if (c.racket_gang < 0 || c.racket_gang > 3) continue;   // vt+0xB0: no owner
+        if (c.racket_gang < 0 || c.racket_gang >= kMaxGangs) continue;   // vt+0xB0: no owner
         if ((c.order_flags & 1) != 0 || (c.order_flags & 8) != 0) continue;
         add_saturating(c.occ_fear[static_cast<std::size_t>(c.racket_gang)], -5);
     }
@@ -78,7 +78,7 @@ void keeper_fear_decay(CityGrid& grid) {
 void keeper_racket_tier_drift(CityGrid& grid) {
     for (Cell& c : grid.cells_mutable()) {
         if (!is_own_master(c) || !keeper_is_class15(c)) continue;
-        if (c.racket_gang < 0 || c.racket_gang > 3) continue;   // vt+0xB0: no owner
+        if (c.racket_gang < 0 || c.racket_gang >= kMaxGangs) continue;   // vt+0xB0: no owner
         // 0x6272B0 reads the block byte LIVE (the cell's block
         // [x/5 + W*(y/5)] +0x79 + the racket owner's gang), not a per-cell copy.
         const auto* tiers = grid.block_prot_levels(c.fine_col / 5u, c.fine_row / 5u);

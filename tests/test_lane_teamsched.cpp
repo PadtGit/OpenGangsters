@@ -237,7 +237,7 @@ GOC_TEST(teamsched_gocs219_order_flags_round_trip) {
     }
     std::error_code ec;
     fs::remove(p, ec);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // w51left v233; civilians r3 v234; cards r2 v236; gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // w51left v233; civilians r3 v234; cards r2 v236; gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
 }
 
 // ---- Round 2, the live team schedule ---------------------------------------------
@@ -584,7 +584,7 @@ GOC_TEST(teamsched_gocs228_team_table_round_trip) {
     }
     std::error_code ec;
     fs::remove(p, ec);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // gaptraffic r11 v239; exporttruck v244; aiweight v245; fightgroup v248; teamsched r3 v249; gaptraffic r13 v250; teamsched r4 v251; squads r4 v252; squads r5 v253; simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
 }
 
 // ---- Round 3, the team cars (0x49C530 deal, 0x496310 car pass, 0x495C00 copy) -----
@@ -779,7 +779,7 @@ GOC_TEST(teamsched_gocs240_car_slots_round_trip) {
     }
     std::error_code ec;
     fs::remove(p, ec);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // simrest v254; gaptraffic r18 v255; gaptraffic r19 v256; fightgroup r9 v257; simrest r4 v258; simrest r5 v259; gaptraffic r21 v260; fightgroup r10 v261; teamsched r9 v262; fightgroup r11 v263; squads r11 v264; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
 }
 
 // W51L474 item 1's score arm, with the draw fixed (lane teamsched r3, the merge-81 red's rule):
@@ -2134,7 +2134,7 @@ GOC_TEST(teamsched_gocs274_meeting_ring_round_trip) {
                static_cast<std::uint32_t>(kOrderMeetStop | kOrderMeetWalk));
     std::error_code ec;
     fs::remove(p, ec);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // teamsched r9 v262; fightgroup r11 v263; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // teamsched r9 v262; fightgroup r11 v263; teamsched r10 v265; bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
 }
 
 // (teamsched round 10): 0x4C3DD0 case 2 (@0x4C4F7D-@0x4C4FE0) on a
@@ -2203,6 +2203,69 @@ GOC_TEST(teamsched_meeting_check_in_keeps_the_queue_and_copies_the_wait) {
     EXPECT(bq && bq->has_current() && bq->current()->kind == OrderKind::Stand);   // copies stay
     std::printf("  leader Stand serial %u, pending %zu at the check-in\n",
                 static_cast<unsigned>(lo.serial), static_cast<std::size_t>(1));
+}
+
+// With Fix original bugs on: an order given to the leader while he waits for his crew takes the
+// wait's place at once (SimCommands::route_order clears, then assigns), so it is his current order when
+// the meeting ends. He goes on with it and the meeting's own list follows. Off: the finish wipes it.
+GOC_TEST(fixes_meeting_end_keeps_the_leaders_new_order) {
+    const auto secs = ts_sections("Scene1");
+    if (!secs) {
+        std::printf("  (no install - skip)\n");
+        return;
+    }
+    using namespace goc::core;
+    for (const bool fixes : {false, true}) {
+        for (const bool behind : {false, true}) {   // behind: the order waits behind the leader's Stop
+            World w;
+            EXPECT(w.load(*secs));
+            w.set_fix_original_bugs(fixes);
+            TsMeet s;
+            if (!ts_meet_stage(w, s)) return;
+            ts_pump_meetings(w, 1);
+            auto& all = const_cast<EntityStore&>(w.entities()).all_mutable();
+            w.orders().delete_current(s.team1 - 1);   // his walk ends
+            ts_pump_meetings(w, 1);                   // he waits
+            Meeting* m = w.meetings().find(s.id);
+            EXPECT(m != nullptr);
+            if (!m) return;
+            Order booked = ts_collect(kOrderReport);   // what the meeting is about
+            booked.dest_col = all[s.team1 - 1].fine_col;
+            booked.dest_row = all[s.team1 - 1].fine_row;
+            booked.crew = 1;
+            m->captured.push_back({s.team1, booked});
+            Order mine;
+            mine.kind = OrderKind::GoTo;
+            mine.dest_col = static_cast<std::uint16_t>(all[s.team1 - 1].fine_col + 1);
+            mine.dest_row = static_cast<std::uint16_t>(all[s.team1 - 1].fine_row + 4);
+            if (!behind) w.orders().clear(s.team1 - 1);
+            w.orders().assign(s.team1 - 1, mine);
+            ts_pump_meetings(w, 40);
+            EXPECT(w.meetings().find(s.id) == nullptr);
+            const OrderQueue* q = w.orders().queue(s.team1 - 1);
+            EXPECT(q && q->has_current());
+            if (!q || !q->has_current()) continue;
+            std::printf("  fixes %d, %s: now %s, %zu waiting\n", fixes ? 1 : 0,
+                        behind ? "behind the wait" : "over the wait", order_name(q->current()->kind),
+                        q->pending_count());
+            const auto is_mine = [&](const Order& o) {
+                return o.kind == OrderKind::GoTo && o.dest_row == mine.dest_row &&
+                       (o.flags & (kOrderMeetStop | kOrderMeetWalk)) == 0;
+            };
+            if (!fixes) {   // retail: the list replaces everything he had
+                EXPECT(q->current()->kind == OrderKind::CollectProtection);
+                EXPECT_EQ(q->pending_count(), 0u);
+            } else if (behind) {
+                EXPECT(q->current()->kind == OrderKind::CollectProtection);
+                EXPECT(q->pending_count() == 1 && is_mine(q->pending().front()));
+            } else {
+                EXPECT(is_mine(*q->current()));
+                EXPECT(q->pending_count() == 1 &&
+                       q->pending().front().kind == OrderKind::CollectProtection);
+            }
+            EXPECT_EQ(static_cast<int>(all[s.team1 - 1].week_order_mode), static_cast<int>(kModeNormal));
+        }
+    }
 }
 
 // Teamsched round 10: 0x4C3DD0 case 3 (@0x4C4FF2-@0x4C5043): a class 28 / 31 man in mode 3 with
@@ -2416,7 +2479,7 @@ GOC_TEST(teamsched_muster_lead_is_appended_to_the_fc_list) {
     EXPECT(r.entities().all()[lead].fc_listed);
     std::error_code ec;
     fs::remove(p, ec);
-    EXPECT_EQ(goc::core::current_save_version(), 301u);   // teamsched r10 v265 (placeholder); bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+    EXPECT_EQ(goc::core::current_save_version(), 306u);   // teamsched r10 v265 (placeholder); bodies v266; squads r12 v267; teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
     std::printf("  g%zu lead #%zu (id %u) on +0xFC\n", g, lead, all[lead].id);
 }
 
@@ -2693,7 +2756,7 @@ GOC_TEST(teamsched_r11_street_dispatch_gathers_before_the_exec) {
         EXPECT_EQ(ra.copy_row, av.copy_row);
         std::error_code ec;
         fs::remove(p, ec);
-        EXPECT_EQ(goc::core::current_save_version(), 301u);   // teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
+        EXPECT_EQ(goc::core::current_save_version(), 306u);   // teamsched r11 v268; gaps1to1 r4 v269; teamsched r12 v270; trucks r2 v271; simrest r6 v272; squads r16 v274; squads r17 v275; simrest r8 v276
     }
     const int h0 = all[h - 1].fine_col;
     int a_parked = -1, released = -1, moved = -1;

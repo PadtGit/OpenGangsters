@@ -24,9 +24,10 @@ void SpyPatrol::build_waypoints(Spy& s, const std::vector<GangDef>& gangs,
                                 const CityGrid& grid, IRng& rng) {
     // The four fronts first (gang +0x24 destroyed state / +0x2D0 == -1 /
     // front +0x56 == 0xFFFF -> none), then the one draw.
-    std::array<Waypoint, 4> front{};
-    std::array<bool, 4> have{};
-    for (std::size_t g = 0; g < 4; ++g) {
+    PerGang<Waypoint> front{};
+    PerGang<bool> have{};
+    const std::size_t n = grid.gang_slots().size();
+    for (std::size_t g = 0; g < n; ++g) {
         if (g >= gangs.size() || !gangs[g].active || gangs[g].hq_col < 0) continue;
         const Cell* c = grid.at(static_cast<std::uint32_t>(gangs[g].hq_col),
                                 static_cast<std::uint32_t>(gangs[g].hq_row));
@@ -36,10 +37,13 @@ void SpyPatrol::build_waypoints(Spy& s, const std::vector<GangDef>& gangs,
         front[g] = Waypoint{c->premises->tile_col, c->premises->tile_row, 48, 48};
         have[g] = true;
     }
-    const std::uint32_t row = rng.next_u32() & 0x1Fu;   // rand(0x1C2) & 0x1F
-    for (std::size_t g = 0; g < 4; ++g) {
-        const std::size_t k = kPerm[row][g];
-        s.wp[k] = have[g] ? front[g] : Waypoint{};
+    const std::uint32_t r = rng.next_u32();   // rand(0x1C2) & 0x1F
+    const std::uint32_t row = r & 0x1Fu;
+    // A spy has four waypoints. In a custom game with more gangs he watches four that follow each other.
+    const std::size_t first = n > 4 ? (r >> 5) % n : 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const std::size_t g = (first + i) % n;
+        s.wp[kPerm[row][i]] = have[g] ? front[g] : Waypoint{};
     }
 }
 
@@ -125,6 +129,21 @@ void SpyPatrol::tick_one(Spy& s, EntityStore& entities, MovementSystem& movement
     }
     CivilianDirector::DoorPoint door;         // 0x6071E0 on the dest
     if (!civ.door_exit(dcol, drow, movement, rng, door)) return;   // phase 0 again
+    if (rng.imported_play() && movement.has_router()) {
+        CivilianDirector::DoorPoint out;
+        const bool indoors = !movement.walkable(e.fine_col, e.fine_row);
+        if (indoors) {
+            if (!civ.door_exit_5c4610(e.fine_col, e.fine_row, movement, rng, out)) return;
+        } else {
+            out = {e.fine_col, e.fine_row, e.sub_x, e.sub_y};
+        }
+        movement.ensure_agent(s.entity_index);
+        if (!movement.order_goto(s.entity_index, door.col, door.row)) return;
+        movement.set_dest_sub(s.entity_index, door.sub_x, door.sub_y);
+        CivilianDirector::push_errand_goals(e, s.entity_index, movement, rng, out, door, indoors);
+        s.phase = 1;
+        return;
+    }
     // Indoors (a spy standing on a building cell) leaves through a door
     // of it first, as the civilian walker does.
     if (!movement.walkable(e.fine_col, e.fine_row)) {
@@ -183,9 +202,9 @@ void SpyPatrol::spawn(EntityStore& entities, const std::vector<GangDef>& gangs,
     // home and the position, and their draws, ahead of the 0x631190 draw.
     if (init) init(e);
     build_waypoints(s, gangs, grid, rng);          // 0x630C50 -> 0x631190
-    for (std::size_t g = 0; g < 4; ++g) {
+    for (std::size_t g = 0; g < grid.gang_slots(); ++g) {
         e.attitude_hostility[g] = 64;              // vt+0x68(g, 64)
-        e.attitude_fear[g] = slot < 3 ? kSlotFear[slot][g] : 128;
+        e.attitude_fear[g] = slot < 3 ? kSlotFear[slot][g % kGangs] : 128;
     }
     // CHOICE (fixtures only): no init, no placement; stand it on its first set waypoint
     // (none -> it stays off the map, the keeper's count only).

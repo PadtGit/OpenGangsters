@@ -63,10 +63,10 @@ GOC_TEST(pt2_rows_drive_the_frame_and_text_picks) {
     EXPECT_EQ(poi::gang_star_row(3), 37);
     EXPECT_EQ(poi::gang_star_row(0, true), 17);
     EXPECT_EQ(poi::dots_ring_row(2), 2);
-    const poi::GangRows rows{3, 0, 1, 2};
+    const poi::GangRows rows{3, 0, 1, 2, 4, 5, 6, 7};
     EXPECT_EQ(poi::row_of(rows, 0), 3);
     EXPECT_EQ(poi::row_of(rows, 1), 0);
-    EXPECT_EQ(poi::row_of(rows, 4), 3);   // Slot & 3
+    EXPECT_EQ(poi::row_of(rows, 8), 3);   // Slot & 7
     for (int row = 0; row < 4; ++row) {
         const auto a = goc::present::gang_text_colour_row(row);
         const auto b = goc::present::kGangTextRowRgba[row];

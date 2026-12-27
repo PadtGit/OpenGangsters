@@ -197,7 +197,7 @@ void setup_page(SetupPicker& p, int dir) {
         p.scroll = std::max(0, std::min(p.scroll + kSetupRows, n - kSetupRows));
 }
 
-bool setup_keys(SetupPicker& p, bool down, bool pgdn, bool up, bool pgup) {
+bool setup_keys(SetupPicker& p, bool down, bool pgdn, bool up, bool pgup, bool fix_bugs) {
     if (!p.open || !(down || pgdn || up || pgup)) return false;
     const int count = static_cast<int>(p.rows().size());
     int& top = p.scroll;
@@ -234,6 +234,10 @@ bool setup_keys(SetupPicker& p, bool down, bool pgdn, bool up, bool pgup) {
         top -= kSetupRows;
         sel = top;
         if (top < 0) top = sel = 0;
+    }
+    if (fix_bugs) {
+        top = std::clamp(top, 0, std::max(0, count - kSetupRows));
+        sel = count ? std::clamp(sel, 0, count - 1) : -1;
     }
     p.sel = sel;   // +13452 := 1
     if (sel >= 0 && sel < count) {
@@ -313,7 +317,7 @@ std::int32_t setup_quote(const core::World& w, const SetupPicker& p, int fc, int
     if (!c) return 0;
     // 0x5271C0 modes 2 (kinds other than 2 / 8), 3 and 9 take max(formula,
     // vt+0xE0(15)); on the Lot that is 0x408E1D -> 0x527530 = 6 * ELC[LV >> 4] / 5.
-    const int q = w.economy()->quote_order_money(
+    const int q = w.economy()->quote_setup(
         p.mode, p.kind, c->land_value, w.economy()->quote_empty_land(c->land_value));
     return q > 0 ? q : 0;
 }

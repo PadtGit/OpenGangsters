@@ -2291,7 +2291,7 @@ GOC_TEST(citygen_v24_generation_identity_regen_byte_identical) {
     // Donor: the soak/menu context — a foreign scenario's garage stock
     // (Scene1's 8/9/10/2) leaked into generation-install, and the soak
     // sandbox's name order ("L. Drake").
-    const std::array<int, 4> soak_garage{8, 9, 10, 2};
+    const goc::PerGang<int> soak_garage{8, 9, 10, 2};
     goc::core::World w;
     if (names) w.set_names(names);
     EXPECT(w.load_generated(std::move(r->grid), std::move(r->econ),
@@ -2352,7 +2352,7 @@ GOC_TEST(citygen_v24_generation_identity_regen_byte_identical) {
             f.hor_pool, nullptr);
         EXPECT(rf.has_value());
         if (!rf) return;
-        std::array<int, 4> gar{};
+        goc::PerGang<int> gar{};
         for (std::size_t g = 0; g < 4; ++g)
             gar[g] = static_cast<int>(gi.garages[g]);
         goc::core::World wf;
@@ -2391,7 +2391,7 @@ GOC_TEST(citygen_v24_regen_determinism_pair_over_seam) {
     auto r = gen(555);
     if (!r) { std::printf("  [skip] no install\n"); return; }
     const goc::data::NamesDat* names = f.names ? &*f.names : nullptr;
-    const std::array<int, 4> ctx_garage{8, 9, 10, 2};
+    const goc::PerGang<int> ctx_garage{8, 9, 10, 2};
     goc::core::World w;
     if (names) w.set_names(names);
     EXPECT(w.load_generated(std::move(r->grid), std::move(r->econ),
@@ -2416,7 +2416,7 @@ GOC_TEST(citygen_v24_regen_determinism_pair_over_seam) {
             f.hor_pool, nullptr);
         EXPECT(rl.has_value());
         if (!rl) return;
-        std::array<int, 4> gar{};
+        goc::PerGang<int> gar{};
         for (std::size_t g = 0; g < 4; ++g)
             gar[g] = static_cast<int>(gi.garages[g]);
         goc::core::World wl;

@@ -298,10 +298,10 @@ GOC_TEST(w51_181_tier_steps_as_0x529000) {
     }
     EXPECT_EQ(c.gang_tiers, std::uint8_t{0xFF});
     Cell d;
-    goc::core::step_gang_tier(d, 4);
+    goc::core::step_gang_tier(d, goc::kMaxGangs);
     goc::core::step_gang_tier(d, 15);
     EXPECT_EQ(d.gang_tiers, std::uint8_t{0});
-    EXPECT_EQ(goc::core::gang_tier(d, 4), std::uint8_t{0});
+    EXPECT_EQ(goc::core::gang_tier(d, goc::kMaxGangs), std::uint8_t{0});
     d.gang_tiers = 2;   // slot 0 holds 2: steps to 3
     goc::core::step_gang_tier(d, 0);
     EXPECT_EQ(goc::core::gang_tier(d, 0), std::uint8_t{3});

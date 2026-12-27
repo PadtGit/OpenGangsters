@@ -72,11 +72,13 @@ struct MarkerWitness {
     std::array<std::uint32_t, 4> slot{};   // +0x2C..+0x38: entity index + 1
     std::uint8_t count = 0;                // +0x28 bits 5-6 (0..3, wraps)
     std::uint8_t gang_bits = 0;            // +0x51 (2 bits per slot)
+    std::uint8_t gang_high = 0;            // a third bit per slot, for a custom game's gangs past the fourth
+    int slot_gang(std::uint32_t i) const { return ((gang_bits >> (2 * i)) & 3) | (((gang_high >> i) & 1) << 2); }
     std::uint8_t tick = 0;                 // +0x44
     std::uint32_t pending1 = 0;            // +0x48 (entity index + 1)
     std::uint8_t pending_code = 0;         // +0x4C
     bool idle() const {   // nothing to serialize (tick is derived)
-        return count == 0 && gang_bits == 0 && pending1 == 0 &&
+        return count == 0 && gang_bits == 0 && gang_high == 0 && pending1 == 0 &&
                pending_code == 0 && slot == std::array<std::uint32_t, 4>{};
     }
     // vt+0x40 0x5A4060: linear scan of the first `count` slots.

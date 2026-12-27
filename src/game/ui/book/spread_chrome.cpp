@@ -1,4 +1,5 @@
 #include "game/ui/book/clipboard_panel.h"
+#include "game/playing_tables.h"
 #include "game/ui/book/spread_chrome.h"
 
 #include <algorithm>
@@ -820,7 +821,7 @@ std::string roster_tab_tip(const BookContext& bx, std::size_t ent) {
     const core::Entity& e = all[ent];
     const AppAssets& a = bx.app.assets;
     core::PersonName n;
-    if (!core::person_name_parts(a.names_dat ? &*a.names_dat : nullptr, e, n)) {
+    if (!core::person_name_parts(playing_names(bx.app.world, a), e, n)) {
         n.first = bx.wq.person_name(e);
         n.nick.clear();
         n.sur.clear();

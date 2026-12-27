@@ -62,7 +62,7 @@ GOC_TEST(poi_frame_semantics) {
     // Colour rows: bank order red/green/blue/orange; the gang -> row binding
     // is game+0x214[gang] (0x666AB0), carried as GangRows.
     EXPECT_EQ(poi::row_of(poi::kIdentityRows, 2), 2);
-    EXPECT_EQ(poi::row_of(poi::kIdentityRows, 6), 2);
+    EXPECT_EQ(poi::row_of(poi::kIdentityRows, 6), 6);
     // Dots.spr: rings 0-3 = gang rows; police 4, unknown 5, FBI 6; crowd
     // dots 7 + (id & 15) (0x4A9F60).
     EXPECT_EQ(poi::dots_ring_row(2), 2);

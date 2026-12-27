@@ -333,7 +333,7 @@ void RooftopView::render(Framebuffer& fb, int x0, int y0, int w, int h,
             if (!picked && bit1 && on(f.elig) && f.pick_mode == kPickModeProtection &&
                 (f.layers & kLayerSelection)) {
                 const auto* pl = grid_.block_prot_levels(c->fine_col / 5u, c->fine_row / 5u);
-                const int lv = (pl && lg >= 0 && lg < 4)
+                const int lv = (pl && is_gang(lg))
                                    ? (*pl)[static_cast<std::size_t>(lg)]
                                    : 0;
                 // Retail indexes unbounded (levels are 0..4); the
@@ -508,7 +508,7 @@ void RooftopView::render(Framebuffer& fb, int x0, int y0, int w, int h,
                     const int g = e.gang;
                     const bool known = f.local_gang >= 0 &&
                                        e.identity_known_to(f.local_gang);
-                    if (g < 0 || g > 3) {
+                    if (!is_gang(g)) {
                         fr = known ? poi::kDotsRingUnknown : crowd;
                     } else if (g != f.local_gang && !known) {
                         fr = crowd;
@@ -522,7 +522,7 @@ void RooftopView::render(Framebuffer& fb, int x0, int y0, int w, int h,
                     const bool known = f.local_gang >= 0 &&
                                        e.identity_known_to(f.local_gang);
                     if (g == f.local_gang || known)
-                        fr = (g >= 0 && g <= 3)
+                        fr = is_gang(g)
                                  ? poi::dots_ring_row(poi::row_of(f.gang_rows, g))
                                  : poi::kDotsRingUnknown;
                     else
@@ -614,18 +614,19 @@ void RooftopView::render(Framebuffer& fb, int x0, int y0, int w, int h,
                 if (bc < 0 || bc >= bw) continue;
                 // The STORED planes city[610..613] (rebuilt by 0x5C3C80
                 // only at the HUD's creation), all eight bits.
-                int bits[4];
-                for (int g = 0; g < 4; ++g) bits[g] = grid_.zone_plane_at(g, bc, br);
+                const int planes = grid_.gang_slots().n;
+                PerGang<int> bits{};
+                for (int g = 0; g < planes; ++g) bits[static_cast<std::size_t>(g)] = grid_.zone_plane_at(g, bc, br);
                 const int bx = x0 + kBlock * bc - f.cam_x;
                 const int by = y0 + kBlock * br - f.cam_y;
                 // Each edge takes the first gang (rotation from +484)
                 // whose plane carries it.
                 const auto edge = [&](int bit, int ex, int ey, int ew, int eh) {
-                    for (int k = 0; k < 4; ++k) {
-                        const int g = (f.plane_phase + k) & 3;
-                        if (bits[g] & bit) {
+                    for (int k = 0; k < planes; ++k) {
+                        const int g = (f.plane_phase + k) % planes;
+                        if (bits[static_cast<std::size_t>(g)] & bit) {
                             fill(fb, clip, ex, ey, ew, eh,
-                                 pal[kGangLut[poi::row_of(f.gang_rows, g)]]);
+                                 border_colour(pal, poi::row_of(f.gang_rows, g)));
                             return;
                         }
                     }

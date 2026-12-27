@@ -88,7 +88,7 @@ bool CivilianDirector::door_cell(int fc, int fr, int& col, int& row, const Cell*
     row = fr;
     if (t->type == 1) {   // 0x6071E0: the Lot spiral (0x60AD60, 200 x 160, 0x60DB10)
         int px = fc, py = fr;
-        ring_walk(fc, fr, 200, 160, [&](int x, int y) {
+        ring_walk(fc, fr, grid_->search_w(), grid_->search_h(), [&](int x, int y) {
             px = x;
             py = y;
             return own_door(x, y, movement);
@@ -247,6 +247,7 @@ void CivilianDirector::resolve_5c4610(int& col, int& row, const MovementSystem& 
                 }
             }
     }
+    if (fix_original_bugs_ && !any) return;
     col = best_c;
     row = best_r;
 }
@@ -482,7 +483,7 @@ bool CivilianDirector::gang_door(int fc, int fr, int gang, const MovementSystem&
     int col = fc, row = fr;
     if (ft->type == 1) {   // 0x607530, the same Lot spiral as door_cell
         int px = fc, py = fr;
-        ring_walk(fc, fr, 200, 160, [&](int x, int y) {
+        ring_walk(fc, fr, grid_->search_w(), grid_->search_h(), [&](int x, int y) {
             px = x;
             py = y;
             return own_door(x, y, movement);
@@ -914,7 +915,7 @@ static bool start_door_scan(const CivilianDirector& d, const CityGrid* grid, int
     return d.door_exit_5c4610(fc, fr, movement, rng, out);
 }
 
-static void push_errand_goals(Entity& e, std::size_t entity_index, MovementSystem& movement,
+void CivilianDirector::push_errand_goals(Entity& e, std::size_t entity_index, MovementSystem& movement,
                               IRng& rng, const CivilianDirector::DoorPoint& out,
                               const CivilianDirector::DoorPoint& dest, bool walk_out) {
     // 0x5D25A0: build the whole list BEFORE vt+0x80. 0x402BB2 cuts

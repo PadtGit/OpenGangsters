@@ -31,7 +31,7 @@ std::vector<int> World::legend_counts(int gang, int mode, int local_gang) const 
         // (ai_premises_list's rule: the type-2 masters the gang owns) that the local gang knows
         // (vt+0x90) adds one to its illegal type (+0x54).
         if (grid_)
-            for (int g = 0; g < 4; ++g)
+            for (int g = 0; g < gang_slots(); ++g)
                 for (const Cell& c : grid_->cells())
                     if (c.premises && c.premises->owner_gang == g && c.premises->ill_type <= 14 &&
                         c.master_col == 0xFFFF && c.master_row == 0xFFFF &&
@@ -40,7 +40,7 @@ std::vector<int> World::legend_counts(int gang, int mode, int local_gang) const 
                         ++out[nl + c.premises->ill_type];
         return out;
     }
-    if (gang < 0 || gang > 3) return out;
+    if (gang < 0 || gang >= gang_slots()) return out;
     const auto gi = static_cast<std::size_t>(gang);
     // +356 the racket word (+0x78 / +0x5E), +357 the run word (+0x70 / +0x56), +358 the
     // racket word less the run word.
@@ -60,7 +60,7 @@ std::vector<int> World::legend_counts(int gang, int mode, int local_gang) const 
 
 bool World::legend_row_listed(int record, int gang, int mode) const {
     if (gang == 0xFF) return true;   // the whole row table
-    if (!econ_state_ || gang < 0 || gang > 3 || record < 0) return false;
+    if (!econ_state_ || gang < 0 || gang >= gang_slots() || record < 0) return false;
     const auto& recs = econ_state_->records;
     const auto& ills = econ_state_->illegal_records;
     const auto k = static_cast<std::size_t>(record);

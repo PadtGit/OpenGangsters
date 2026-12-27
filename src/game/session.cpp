@@ -7,11 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <optional>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -27,6 +30,7 @@
 #include "game/app.h"
 #include "game/app_assets.h"
 #include "game/app_dumps.h"
+#include "game/mods.h"
 #include "game/settings.h"
 #include "game/sim_commands.h"
 #include "game/ui/book_tables.h"
@@ -109,30 +113,40 @@ bool load_scenario_layout(core::World& w, const core::SaveGenIdentity& gi,
 void Session::inject_tables() {
     // dword_902860 == 7, read in the app layer only; logged so a report from a
     // German host can be attributed (a person set on fire dies at once there, as in retail).
-    const bool german = platform::host_is_german();
+    const bool german = rule("HOST_GERMAN", platform::host_is_german() ? 1 : 0) == 1;
     world_.set_host_german(german);
     if (german) core::sim_log("host language: German (0x5DC080 set-on-fire dies at once)");
     if (assets_.actions) world_.set_actions_table(&*assets_.actions);
-    if (assets_.combat) world_.set_combat_tables(&*assets_.combat);
-    if (assets_.crime_table) world_.set_crime_table(&*assets_.crime_table);
+    // A custom game's own copy of a table, else the player's file.
+    const auto pick = [](const auto* own, const auto& file) {
+        return own && *own ? &**own : file ? &*file : nullptr;
+    };
+    const core::CustomTables* own = custom_.get();
+    const core::ModTables* mod = own ? &own->mod : nullptr;
+    if (assets_.combat) world_.set_combat_tables(pick(own ? &own->combat : nullptr, assets_.combat));
+    if (assets_.crime_table) world_.set_crime_table(pick(own ? &own->crime : nullptr, assets_.crime_table));
     // VehicleScript.vs is process-wide in retail (city+0x2590, read once at start): keep a copy that
     // outlives this Session (a World or a later Session may still drive with it).
     static std::optional<data::VehicleScriptTable> process_scripts;
     if (assets_.vehicle_scripts && !process_scripts) process_scripts = *assets_.vehicle_scripts;
     if (process_scripts) core::TrafficSystem::default_vehicle_scripts() = &*process_scripts;
-    if (assets_.game_constants) world_.set_constants(&*assets_.game_constants);
-    if (assets_.suspicion_table) world_.set_suspicion_table(&*assets_.suspicion_table);
-    if (assets_.cart_table) world_.set_cart_table(&*assets_.cart_table);
-    if (assets_.chargen_table) world_.set_chargen_table(&*assets_.chargen_table);
-    if (assets_.hoods_table) world_.set_hoods_table(&*assets_.hoods_table);
-    if (assets_.names_dat) world_.set_names(&*assets_.names_dat);
+    if (assets_.game_constants)
+        world_.set_constants(pick(own ? &own->constants : nullptr, assets_.game_constants));
+    world_.set_custom(custom_);
+    if (assets_.suspicion_table)
+        world_.set_suspicion_table(pick(mod ? &mod->suspicion : nullptr, assets_.suspicion_table));
+    if (assets_.cart_table) world_.set_cart_table(pick(own ? &own->cart : nullptr, assets_.cart_table));
+    if (assets_.chargen_table)
+        world_.set_chargen_table(pick(mod ? &mod->chargen : nullptr, assets_.chargen_table));
+    if (assets_.hoods_table) world_.set_hoods_table(pick(mod ? &mod->hoods : nullptr, assets_.hoods_table));
+    if (assets_.names_dat) world_.set_names(pick(mod ? &mod->names : nullptr, assets_.names_dat));
     // The exact locations.dat registry (0x727660's content object); the
     // grid-derived stand-in is no longer what the game's rolls read.
     if (assets_.appearance_registry) world_.set_appearance_registry(&*assets_.appearance_registry);
     // Police roster formers read the Economics.xtx guard/patrol/post
     // quota columns; without the table they fall back to civic defaults.
-    world_.set_economics_table(assets_.econ ? &*assets_.econ : nullptr);
-    world_.set_illegal_economics_table(assets_.illegal_econ ? &*assets_.illegal_econ : nullptr);
+    world_.set_economics_table(pick(mod ? &mod->economics : nullptr, assets_.econ));
+    world_.set_illegal_economics_table(pick(mod ? &mod->illegal_economics : nullptr, assets_.illegal_econ));
     if (!assets_.anim_shapes.empty()) world_.set_anim_shapes(assets_.anim_shapes);
     // The 0x666CC0 appearance tables — the in-game
     // portrait catalog dword_7C0018 (Interface\640\Heads.dat; the shipped
@@ -177,6 +191,23 @@ void Session::inject_tables() {
             }
         world_.set_vehicle_aux_table(std::move(t));
     }
+}
+
+std::shared_ptr<const core::CustomTables> Session::tables_for(const CustomGamePtr& custom) const {
+    if (!custom || !custom->changed()) return nullptr;
+    const auto file = [](const auto& table) { return table ? &*table : nullptr; };
+    return core::make_custom_tables(*custom, file(assets_.game_constants), file(assets_.crime_table),
+                                    file(assets_.combat), file(assets_.cart_table));
+}
+
+bool Session::check_mod(const CustomGamePtr& custom) {
+    mod_problem_.clear();
+    core::ModTables tables;
+    std::string file;
+    if (!custom || core::read_mod_tables(custom->files, tables, &mod_problem_, &file)) return true;
+    std::fprintf(stderr, "[app] mod: %s\n", mod_problem_.c_str());
+    data_fail_file_ = file;
+    return false;
 }
 
 // Post-load view rebuild — shared by the scenario loader and the
@@ -230,6 +261,7 @@ void Session::rebuild_view(const std::string& name) {
 // it did not).
 bool Session::require_sim_tables() {
     data_fail_file_.clear();
+    mod_problem_.clear();
     const std::string missing = assets_.first_missing_sim_table();
     if (missing.empty()) return true;
     std::fprintf(stderr, "[app] %s could not be read: the game needs it (no tables-less game)\n",
@@ -238,8 +270,10 @@ bool Session::require_sim_tables() {
     return false;
 }
 
-bool Session::load_scene(const std::string& name) {
+bool Session::load_scene(const std::string& name, const core::SaveGenIdentity* ident, CustomGamePtr custom) {
     if (!require_sim_tables()) return false;
+    if (ident && ident->present) custom = ident->custom;
+    if (!check_mod(custom)) return false;
     // "save:<file>" entries load original savegames; "tutorial:<stem>"
     // entries load Tutorials\<stem>.dat (save-dialect containers,
     // 18_scenario_files §5.4). The dialect is sniffed per stream below,
@@ -261,6 +295,8 @@ bool Session::load_scene(const std::string& name) {
         dat = vfs_.read("Saved Games/" + name.substr(5));
     else if (is_tutorial)
         dat = route("Tutorials\\" + name.substr(9) + ".dat");
+    else if (name.rfind("mp:", 0) == 0)   // The original's own multiplayer cities
+        dat = route("Multiplayer Scenarios\\" + name.substr(3) + ".dat");
     else
         dat = route("Scenarios\\" + name + ".dat");
     if (!dat) { std::fprintf(stderr, "[app] cannot read %s\n", name.c_str()); return false; }
@@ -280,8 +316,13 @@ bool Session::load_scene(const std::string& name) {
     if (dialect_save != (is_save || is_tutorial))
         std::printf("[app] %s: dialect sniff says %s-dialect, routing so\n",
                     name.c_str(), dialect_save ? "save" : "scenario");
+    played_ = std::move(custom);
+    custom_ = tables_for(played_);
     inject_tables();
     ++world_builds_;   // The live scene is torn down from here
+    world_.set_fix_original_bugs(ident ? ident->fix_original_bugs
+                                 : played_ ? played_->rules.get(core::Rule::FixOriginalBugs) == 1
+                                           : rule("SP_FIX_ORIGINAL_BUGS", 0) == 1);
     if (!world_.load(secs, dialect_save) || !world_.grid()) {
         std::fprintf(stderr, "[app] world load failed for %s\n", name.c_str());
         return false;
@@ -295,12 +336,12 @@ bool Session::load_scene(const std::string& name) {
     // hostility-event window (all-zero in authentic
     // saves), and the section-18 graphs history.
     if (dialect_save) {
-        world_.apply_retail_overlay();
+        world_.apply_retail_overlay(is_save);
         if (is_save) {
             std::string hg;
             long long cash = 0;
             for (const core::GangDef& g : world_.gangs())
-                if (g.human) { hg = g.name; cash = g.cash; break; }
+                if (&g == local_gang_def(world_)) { hg = g.name; cash = g.cash; break; }
             std::printf(
                 "[import] %s: week %u, human gang '%s' $%lld, mayor %d "
                 "(retail runtime overlay incl. ledger/history/RNG; "
@@ -380,7 +421,7 @@ void Session::apply_start_ids() {
 bool Session::generate_scene(std::uint32_t seed, int difficulty,
                              int ai_difficulty,
                              const std::string& player_name,
-                             const core::SaveGenIdentity* ident) {
+                             const core::SaveGenIdentity* ident, CustomGamePtr custom) {
     if (!require_sim_tables()) return false;
     auto data_dir = vfs_.resolve("Data");
     if (!data_dir) {
@@ -418,9 +459,33 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
     std::vector<std::string> ver_pool, hor_pool;
     core::load_street_pools(data_dir->string(), ver_pool, hor_pool);
     core::CityGenParams params;
+    // A custom game's settings stand in for the New Game page's, all of them.
+    if (ident && ident->present) custom = ident->custom;
+    if (!check_mod(custom)) return false;
+    const core::CustomRules* rules = custom ? &custom->rules : nullptr;
+    const auto setting = [&](core::Rule id, int otherwise) { return rules ? rules->get(id) : otherwise; };
+    const std::shared_ptr<const core::CustomTables> tables = tables_for(custom);
+    const core::ModTables* mod = tables ? &tables->mod : nullptr;
+    bool mod_money = false;
+    if (mod) {   // the mod's economy files and street names make this city
+        mod_money = mod->changes_money(*econ_tables);
+        mod->overlay(*econ_tables);
+        if (!mod->street_ver.empty()) ver_pool = mod->street_ver;
+        if (!mod->street_hor.empty()) hor_pool = mod->street_hor;
+    }
+    params.rules = rules;
+    params.player_gangs = player_gangs_;
+    params.fix_original_bugs =
+        ident ? ident->fix_original_bugs
+              : setting(core::Rule::FixOriginalBugs, rule("SP_FIX_ORIGINAL_BUGS", 0)) == 1;
     params.debug_before_spy_pick = world_.debug_before_spy_pick;
-    params.width = cfg_.new_game_w;
-    params.height = cfg_.new_game_h;
+    params.width = setting(core::Rule::MapWidth, rule("MAP_W", cfg_.new_game_w));
+    params.height = setting(core::Rule::MapHeight, rule("MAP_H", cfg_.new_game_h));
+    params.opponents = setting(core::Rule::Gangs, 4) - 1;
+    if (rules) {
+        difficulty = 1;   // the economy is a percentage of its own (below)
+        ai_difficulty = core::rivals_attitude(*rules, false);
+    }
     params.seed = seed ? seed : 1u;
     // Separate the generator from the container version. A re-save must
     // reproduce the original grid and store before applying the new tails.
@@ -506,12 +571,15 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
     // The store is the single source of truth — the menu persists every
     // slider change before a game can start.
     params.starting_cash =
-        std::clamp(settings_.get_int("DEFAULT_MONEY", 6000), 3000, 10000);
+        std::clamp(rule("DEFAULT_MONEY", 6000), 3000, 10000);
     params.starting_crew =
-        std::clamp(settings_.get_int("DEFAULT_HOODS", 6), 6, 10);
+        std::clamp(rule("DEFAULT_HOODS", 6), 6, 10);
     if (own_inputs) {   // The writer's own, as its victory block kept them
         params.starting_cash = ident->starting_cash;
         params.starting_crew = ident->starting_hoods;
+    } else if (rules) {
+        params.starting_cash = rules->get(core::Rule::Money);
+        params.starting_crew = rules->get(core::Rule::Hoods);
     }
     // The generator rolls the citizens' looks through 0x666CC0 too.
     inject_tables();
@@ -519,15 +587,18 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
         params.person_looks = &world_.appearance_tables();
     auto result = core::generate_city(
         params, *econ_tables, &app_tables,
-        assets_.names_dat ? &*assets_.names_dat : nullptr, ver_pool, hor_pool,
-        assets_.game_constants ? &*assets_.game_constants : nullptr,
-        assets_.chargen_table ? &*assets_.chargen_table : nullptr,
-        assets_.crime_table ? &*assets_.crime_table : nullptr,
-        assets_.suspicion_table ? &*assets_.suspicion_table : nullptr);
+        mod && mod->names ? &*mod->names : assets_.names_dat ? &*assets_.names_dat : nullptr, ver_pool,
+        hor_pool,
+        tables && tables->constants ? &*tables->constants : assets_.game_constants ? &*assets_.game_constants : nullptr,
+        mod && mod->chargen ? &*mod->chargen : assets_.chargen_table ? &*assets_.chargen_table : nullptr,
+        tables && tables->crime ? &*tables->crime : assets_.crime_table ? &*assets_.crime_table : nullptr,
+        mod && mod->suspicion ? &*mod->suspicion : assets_.suspicion_table ? &*assets_.suspicion_table : nullptr);
     if (!result) {
         std::fprintf(stderr, "[app] new-game: generation failed\n");
         return false;
     }
+    // As with changed money settings (apply_rules): a week's money stops at the ends of its 16 bits.
+    if (mod_money) result->econ.money_stops_at_top = true;
     std::printf(
         "[citygen] seed %u: %dx%d, layout %d (river %d rail %d), "
         "aveC {%d,%d,%d,%d} aveR {%d,%d,%d,%d}, centre (%d,%d), "
@@ -550,16 +621,22 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
     // the generator's start-business pass (not consumed yet).
     {
         const int gametype =
-            std::clamp(settings_.get_int("DEFAULT_GAMETYPE", 0), 0, 3);
+            rules ? 0 : std::clamp(rule("DEFAULT_GAMETYPE", 0), 0, 3);
+        if (rules && rules->get(core::Rule::Goal) != 0) {
+            result->victory.type = rules->get(core::Rule::Goal);
+            result->victory.target_blocks = rules->get(core::Rule::GoalBlocks);
+            result->victory.target_assets = rules->get(core::Rule::GoalWealth);
+            result->victory.target_weeks = rules->get(core::Rule::GoalWeeks);
+        }
         if (gametype != 0) {
             result->victory.type = gametype;
             result->victory.target_blocks = std::clamp(
-                settings_.get_int("DEFAULT_SGTERRITORY", 100), 100, 500);
+                rule("DEFAULT_SGTERRITORY", 100), 100, 500);
             result->victory.target_assets = std::clamp(
-                settings_.get_int("DEFAULT_SGWEALTH", 100000), 100000,
+                rule("DEFAULT_SGWEALTH", 100000), 100000,
                 500000);
             result->victory.target_weeks = std::clamp(
-                settings_.get_int("DEFAULT_SGPOWER", 20), 20, 100);
+                rule("DEFAULT_SGPOWER", 20), 20, 100);
             std::printf(
                 "[citygen] short game type %d (blocks %d / assets %lld / "
                 "weeks %d)\n",
@@ -568,13 +645,15 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
                 result->victory.target_weeks);
         }
         result->victory.starting_blocks =
-            std::clamp(settings_.get_int("DEFAULT_TERRITORY", 1), 1, 10);
+            setting(core::Rule::Businesses, std::clamp(rule("DEFAULT_TERRITORY", 1), 1, 10));
     }
+    played_ = std::move(custom);
+    custom_ = tables;
     inject_tables();
-    std::array<int, 4> ident_garage{};
-    const std::array<int, 4>* garage_seed = nullptr;
+    PerGang<int> ident_garage{};
+    const PerGang<int>* garage_seed = nullptr;
     if (ident && ident->present) {
-        for (std::size_t g = 0; g < 4; ++g)
+        for (std::size_t g = 0; g < ident_garage.size(); ++g)
             ident_garage[g] = static_cast<int>(ident->garages[g]);
         garage_seed = &ident_garage;
         std::printf(
@@ -590,6 +669,7 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
                 params.starting_crew);
     }
     ++world_builds_;   // The live scene is torn down from here
+    world_.set_fix_original_bugs(params.fix_original_bugs);
     if (!world_.load_generated(std::move(result->grid),
                               std::move(result->econ),
                               std::move(result->gangs),
@@ -609,7 +689,7 @@ bool Session::generate_scene(std::uint32_t seed, int difficulty,
     if (!result->boot)
         const_cast<core::CityGrid*>(world_.grid())
             ->set_street_names(std::move(result->street_ver), std::move(result->street_hor));
-    cmd_.set_economy_strength({ui::kEconomyPct[params.difficulty]});
+    cmd_.set_economy_strength({setting(core::Rule::Economy, ui::kEconomyPct[params.difficulty])});
     // The session AI-difficulty byte = the SAME value generation just
     // rolled the personality bands with (the two must agree —
     // the old post-generation settings read let them diverge).
@@ -679,7 +759,7 @@ bool Session::reload_from_save(const std::string& spath,
     std::string player;
     int colour = -1;
     for (const core::GangDef& g : world_.gangs())
-        if (g.human) {
+        if (&g == local_gang_def(world_)) {
             player = g.name;
             colour = g.colour_index;
             break;
@@ -702,7 +782,7 @@ bool Session::reload_from_save(const std::string& spath,
     } else {
         if (rebuilt) *rebuilt = true;
         ok = load_scenario_layout(world_, gi, scene_ok, [&] {
-            scene_ok = load_scene(sscene);
+            scene_ok = load_scene(sscene, &gi);
             return scene_ok && core::load_world_state(world_, scene_name, spath, &sv);
         });
     }
@@ -743,6 +823,25 @@ bool Session::reload_from_save(const std::string& spath,
 // The boot session: shared by every dump and by autoplay (the menu's
 // own starts rebuild through start_pick).
 bool Session::boot() {
+    if (!cfg_.load_save.empty()) {
+        const StartResult r = start_save(cfg_.load_save, 1, boot_ai_difficulty(), "");
+        if (!r.started) std::fprintf(stderr, "[app] --load %s: %s\n", cfg_.load_save.c_str(), r.load_fail_detail.c_str());
+        return r.started;
+    }
+    // --mod <folder>, the data files the boot game takes.
+    std::vector<core::ModFile> mod_files;
+    if (!cfg_.mod.empty()) {
+        std::filesystem::path dir = std::filesystem::path(cfg_.mod).lexically_normal();
+        if (!dir.has_filename()) dir = dir.parent_path();   // a trailing separator
+        std::string problem;
+        auto files = load_mod(dir.has_parent_path() ? dir.parent_path() : std::filesystem::path("."),
+                              dir.filename().string(), &problem);
+        if (!files) {
+            std::fprintf(stderr, "[app] --mod %s: %s\n", cfg_.mod.c_str(), problem.c_str());
+            return false;
+        }
+        mod_files = std::move(*files);
+    }
     if (cfg_.new_game) {
         const std::uint32_t boot_seed =
             cfg_.new_game_seed
@@ -750,9 +849,25 @@ bool Session::boot() {
                 : static_cast<std::uint32_t>(
                       std::chrono::steady_clock::now().time_since_epoch().count() &
                       0x7FFFFFFF);
-        if (!generate_scene(boot_seed, 1, boot_ai_difficulty(), "")) return false;
+        CustomGamePtr custom;
+        if (!cfg_.custom_game.empty()) {   // --custom-game <file of "key=value" lines>
+            const data::DataFile f = data::read_data_file(cfg_.custom_game);
+            std::string problem = f.ok() ? std::string{} : f.why();
+            auto rules = f.ok() ? core::CustomRules::parse(f.text, &problem) : std::nullopt;
+            if (!rules) {
+                std::fprintf(stderr, "[app] --custom-game %s: %s\n", cfg_.custom_game.c_str(), problem.c_str());
+                return false;
+            }
+            custom = std::make_shared<const core::CustomGame>(core::CustomGame{std::move(*rules), mod_files});
+        } else if (!mod_files.empty()) {
+            custom = std::make_shared<const core::CustomGame>(core::CustomGame{{}, mod_files});
+        }
+        if (!generate_scene(boot_seed, 1, boot_ai_difficulty(), "", nullptr, std::move(custom))) return false;
     } else {
-        if (!load_scene(cfg_.scene)) return false;
+        CustomGamePtr custom;
+        if (!mod_files.empty())
+            custom = std::make_shared<const core::CustomGame>(core::CustomGame{{}, std::move(mod_files)});
+        if (!load_scene(cfg_.scene, nullptr, std::move(custom))) return false;
         // (residual): the CLI --scene boot path applies the same
         // session defaults as an interactive scenario start. A retail
         // scenario started from the Scenarios page reads city+0x25BD = 0 with the
@@ -772,9 +887,132 @@ bool Session::boot() {
     return true;
 }
 
+int Session::rule(const char* key, int fallback) const {
+    const auto it = match_rules_.find(key);
+    return it != match_rules_.end() ? it->second : settings_.get_int(key, fallback);
+}
+
+// One starting city on every PC. All that a single-player start takes from the settings, the
+// menu or the PC comes from the setup, and the settings are read again once this returns.
+bool Session::start_match(const mp::MatchSetup& m, int local_seat, std::string& error, const mp::CityCopy* copy) {
+    const std::uint8_t mask = m.human_mask();
+    if (!m.rules.valid() || m.seats.size() != mp::kMaxSeats || local_seat < 0 ||
+        local_seat >= static_cast<int>(mp::kMaxSeats) || !(mask & (1u << local_seat))) {
+        error = "The host sent settings this game cannot use.";
+        return false;
+    }
+    mp::MatchRules r = m.rules;
+    CustomGamePtr custom;
+    if (r.custom()) {
+        std::optional<core::CustomGame> game = r.custom_game();
+        if (!game) {
+            error = "The host sent settings this game cannot use.";
+            return false;
+        }
+        core::CustomRules& s = game->rules;
+        // Gangs are by place: a person in the third place needs a third gang.
+        const int places = std::bit_width(static_cast<unsigned>(mask));
+        if (r.new_city() && s.get(core::Rule::Gangs) < places) s.set(core::Rule::Gangs, places);
+        // The settings stand for the lobby's own choices.
+        r.economy = 1;
+        r.ai = core::rivals_attitude(s, !r.new_city());
+        r.money = s.get(core::Rule::Money);
+        r.hoods = s.get(core::Rule::Hoods);
+        r.businesses = s.get(core::Rule::Businesses);
+        r.gametype = 0;
+        r.fix_original_bugs = s.get(core::Rule::FixOriginalBugs) == 1;
+        if (game->changed()) custom = std::make_shared<const core::CustomGame>(std::move(*game));
+    }
+    match_rules_ = {{"SP_FIX_ORIGINAL_BUGS", r.fix_original_bugs}, {"HOST_GERMAN", r.host_german},
+                    {"MAP_W", r.map_w}, {"MAP_H", r.map_h}, {"DEFAULT_MONEY", r.money},
+                    {"DEFAULT_HOODS", r.hoods}, {"DEFAULT_TERRITORY", r.businesses},
+                    {"DEFAULT_GAMETYPE", r.gametype}, {"DEFAULT_SGTERRITORY", r.sg_territory},
+                    {"DEFAULT_SGWEALTH", r.sg_wealth}, {"DEFAULT_SGPOWER", r.sg_power}};
+    const auto keep_ids = start_ids_;
+    for (std::size_t g = 0; g < start_ids_.size(); ++g) {
+        const mp::Identity& who = m.seats[g].who;
+        start_ids_[g] = {};
+        if (!m.seats[g].human) continue;
+        start_ids_[g].first = who.first;
+        start_ids_[g].nick = who.nick;
+        start_ids_[g].last = who.last;
+        start_ids_[g].female = who.female;
+        start_ids_[g].ethnic = who.ethnic;
+        start_ids_[g].face = who.face;
+    }
+    const bool gen = r.new_city();
+    const mp::Identity& one = m.seats[0].who;
+    world_.set_career_stamp(0);
+    player_gangs_ = mask;
+    world_.set_custom_players(mask);
+    const StartResult res = start_pick(r.city, r.economy, r.ai,
+                                       m.seats[0].human ? leader_initial_name(one.first, one.last)
+                                                        : std::string{},
+                                       custom);
+    bool ok = res.started;
+    if (!ok) error = "This city could not be opened: " + (r.city_name.empty() ? r.city : r.city_name);
+    if (ok && !world_.set_human_gangs(mask)) {
+        error = "This city has no gang for one of the players.";
+        ok = false;
+    }
+    if (ok) {
+        // A new city names only its first gang from the menu; a scenario has already named all four.
+        if (gen)
+            for (std::size_t g = 1; g < start_ids_.size(); ++g) {
+                const auto& id = start_ids_[g];
+                world_.apply_start_identity(g, id.first, id.nick, id.last, id.female, id.ethnic, id.face);
+            }
+        for (std::size_t g = 0; g < m.seats.size(); ++g)
+            if (m.seats[g].human) world_.set_human_gang_colour(m.seats[g].colour, static_cast<int>(g));
+        world_.set_local_gang(local_seat);
+        world_.set_career_stamp(m.career_stamp);
+        world_.set_planning_enabled(true);
+        world_.scheduler().set_paused(false);
+        world_.enter_planning();
+    }
+    if (ok && copy) ok = put_copy(*copy, mask, local_seat, error);
+    start_ids_ = keep_ids;
+    match_rules_.clear();
+    player_gangs_ = 1;
+    world_.set_custom_players(0);
+    return ok;
+}
+
+// The match's own city stands; the copy goes over it by the way every saved game is loaded. What the
+// file leaves out (the clock, and the app's switches) comes from the checkpoint.
+bool Session::put_copy(const mp::CityCopy& copy, std::uint8_t mask, int local_seat, std::string& error) {
+    namespace fs = std::filesystem;
+    error = "The host's city could not be opened.";
+    std::error_code ec;
+    fs::path file = fs::temp_directory_path(ec);
+    if (ec) return false;
+    file /= "opengangsters-" + std::to_string(std::random_device{}()) + ".gocsave";
+    core::SaveView camera;
+    const bool ok = copy.at.scene == scene_name && mp::write_file(file, copy.bytes) &&
+                    reload_from_save(file.string(), camera);
+    fs::remove(file, ec);
+    if (!ok || (world_.planning() != copy.at.planning)) {
+        std::printf("[mp] the copied city did not open: scene '%s' here '%s', loaded %d, planning %d (host %d)\n",
+                    copy.at.scene.c_str(), scene_name.c_str(), ok ? 1 : 0, world_.planning() ? 1 : 0, copy.at.planning ? 1 : 0);
+        return false;
+    }
+    // The seats as they were: a gang that is out keeps its player, so the mask is the match's.
+    for (int g = 0; g < static_cast<int>(mp::kMaxSeats); ++g)
+        if (world_.human_gang(g) != (((mask >> g) & 1) != 0)) {
+            std::printf("[mp] the copied city has other players (gang %d)\n", g);
+            return false;
+        }
+    world_.set_local_gang(local_seat);
+    world_.set_planning_enabled(true);
+    world_.scheduler().set_speed_level(copy.at.speed);
+    world_.scheduler().set_paused(copy.at.paused);
+    error.clear();
+    return true;
+}
+
 Session::StartResult Session::start_pick(const std::string& pick,
                                          int economy, int opponents,
-                                         const std::string& leader) {
+                                         const std::string& leader, CustomGamePtr custom) {
     StartResult res;
     res.restart_pick = pick;
     if (pick.rfind("new:", 0) == 0) {
@@ -794,7 +1032,7 @@ Session::StartResult Session::start_pick(const std::string& pick,
                     .time_since_epoch()
                     .count() &
                 0x7FFFFFFF);
-        res.started = generate_scene(seed, economy, opponents, leader);
+        res.started = generate_scene(seed, economy, opponents, leader, nullptr, std::move(custom));
         if (!res.started) res.data_fail_file = data_fail_file_;
         res.restart_pick = "new:" + std::to_string(seed);   // replay
     } else if (pick.rfind("gocsave:", 0) == 0) {
@@ -816,8 +1054,9 @@ Session::StartResult Session::start_pick(const std::string& pick,
         // casualties) instead of starting fresh.
         const bool is_tutorial = pick.rfind("tutorial:", 0) == 0;
         const bool is_save = pick.rfind("save:", 0) == 0;
-        res.started = load_scene(pick);
+        res.started = load_scene(pick, nullptr, std::move(custom));
         res.scenario_start = res.started;
+        if (!res.started && !mod_problem_.empty()) res.data_fail_file = data_fail_file_;
         if (res.started) {
             // / (0x72BA90 case 4 / 6, case 3 for a retail save). The menu's
             // identity[0] is applied right after a scenario load (L163 / L169); a tutorial
@@ -837,8 +1076,12 @@ Session::StartResult Session::start_pick(const std::string& pick,
         // / 0x657D90 @0x658071). DEFAULT_OPPONENTS reaches no scenario,
         // a retail scenario reads the opponents byte 0 whatever the menu's Normal says.
         if (res.started) {
-            cmd_.set_economy_strength({scene_economy_pct(world_)});
-            cmd_.set_opponents_ai({0});
+            // A custom game's economy is a share of the map's own; its opponents are the map's
+            // until the player picks others.
+            const core::CustomGame* own = world_.custom_game();
+            const int share = own ? own->rules.get(core::Rule::Economy) : 100;
+            cmd_.set_economy_strength({scene_economy_pct(world_) * share / 100});
+            cmd_.set_opponents_ai({own ? core::rivals_attitude(own->rules, true) : 0});
         }
     }
     return res;
@@ -877,7 +1120,7 @@ Session::StartResult Session::start_save(const std::string& file, int economy,
         loaded = scene_ok && core::load_world_state(world_, sscene, file, &res.gsv);
     } else {
         loaded = load_scenario_layout(world_, gi, scene_ok, [&] {
-            scene_ok = load_scene(sscene);
+            scene_ok = load_scene(sscene, &gi);
             return scene_ok && core::load_world_state(world_, sscene, file, &res.gsv);
         });
     }

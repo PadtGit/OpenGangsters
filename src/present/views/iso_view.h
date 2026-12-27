@@ -402,8 +402,9 @@ private:
     // particle's offsets, the descriptor anchor 5.2 on the bank's frame.
     void draw_flame_decal(Framebuffer& fb, const Camera& cam, const FlameDecal& d, int a3, int a4,
                           int stagger, bool flip) const;
+    // `art`: another picture of the same size in its place.
     void draw_prop_sprite(Framebuffer& fb, const Camera& cam, std::size_t sprite_idx,
-                          int anchor_x, int anchor_y) const;
+                          int anchor_x, int anchor_y, const goc::assets::Tile* art = nullptr) const;
     // Cut-away level cap for a cell: -1 = draw all levels; otherwise the count of
     // levels to draw where the TOP one's template is replaced by def_lo/def_hi.
     // `wedge` = the frame's cut_wedge (built from the APP camera).
@@ -426,6 +427,9 @@ private:
                       const goc::core::Entity& e, bool flip) const;
     // One marker part: furniture type 33, details[didx].facings[0].parts[pidx]
     // — every descriptor slice, alpha 0..m-1 (the original's m-1..0 first-wins).
+    // A gang's ring: the marker of its colour row in the group that starts at `first`.
+    void draw_gang_marker(Framebuffer& fb, const Camera& cam, std::size_t first, int row, std::size_t pidx, int ax,
+                          int ay) const;
     void draw_marker(Framebuffer& fb, const Camera& cam, std::size_t didx,
                      std::size_t pidx, int ax, int ay) const;
     bool is_selected(std::uint32_t id) const;
@@ -465,6 +469,7 @@ private:
     std::vector<std::uint32_t> guard_ids_;   // D[11]
     mutable std::vector<PickHit>* pick_sink_ = nullptr;
     mutable std::unordered_map<std::uint32_t, std::uint32_t> pulse_;
+    mutable std::unordered_map<std::uint32_t, goc::assets::Tile> gang_markers_;   // rows 4 to 7: row << 16 | picture
     // View animation timebase (sim ticks; see set_anim_time).
     std::uint64_t anim_tick_ = 0;
     // Back-to-front paint order (ascending fc+fr), built once (grid is immutable).

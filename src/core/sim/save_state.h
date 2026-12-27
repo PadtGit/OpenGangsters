@@ -171,13 +171,17 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "data/gangs.h"
+
 namespace goc::core {
 
 class World;
+struct CustomGame;   // core/rules/custom_rules.h
 
 // Optional presentation-state snapshot riding along with the sim state (the
 // app's camera). Core does not interpret it; it round-trips for the caller.
@@ -242,7 +246,7 @@ bool peek_save_state(const std::string& path, std::string* scene_out,
 struct SaveGenIdentity {
     bool present = false;                    // v24+ file
     std::string leader_name;                 // human gang display identity
-    std::array<std::uint8_t, 4> garages{};   // per-gang seeded garage cars
+    PerGang<std::uint8_t> garages{};   // per-gang seeded garage cars
     bool has_session = false;                // v62+ file: the five below are the save's
     int economy_pct = 100;                   // World::economy_strength()
     int opponents_ai = 0;                    // World::opponents_ai() (0..3; city+0x25BD)
@@ -260,9 +264,11 @@ struct SaveGenIdentity {
     std::int32_t victory_blocks = 0, victory_assets = 0, victory_weeks = 0;
     // (GOCS v193): the garage rule the file's store was built under.
     bool has_garage_rule = false;
+    bool fix_original_bugs = false;
     bool garage_staged = false;
     std::uint16_t generator_stamp = 0;   // v300: nonzero for migrated generated cities
     bool full_traffic = false;    // untrimmed scenario vehicles (1.0-1.3 or a migrated save)
+    std::shared_ptr<const CustomGame> custom;   // (GOCS v305): null for a normal game
 };
 
 // Header probe for the generation identity (peek-cheap, body unhashed —

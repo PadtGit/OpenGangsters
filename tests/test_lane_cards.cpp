@@ -548,7 +548,7 @@ std::vector<AiwCand> aiw_expected(rev3::BookRig& r, int g, int rv) {
             if (hm) h = hm;
         }
         if (h->type < 1 || h->type > 10 || !h->known_to(g)) continue;
-        std::array<std::uint32_t, 4> cmds{};
+        goc::core::GangCommands cmds{};
         for (std::size_t k = 0; k < 4; ++k) cmds[k] = w.designated_boss_index1(k);
         const int cls = goc::core::person_class(m, static_cast<std::uint32_t>(i) + 1, &cmds);
         const int bias = (cls == 26 || cls == 27) ? 12 : cls == 31 ? 24 : 0;

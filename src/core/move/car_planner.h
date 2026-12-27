@@ -115,10 +115,11 @@ private:
     const Cell* street(int x, int y) const;   // the cell, or null out of the grid
     int fine_w() const { return static_cast<int>(g_.fine_width()); }
     int fine_h() const { return static_cast<int>(g_.fine_height()); }
-    // Retail's ray / scan map bound is the fixed 200 x 160 of 0x5F6880 / 0x5F46C0; the
-    // min keeps the QA-only smaller maps in range.
-    int ray_w() const { return std::min(200, fine_w()); }
-    int ray_h() const { return std::min(160, fine_h()); }
+    // Retail's ray / scan map bound is the fixed 200 x 160 of 0x5F6880 / 0x5F46C0: the size
+    // of its city. In a custom game's city the bound is that city's size, and the QA-only
+    // smaller maps stay in range.
+    int ray_w() const { return g_.searched_whole() ? fine_w() : std::min(200, fine_w()); }
+    int ray_h() const { return g_.searched_whole() ? fine_h() : std::min(160, fine_h()); }
 
     const CityGrid& g_;
     const RiverCourse& rc_;

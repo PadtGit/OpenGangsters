@@ -49,17 +49,6 @@ struct SoundDirector {
             keyed_.clear();
             drain_.clear();
         }
-        // 0x733BB0's status test for the construction handles, the same
-        // (def, instance) streams the board's one-shots drain on.
-        if (probe_owner_ != this) {
-            probe_owner_ = this;
-            service.set_instance_probe([this](int sample, int inst) {
-                const std::uint32_t dk = (static_cast<std::uint32_t>(sample) << 4) |
-                                         static_cast<std::uint32_t>(inst & 15);
-                const auto d = drain_.find(dk);
-                return d != drain_.end() && audio != nullptr && audio->voice_playing(d->second);
-            });
-        }
         bool combat = false;
         for (const AudioEvent& ev : service.update(world, lis, dt)) {
             combat = combat || ev.combat;
@@ -231,22 +220,7 @@ private:
         auto it = clips_.find(idx);
         if (it == clips_.end()) {
             platform::SoundBuffer b;
-            if (is_construction_sample(idx)) {
-                // Construction beds: the synthetic id range routes
-                // at the five Sound\*.raw files (static loader 0x733460 -
-                // headerless mono s16 22050; the same load_raw_sound path
-                // as Click/NotValid/IncommingMessage).
-                const std::string rel =
-                    construction_raw_rel(idx - kSampleConstructionBase);
-                if (vfs != nullptr) {
-                    if (auto p = vfs->resolve(rel))
-                        b = platform::load_raw_sound(p->string());
-                }
-                if (!b.valid())
-                    std::fprintf(stderr, "[sound] missing raw %s\n",
-                                 rel.c_str());
-            } else if (dat != nullptr &&
-                       dat->valid_clip(static_cast<std::size_t>(idx))) {
+            if (dat != nullptr && dat->valid_clip(static_cast<std::size_t>(idx))) {
                 const goc::assets::SoundClip& c =
                     dat->clip(static_cast<std::size_t>(idx));
                 b.freq = dat->sample_rate();
@@ -261,7 +235,6 @@ private:
     }
 
     double book_voice_hold_ = 0.0;
-    const SoundDirector* probe_owner_ = nullptr;
     std::map<std::uint32_t, int> keyed_;   // voice_key -> AudioSystem voice handle
     struct LoopHandle {
         int sample = -1;   // Sound.dat def the voice is playing

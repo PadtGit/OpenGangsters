@@ -6,6 +6,7 @@
 #include <sstream>
 #include <vector>
 
+#include "core/rules/custom_rules.h"
 #include "core/sim/world.h"
 #include "game/cell_info.h"
 #include "game/world_queries.h"
@@ -27,12 +28,12 @@ std::string ObjectivesPage::briefing() const {
 }
 
 void ObjectivesPage::draw_at(const BookPaint& p, int x0, int y0, int wrap_w,
-                             int max_y) const {
-    content(p.ps, &p, x0, y0, wrap_w, max_y);
+                             int max_y, int scroll) const {
+    content(p.ps, &p, x0, y0, wrap_w, max_y, scroll);
 }
 
 int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0, int y0,
-                            int wrap_w, int max_y) const {
+                            int wrap_w, int max_y, int scroll) const {
     const core::World& world = bx_.app.world;
     const auto& ui_font = bx_.app.assets.ui_font;
 
@@ -41,7 +42,7 @@ int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0,
     const Rgba kInk = bx_.inks.ink;
     const core::VictoryInfo& vic = world.victory();
     // Word-wrap helper for the page column (page-space width).
-    int oy = y0;
+    int oy = y0 - scroll;
     const auto para = [&](const std::string& t, Rgba ink) {
         if (!ui_font) return;
         std::string line;
@@ -51,7 +52,7 @@ int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0,
             const std::string trial = line.empty() ? word : line + " " + word;
             if (ui_font->text_width(trial, ps.ts) > ps.W(wrap_w) &&
                 !line.empty()) {
-                if (paint && oy <= max_y) paint->text(x0, oy, line, ink);
+                if (paint && oy >= y0 && oy <= max_y) paint->text(x0, oy, line, ink);
                 oy += 13;
                 line = word;
             } else {
@@ -59,7 +60,7 @@ int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0,
             }
         }
         if (!line.empty()) {
-            if (paint && oy <= max_y) paint->text(x0, oy, line, ink);
+            if (paint && oy >= y0 && oy <= max_y) paint->text(x0, oy, line, ink);
             oy += 13;
         }
         oy += 5;
@@ -91,6 +92,10 @@ int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0,
                           "weeks is the winner.",
                           vic.target_weeks);
             para(hdr, kInk);
+            para("Current power ratings:", kInk);
+            break;
+        case core::kGoalNone:   // Only in a custom game
+            para("This game has no goal. Play for as long as you like.", kInk);
             para("Current power ratings:", kInk);
             break;
         default:
@@ -158,12 +163,12 @@ int ObjectivesPage::content(const PageSpace& ps, const BookPaint* paint, int x0,
             bx_.wq.person_triple(all[b1 - 1], first, nick, sur))
             name = first + " \"" + nick + "\" " + sur;
         const Rgba ink =
-            pal ? (*pal)[present::kGangTextPalIndex[gd.colour_index & 3]] : kInk;
-        if (paint) paint->text(x0, oy, name, ink);
-        if (paint && ui_font) {
+            pal ? present::ink_colour(*pal, kGangInk[static_cast<std::size_t>(gd.colour_index & (kMaxGangs - 1))]) : kInk;
+        if (paint && oy >= y0) paint->text(x0, oy, name, ink);
+        if (paint && oy >= y0 && ui_font) {
             const int tab = ps.hi ? static_cast<int>(224 * ps.s) : ps.W(224);
             const std::string val = ": " + std::to_string(r.v) +
-                                    (vic.type == 0 || vic.type == 3 ? "%" : "");
+                                    (vic.type == 1 || vic.type == 2 ? "" : "%");
             ui_font->draw(paint->out,
                           ps.X(x0) + std::max(ui_font->text_width(name, ps.ts), tab),
                           ps.Y(oy) + paint->text_dy(), val, ink, ps.ts);
