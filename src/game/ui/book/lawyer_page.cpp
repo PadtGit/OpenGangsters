@@ -952,15 +952,14 @@ void LawyerPage::draw(const BookPaint& p) const {
             // with the rest cleared; the status then always replaces row 5 (psL114-150).
             // Each row is cut to its record's width (rows 1-4 168 / 211, row 5 175 / 200).
             if (bx_.app.assets.ui_font) {
-                const SprFont& base = *bx_.app.assets.ui_font;
-                const SprFont& wf = (ps.hi && base.hires()) ? *base.hires() : base;
+                const ui::PageMeasure wf{*bx_.app.assets.ui_font, ps.hi, ps.s, ps.ts};
                 std::array<std::string, 5> rows =
                     ui::lawyer_rows_6c8350(wf, line, ps.hi ? 211 : 168);
                 if (!status.empty()) rows[4] = status;
                 for (std::size_t i = 0; i < rows.size(); ++i) {
                     std::string t = rows[i];
                     const int cap = i == 4 ? (ps.hi ? 200 : 175) : (ps.hi ? 211 : 168);
-                    while (!t.empty() && wf.measure_6a31e0(t) > cap) t.pop_back();
+                    while (!t.empty() && wf(t) > cap) t.pop_back();
                     if (!t.empty()) p.textB(kLCrimeRow[i], t, kCol87);
                 }
             }

@@ -256,6 +256,12 @@ void MenuScreen::mp_tick() {
     else if (state.page == MenuPage::CustomGame && setup_.match && phase == Phase::idle) close_lobby_setup();
 }
 
+// The field holds a planning time: 1 minute to a day.
+bool MenuScreen::mp_minutes_good() const {
+    const int minutes = state.mp_minutes.empty() ? 0 : std::stoi(state.mp_minutes);
+    return minutes >= 1 && minutes <= kMostMinutes;
+}
+
 // The lobby's two fields: the host's own planning time counts as it is typed, Enter sends a chat line.
 void MenuScreen::mp_lobby_typing(const platform::InputFrame& in) {
     mp::MpGame* g = mp_ ? mp_->game() : nullptr;
@@ -268,10 +274,9 @@ void MenuScreen::mp_lobby_typing(const platform::InputFrame& in) {
         state.caret_pos = 0;
     }
     if (state.focus_id == kIdEditMpMinutes && g->is_host() && (!in.text.empty() || in.backspace)) {
-        const int minutes = state.mp_minutes.empty() ? 0 : std::stoi(state.mp_minutes);
-        if (minutes < 1 || minutes > kMostMinutes) return;
+        if (!mp_minutes_good()) return;   // Start Game waits until it is
         mp::MatchRules r = g->lobby().rules;
-        r.planning_seconds = minutes * 60;
+        r.planning_seconds = std::stoi(state.mp_minutes) * 60;
         app_.settings.set_int("MP_PLANNING_SECONDS", r.planning_seconds);
         g->set_rules(r);
     }
@@ -394,6 +399,8 @@ void MenuScreen::layout_lobby() {
         arrows(5, kIdMpFirstPrev, l.rules.planning_seconds > 0);
         arrows(6, kIdMpClockPrev, true);
         if (mp_own_time_ && open) {
+            // Left with something that is no time, the field shows the match's again.
+            if (state.focus_id != kIdEditMpMinutes) state.mp_minutes = std::to_string(l.rules.planning_seconds / 60);
             MenuWidget& wd = mp_add(kIdEditMpMinutes, 292, kRuleY + kRulePitch * 4, 32, 16, {}, true);
             wd.edit = true;
             wd.edit_text = &state.mp_minutes;
@@ -406,7 +413,8 @@ void MenuScreen::layout_lobby() {
         wd.edit_text = &state.mp_chat;
         wd.selected = state.focus_id == kIdEditMpChat;
     }
-    if (host) mp_add(kIdPagePrimary, 64, 440, 128, 24, "Start Game", g.start_problem().empty());
+    if (host) mp_add(kIdPagePrimary, 64, 440, 128, 24, "Start Game",
+                     g.start_problem().empty() && (!mp_own_time_ || !open || mp_minutes_good()));
     else mp_add(kIdPagePrimary, 64, 440, 128, 24, g.ready() ? "Not Ready" : "Ready", open);
     mp_add(kIdPageCancel, 448, 440, 128, 24, "Leave Game", true);
 }
@@ -713,7 +721,9 @@ void MenuScreen::draw_mp(present::Framebuffer& fb) {
     if (g.phase() == Phase::lobby) text(76, 418, "Say:", kGrey);
     panel(62, 322, 516, g.is_host() ? 42 : 18);
     if (g.is_host()) {
-        const std::string problem = g.start_problem();
+        const std::string problem = mp_own_time_ && g.phase() == Phase::lobby && !mp_minutes_good()
+                                        ? "The planning time can be 1 to " + std::to_string(kMostMinutes) + " minutes."
+                                        : g.start_problem();
         centred(320, 325, g.phase() != Phase::lobby ? "" : problem.empty() ? "Everyone is ready." : problem);
         const std::string at = mp_->own_address();
         if (!at.empty()) centred(320, 337, "In your own network, others can join at " + at);

@@ -3,6 +3,7 @@
 #include "game/ui/map_drag.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "game/ui/hud_style.h"
 #include "game/ui/plan_overlays.h"
@@ -84,6 +85,13 @@ void CityPlanWindow::toggle_footprint(bool rooftop) {
         fp_armed_ = false;
         fp_x0_ = -1;
     }
+}
+
+void CityPlanWindow::scroll(float dx, float dy, int S) {
+    if (!active_ || drag_.active) return;
+    const float s = static_cast<float>(std::max(1, S));
+    cam_x_ += static_cast<int>(std::lround(dx / s));
+    cam_y_ += static_cast<int>(std::lround(dy / s));
 }
 
 void CityPlanWindow::tick(const core::CityGrid& grid, double dt, float mx,

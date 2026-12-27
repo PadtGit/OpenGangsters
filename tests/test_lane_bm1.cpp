@@ -390,3 +390,59 @@ GOC_TEST(bm1_ai_planner_hands_its_lieutenant_the_sticks) {
     EXPECT_EQ(sticks, 2);
     EXPECT_EQ(holders, 1);
 }
+
+// A Bomb that the week has no room for. The original leaves the stick it moved for it with the team, and
+// goes on counting it; the other teams cannot use it. Fresh orders, and the Yes to "You've already got...".
+GOC_TEST(fixes_a_refused_bomb_order_gives_its_dynamite_back) {
+    if (!bm1_install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    for (const bool fix : {false, true})
+        for (const bool ask : {false, true})
+            for (const int own : {0, 3}) {   // 3 = the team has sticks of its own
+                auto w = bm1_scene1();
+                EXPECT(w.has_value());
+                if (!w) return;
+                wire_app_combat_tables(*w);
+                w->reanchor_systems();
+                w->set_fix_original_bugs(fix);
+                w->set_planning_enabled(true);
+                w->enter_planning();
+                const std::size_t lt = bm1_head(*w, true);
+                EXPECT(lt != SIZE_MAX);
+                if (lt == SIZE_MAX) return;
+                auto& all = bm1_people(*w);
+                const std::size_t g = static_cast<std::size_t>(all[lt].gang);
+                w->debug_set_armory(g, World::kArmoryBomb, 9);
+                all[lt].lt_armory[5] = own;
+                all[lt].lt_bombs_counted = 0;
+                int dc = -1, dr = -1;
+                EXPECT(bm1_pick_business(*w, all[lt], dc, dr));
+                if (dc < 0) return;
+                const goc::core::Order o = bm1_bomb(dc, dr, false);
+                const std::size_t before = w->week_plan(g).entries.size();
+                const auto book = [&] {
+                    if (!ask) return w->plan_assign(g, lt, o);
+                    const std::size_t at = w->plan_book_raw(g, lt, o);
+                    w->plan_group_time(g, lt);
+                    return w->plan_gate_booked(g, at, nullptr);
+                };
+                int taken = 0, r = 0;
+                while (taken < 9 && (r = book()) == goc::core::kRefusalNone) ++taken;
+                const int held = all[lt].lt_armory[5], pool = w->armory(g)[World::kArmoryBomb];
+                std::printf("  fix %d, asked %d, own %d: %d booked, then %d; team %d, gang %d, counted %d\n", fix, ask,
+                            own, taken, r, held, pool, all[lt].lt_bombs_counted);
+                EXPECT(taken > 0 && taken < 9 && r < 0);
+                EXPECT_EQ(w->week_plan(g).entries.size(), before + static_cast<std::size_t>(taken));
+                EXPECT_EQ(held + pool, own + 9);
+                // (With the question the order is counted before the stick is moved: 0x5B9C00 L139, then @0x5BA03E.)
+                const int needed = std::max(own, taken), moved_too_many = ask || own <= taken ? 1 : 0;
+                EXPECT_EQ(held, needed + (fix ? 0 : moved_too_many));
+                EXPECT_EQ(all[lt].lt_bombs_counted, taken + (fix ? 0 : 1));
+                // Again: the original takes no further stick (it counts its own refused one), nor does the fix.
+                EXPECT(book() < 0);
+                EXPECT_EQ(all[lt].lt_armory[5], held + (fix ? 0 : held <= taken + 1 ? 1 : 0));
+                // An accepted order that is cancelled gives its stick back in both.
+                const int team = all[lt].lt_armory[5];
+                EXPECT(w->plan_remove(g, w->week_plan(g).entries.size() - 1));
+                EXPECT_EQ(all[lt].lt_armory[5], team - 1);
+            }
+}

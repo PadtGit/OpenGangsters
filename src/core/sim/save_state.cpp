@@ -5,11 +5,15 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <vector>
@@ -6196,11 +6200,36 @@ bool save_world_state(const World& w, const std::string& scene, const std::strin
     const std::uint32_t fnv = fnv1a32(o.buf.data() + kChecksumOfs + 4,
                                       o.buf.size() - kChecksumOfs - 4);
     std::memcpy(o.buf.data() + kChecksumOfs, &fnv, 4);
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
-    f.write(reinterpret_cast<const char*>(o.buf.data()),
-            static_cast<std::streamsize>(o.buf.size()));
-    return o.ok && static_cast<bool>(f);
+    return o.ok && replace_save_file(path, o.buf);
+}
+
+bool replace_save_file(const std::string& path, const std::vector<std::uint8_t>& image) {
+    const std::filesystem::path place(path);
+    std::filesystem::path beside = place;
+    beside += ".tmp";
+    std::error_code ec;
+    std::ofstream f(beside, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+    f.close();
+    // A virus scanner or a synchronised folder can hold the new file for a moment.
+    for (int go = 0; f && go < 10; ++go) {
+        if (go) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::filesystem::rename(beside, place, ec);
+        if (!ec) return true;
+    }
+    std::filesystem::remove(beside, ec);
+    return false;
+}
+
+void drop_replaced_save(const std::string& old, const std::string& now) {
+    std::error_code ec;
+    if (old.empty() || std::filesystem::equivalent(old, now, ec) || ec) return;
+    // SAVE-05: one that somebody holds open stays. The slot lists the newer of the two (named_slot_find).
+    for (int go = 0; go < 10; ++go) {
+        if (go) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::filesystem::remove(old, ec);
+        if (!ec) return;
+    }
 }
 
 std::vector<std::pair<std::string, std::uint64_t>> debug_save_section_hashes(
@@ -12358,7 +12387,7 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 w.straight_weeks_[g] = in.get<std::int32_t>();
                 const auto flags = in.get<std::uint8_t>();
                 const auto result = in.get<std::uint8_t>();
-                if (!in.ok || flags > 7 || result > static_cast<std::uint8_t>(Outcome::LoseGaveUp))
+                if (!in.ok || flags > 7 || result > static_cast<std::uint8_t>(Outcome::LoseStraight))
                     return false;
                 w.boss_convicted_[g] = (flags & 1) != 0;
                 w.boss_chair_[g] = (flags & 2) != 0;

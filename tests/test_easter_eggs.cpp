@@ -738,6 +738,14 @@ GOC_TEST(cg16_egg_hall_and_cheat) {
     hall[8].wealth = goc::game::kMillion;   // earned before there were Easter Eggs
     EggWatch::look_at_hall(*g.rig.settings, hall);
     EXPECT_EQ(g.now().found, bit(Secret::Historical) | bit(Secret::Diamonds));
+    // EGG-02: a score of a game whose goals do not count (the money cheat) earns nothing, in a later session either.
+    g.rig.settings->set_str("EASTER_EGGS", "");
+    hall[4].goals_count = hall[8].goals_count = false;
+    for (const auto& rows : {hall, goc::game::hof_parse(goc::game::hof_serialize(hall))}) {
+        EXPECT(rows.size() == hall.size() && !rows[4].goals_count && !rows[8].goals_count && rows[3].goals_count);
+        EggWatch::look_at_hall(*g.rig.settings, rows);
+        EXPECT_EQ(g.now().found, 0u);
+    }
     EggWatch::cheat_used(*g.rig.settings);
     EXPECT(g.now().has(Secret::Hanson));
     // A line that is not one of these is an empty one.
@@ -987,4 +995,35 @@ GOC_TEST(cg16_egg_papers) {
     EXPECT(r.menu->state.page == MenuPage::HallOfFame);
     EXPECT_EQ(shown, std::string("0123456"));
     EXPECT_EQ(Discoveries::read(*r.settings).told, d.found);
+}
+
+// EGG-01: a preset file that asks for the Historical Rivals does not unlock them.
+GOC_TEST(review_a_preset_does_not_unlock_the_rivals) {
+    namespace fs = std::filesystem;
+    EggPage r("review_rivals");
+    if (!r.ok) { std::puts("  (skipped: no install)"); return; }
+    const fs::path dir = goctest::temp_fixture_dir("review_egg_presets");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    CustomSetup shared;
+    shared.folder = dir;
+    shared.rules.set(Rule::Police, 25);
+    shared.rules.set(Rule::HistoricalRivals, 1);
+    shared.history_found = true;
+    EXPECT(shared.save_preset("From a friend"));
+    for (const bool found : {false, true}) {
+        r.find(found ? bit(Secret::Historical) : 0u);
+        r.settings->set_str("CUSTOM_GAME", "");
+        r.build();
+        r.menu->preset_folder = dir.string();
+        EXPECT(r.press(kIdNewCustomGame));
+        EXPECT(r.press(kIdSetupPresetPrev));   // the last one: ours. The Easter Eggs tab stays closed.
+        EXPECT_EQ(r.menu->setup().preset_name(), std::string("From a friend"));
+        EXPECT_EQ(r.menu->setup().rules.get(Rule::HistoricalRivals), found ? 1 : 0);
+        const CustomGame g = r.begin();
+        EXPECT_EQ(g.rules.get(Rule::Police), 25);
+        EXPECT_EQ(g.rules.get(Rule::HistoricalRivals), found ? 1 : 0);
+    }
+    fs::remove_all(dir, ec);
 }

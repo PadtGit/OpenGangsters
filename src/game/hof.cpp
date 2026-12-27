@@ -8,6 +8,8 @@
 namespace goc::game {
 
 namespace {
+constexpr std::uint32_t kNoGoals = 0x4F4E4745;   // "EGNO"
+
 // The four ascending 21-entry threshold tables of HoF_ScoreAndWrite
 // (0x667DA0), read from the pristine exe .data image at 0x7B9B28/0x7B9B80/
 // 0x7B9BD8/0x7B9C30 (2026-07-12). Points per
@@ -76,6 +78,9 @@ std::vector<HofRecord> hof_parse(const std::vector<std::uint8_t>& raw) {
         r.occupation = p[72];
         std::memcpy(&r.face_bits, p + 76, 4);
         std::memcpy(&r.seed, p + 80, 4);
+        std::uint32_t mark = 0;
+        std::memcpy(&mark, p + 84, 4);
+        r.goals_count = mark != kNoGoals;
         std::memcpy(&r.career, p + 96, 4);
         std::uint32_t dflt = 0;
         std::memcpy(&dflt, p + 100, 4);
@@ -103,6 +108,7 @@ std::vector<std::uint8_t> hof_serialize(const std::vector<HofRecord>& rows) {
         p[72] = r.occupation;
         std::memcpy(p + 76, &r.face_bits, 4);
         std::memcpy(p + 80, &r.seed, 4);
+        if (!r.goals_count) std::memcpy(p + 84, &kNoGoals, 4);
         std::memcpy(p + 96, &r.career, 4);
         const std::uint32_t dflt = r.is_default ? 1u : 0u;
         std::memcpy(p + 100, &dflt, 4);

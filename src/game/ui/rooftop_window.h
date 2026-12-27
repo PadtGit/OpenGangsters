@@ -93,6 +93,9 @@ public:
     // the clamp, the flash timer and the 0x800 plane phase.
     void tick(const core::CityGrid& grid, double dt, float mx, float my,
               bool rmb, int fbw, int fbh, int S);
+    // The held arrow keys / WASD / stick (a recode extension: retail pans this view with the right
+    // button only): window px, before tick(), which clamps. Not while the drag runs.
+    void scroll(float dx, float dy, int S);
     // A client press at screen (x,y): with the footprint armed this is
     // 0x753FD0 — true + the world point the Street view opens on.
     bool click(float x, float y, int S, int& wx, int& wy);

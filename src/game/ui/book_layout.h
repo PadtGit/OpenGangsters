@@ -213,6 +213,8 @@ inline B kBDetailPlate{46, 165, 56, 212};      // LL1 fr54
 inline B kBTeamRow0{71, 282, 88, 359};
 inline constexpr int kTeamRows = 9, kTeamRowW6 = 164, kTeamRowH6 = 16;
 inline constexpr int kTeamRowW8 = 206, kTeamRowH8 = 21;
+// The left page's drop zone, x only (0x5E6C20: gang +1632 / +2026, right-page common +0).
+inline constexpr B kBTeamDropX0{11, 0, 11, 0}, kBTeamDropX1{243, 0, 307, 0}, kBHireDropX1{327, 0, 408, 0};
 inline B kBHoodPort{47, 167, 59, 214};         // rec +1428
 inline B kBHoodSlip{37, 163, 43, 210};         // rec +1432, LL1 fr1
 inline B kBHoodName[3] = {{120, 175, 146, 225},

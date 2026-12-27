@@ -197,16 +197,23 @@ std::string SaveLoadPage::named_slot_path(const std::string& name, int i) {
 
 namespace {
 // 0x703730: _findfirst("Saved Games\\*.0<i+1>") - the first match's name; the
-// stem is the name up to its last '.'. The recode takes the first in name order
-// (the directory order _findfirst returns is the file system's).
+// stem is the name up to its last '.'. A slot has one file. Where an old one could
+// not be taken away (SAVE-05) the newest counts, then the first in name order (the
+// directory order _findfirst returns is the file system's).
 std::filesystem::path named_slot_find(int i) {
     const std::string ext = ".0" + std::to_string(i + 1);
     std::filesystem::path best;
+    std::filesystem::file_time_type newest{};
     std::error_code ec;
     for (const auto& de : std::filesystem::directory_iterator("saves", ec)) {
         if (!de.is_regular_file(ec) || de.path().extension().string() != ext) continue;
         if (de.path().stem().empty()) continue;
-        if (best.empty() || de.path().filename() < best.filename()) best = de.path();
+        std::error_code no_time;
+        auto when = std::filesystem::last_write_time(de.path(), no_time);
+        if (no_time) when = std::filesystem::file_time_type::min();
+        if (!best.empty() && (when < newest || (when == newest && de.path().filename() > best.filename()))) continue;
+        best = de.path();
+        newest = when;
     }
     return best;
 }
@@ -525,22 +532,22 @@ void SaveLoadPage::layout_slots(const PageSpace& ps, WidgetList& wl) const {
         if (s.opt.slot_mode == 4 && s.save_accept != 0) return;
         const std::string name = save_stem(s.save_name);
         const auto do_save = [this, slot, name] {
-            // 0x703F80: the slot's old file unlinked ("%s\\%s.0%i" with its
-            // listed name; CHOICE: a pre-U13 file is the slot's old file too),
-            // then the game written as <name>.0<slot>; the pick + its row
-            // cleared, the list rescanned; a failed write answers with the
-            // code-9000 message box.
-            if (const std::string old = slot_file(slot); !old.empty()) {
-                std::error_code ec;
-                std::filesystem::remove(old, ec);
-            }
+            // 0x703F80: the game written as <name>.0<slot> and the slot's old file
+            // ("%s\\%s.0%i" with its listed name; CHOICE: a pre-U13 file is the
+            // slot's old file too) unlinked; the pick + its row cleared, the
+            // list rescanned; a failed write answers with the code-9000 message
+            // box. The original unlinks first, so a save that failed had cost the
+            // old one as well: here it goes last (SAVE-01).
+            const std::string old = slot_file(slot);
             // 0x7017F0 CreateFileA(CREATE_ALWAYS) refuses `? " * < >` in a
             // file name and `/` is a path separator into a folder that does not exist, so a
-            // stem holding any of the six FAILS the save AFTER the old file was unlinked
-            // (0x703F80 then: the code-9000 box). Made explicit so the
+            // stem holding any of the six FAILS the save
+            // (0x703F80: the code-9000 box). Made explicit so the
             // Linux build and ensure_slot_dir's create_directories cannot diverge.
             const bool illegal = name.find_first_of("?\"*<>/") != std::string::npos;
-            const bool ok = !illegal && hooks_.save && hooks_.save(named_slot_path(name, slot));
+            const std::string now = named_slot_path(name, slot);
+            const bool ok = !illegal && hooks_.save && hooks_.save(now);
+            if (ok) core::drop_replaced_save(old, now);
             bx_.st.slot_sel = -1;
             bx_.st.save_name_focus = false;
             if (!ok) {

@@ -552,6 +552,7 @@ private:
     bool mp_own_time_ = false;               // the host types the planning time
     std::vector<std::string> mp_talk_;       // the lobby's last chat lines
     void mp_lobby_typing(const platform::InputFrame& in);
+    bool mp_minutes_good() const;
     void layout_saves();
     bool activate_saves(const MenuWidget& w);
     void draw_saves(present::Framebuffer& fb);

@@ -1,6 +1,6 @@
 # What "Fix original bugs" changes
 
-The original game has bugs that OpenGangsters copies faithfully. The **Fix original bugs** switch corrects 52 of them. It is off by default.
+The original game has bugs that OpenGangsters copies faithfully. The **Fix original bugs** switch corrects 54 of them. It is off by default.
 
 - Turn it on before you start a game: **New Game**, **Game Options**, **Advanced Options**, or on the **New Custom Game** screen.
 - It counts for new games. A saved game keeps the setting it was started with.
@@ -55,6 +55,8 @@ The original game has bugs that OpenGangsters copies faithfully. The **Fix origi
 | A Go To order with Wait on sends the man about 15 squares somewhere else. | He goes where you pointed. Wait has no effect on Go To. |
 | If a crew is split up on its way to a street meeting, some men can walk to the map's top left corner and stay there. | They meet where their new leader is. |
 | When a crew loses men during the week, a job that moves to another man can be written over one the crew is already doing. | Each job gets its own place. |
+| When you plan a week, a long job for several men can be put on top of hours one of them already spends on another job, so a crew looks less busy than it is. | Every job gets hours of its own. |
+| When a crew has no time for a bombing, it still takes the dynamite for it from the store. | The dynamite stays in the store. |
 
 ## Gang Members and Elections
 

@@ -650,15 +650,14 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
         // Drop consumption — the one-frame window (§1.1). Zones
         // (§1.3) mapped onto the recode spread: the roster-tab
         // strip (the 8 lieutenant tabs 709-716), the spine plate
-        // 739 (the drawn spine + bookmark column), the gang page's
-        // team band (the squad-plate body under the portrait), and
-        // the hoods/personnel page itself (payloads 2/3 below the
-        // title = the demote drop, §1.3's extra zone). Anything
-        // else = silent cancel.
+        // 739 (the drawn spine + bookmark column), the whole left
+        // page beside them (page_drop_0x5E6C20), and the hoods page
+        // itself (payloads 2/3 = the demote drop, §1.3's extra
+        // zone). Anything else = silent cancel.
         if (drag_latch.released() && drag.active()) {
             const bool left_gang = clip.left_mode == BookLeft::Gang;
             const bool on_tabs =
-                left_gang && dover(16, 47, 33, 52 * 8);
+                left_gang && RosterHit{bx_.app.assets, dps}.over(dmx, dmy) >= 0;
             // Retail tests the Pool clip's own box (0x404B3D -> 0x62A940 == 739: the
             // stateless walk, plate mask then the inclusive item 0), not the whole spine.
             const StripHit bmh = bookmark_strip(bx_.app.assets, dps);
@@ -674,23 +673,23 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
                 clip.right_mode == BookRight::Hoods &&
                 dmx > static_cast<float>(
                           dps.BX(ui::book::kBHoodsDemoteX));
-            const bool on_band = left_gang && !on_tabs &&
-                                 !on_spine &&
-                                 dover(49, 265, 251, 193);
+            const auto right_of = [&](const ui::B& b) {
+                return dmx > static_cast<float>(dps.BX(b));
+            };
+            const auto left_of = [&](const ui::B& b) {
+                return dmx < static_cast<float>(dps.BX(b));
+            };
+            ui::PageDropPoint at;
+            at.on_page = left_gang && right_of(ui::kBTeamDropX0) && left_of(ui::kBTeamDropX1);
+            at.on_hire_page = left_gang && right_of(ui::kBTeamDropX0) && left_of(ui::kBHireDropX1);
+            at.on_pool_clip = on_spine;
+            at.on_tab = on_tabs;
             const int hgi_d = human_gang_idx(world);
             const int lieuts =
                 hgi_d < 0 ? 0
                           : ui::lieutenant_count(all_d, hgi_d);
             bool consumed_drop = true;
             switch (drag.code) {
-                case ui::kDragPoolHood:
-                    if (on_tabs)
-                        verbs.drag_promote_member(drag.person);
-                    else if (on_band)
-                        verbs.drag_assign_to_team(drag.person);
-                    else
-                        consumed_drop = false;
-                    break;
                 case ui::kDragLieutenant:
                     if (on_spine || on_pers)
                         verbs.drag_demote_lieutenant(drag.person);
@@ -705,19 +704,22 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
                     else
                         consumed_drop = false;
                     break;
-                case ui::kDragHireRow:
-                    if (on_tabs || (on_band && lieuts == 0))
-                        // §1.3 special: with NO lieutenant the
-                        // hire-as-lieutenant verb fires anywhere
-                        // in the band.
-                        verbs.drag_hire_as_lieutenant(drag.pool_row);
-                    else if (on_band)
-                        verbs.drag_hire_as_member(drag.pool_row);
-                    else if (on_spine)
-                        verbs.drag_hire_to_pool(drag.pool_row);
-                    else
-                        consumed_drop = false;
+                case ui::kDragPoolHood:
+                case ui::kDragHireRow: {
+                    const std::size_t row = static_cast<std::size_t>(std::max(0, drag.pool_row));
+                    const bool specialist =
+                        drag.code == ui::kDragHireRow && row < all_d.size() &&
+                        (all_d[row].raw_tag == 26 || all_d[row].raw_tag == 27);
+                    switch (ui::page_drop_0x5E6C20(drag.code, at, lieuts, specialist)) {
+                        case ui::PageDrop::Promote: verbs.drag_promote_member(drag.person); break;
+                        case ui::PageDrop::Assign: verbs.drag_assign_to_team(drag.person); break;
+                        case ui::PageDrop::HireLieutenant: verbs.drag_hire_as_lieutenant(drag.pool_row); break;
+                        case ui::PageDrop::HireMember: verbs.drag_hire_as_member(drag.pool_row); break;
+                        case ui::PageDrop::HirePool: verbs.drag_hire_to_pool(drag.pool_row); break;
+                        case ui::PageDrop::None: consumed_drop = false; break;
+                    }
                     break;
+                }
                 default:
                     // The Resources drop decoder.
                     consumed_drop =

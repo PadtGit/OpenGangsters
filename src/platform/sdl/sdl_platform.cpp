@@ -381,10 +381,10 @@ bool Window::pump(InputFrame& in) {
     // Arrow-key panning (held).
     const bool* ks = SDL_GetKeyboardState(nullptr);
     const float step = 24.0f;
-    if (ks[SDL_SCANCODE_LEFT])  in.pan_x -= step;
-    if (ks[SDL_SCANCODE_RIGHT]) in.pan_x += step;
-    if (ks[SDL_SCANCODE_UP])    in.pan_y -= step;
-    if (ks[SDL_SCANCODE_DOWN])  in.pan_y += step;
+    if (ks[SDL_SCANCODE_LEFT])  in.held_pan_x -= step;
+    if (ks[SDL_SCANCODE_RIGHT]) in.held_pan_x += step;
+    if (ks[SDL_SCANCODE_UP])    in.held_pan_y -= step;
+    if (ks[SDL_SCANCODE_DOWN])  in.held_pan_y += step;
     // WASD (held, by scancode so the layout's physical keys pan): the app applies it on the
     // street only (InputFrame::key_pan_x). No pan while Ctrl / Alt is held (chords).
     if ((SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0) {
@@ -421,8 +421,8 @@ bool Window::pump(InputFrame& in) {
             in.mouse_y = std::clamp(in.mouse_y + ly * kCursorSpeed, 0.0f, vh - 1.0f);
             SDL_WarpMouseInWindow(static_cast<SDL_Window*>(window_), in.mouse_x, in.mouse_y);
         }
-        in.pan_x += axis(SDL_GAMEPAD_AXIS_RIGHTX) * step;
-        in.pan_y += axis(SDL_GAMEPAD_AXIS_RIGHTY) * step;
+        in.held_pan_x += axis(SDL_GAMEPAD_AXIS_RIGHTX) * step;
+        in.held_pan_y += axis(SDL_GAMEPAD_AXIS_RIGHTY) * step;
         // The d-pad's HELD state (the app pans the street with it; its
         // presses drive the focus ring over the menu / book widget lists).
         in.pad_dpad_x = (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? 1 : 0) -
@@ -447,6 +447,8 @@ bool Window::pump(InputFrame& in) {
         }
         if (pad_south_held_) in.lmb_down = true;
     }
+    in.pan_x += in.held_pan_x;
+    in.pan_y += in.held_pan_y;
     float fs = 1.0f, fx = 0.0f, fy = 0.0f;
     if (logical_fit(fs, fx, fy)) {
         in.mouse_x = (in.mouse_x - fx) / fs;
@@ -459,6 +461,8 @@ bool Window::pump(InputFrame& in) {
         in.pan_y /= fs;
         in.key_pan_x /= fs;
         in.key_pan_y /= fs;
+        in.held_pan_x /= fs;
+        in.held_pan_y /= fs;
     }
     return true;
 }

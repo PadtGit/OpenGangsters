@@ -25,6 +25,7 @@
 #include "game/ui/book/gang_page.h"
 #include "game/ui/book/gang_tabs.h"
 #include "game/ui/book_layout.h"
+#include "game/ui/retail_text_break.h"
 #include "present/camera/camera.h"
 #include "present/views/gang_art.h"
 #include "present/views/gang_text.h"
@@ -592,7 +593,7 @@ GOC_TEST(cg16_gangs_a_snitch_answers_for_all) {
         const auto& small = *r.assets.ui_font;
         std::string all;
         int rows = 0;
-        for (const std::string& line : book::snitch_lines(large && small.hires() ? *small.hires() : small, r.st.dip_text, width)) {
+        for (const std::string& line : book::snitch_lines(goc::game::ui::PageMeasure{small, large, 1.0f, large ? 1.25f : 1.0f}, r.st.dip_text, width)) {
             all += line;
             rows += !line.empty();
         }

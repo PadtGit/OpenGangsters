@@ -91,6 +91,8 @@ public:
     void set_leader_blob(const core::CityGenParams::LeaderIdentity& b) {
         start_ids_ = {b, {}, {}, {}};
     }
+    // The leader gang g started with or was loaded with.
+    const core::CityGenParams::LeaderIdentity& start_leader(std::size_t g) const { return start_ids_[g < 4 ? g : 0]; }
     // The scenario manifest (the session description of a scenario start is its
     // manifest text, 0x450F80). Owned by the app's catalog.
     void set_manifest(const std::optional<data::ScenarioManifest>* m) { manifest_ = m; }
@@ -139,8 +141,9 @@ public:
     // generated city has the menu's (generate_scene), a scenario the menu's
     // economy and opponents AI 0, a save its own.
     // A custom game's settings replace the menu's; a save has its own and ignores `custom`.
-    StartResult start_pick(const std::string& pick, int economy,
-                           int opponents, const std::string& leader, CustomGamePtr custom = nullptr);
+    // `again`: from the game that is played (0x7047D0 / 0x7045F0), with its settings and not the menu's.
+    StartResult start_pick(const std::string& pick, int economy, int opponents, const std::string& leader,
+                           CustomGamePtr custom = nullptr, bool again = false);
     // The GOCS file load every topology shares (the menu's "gocsave:" pick,
     // the cold Continue): the gates that need no world run before
     // the scene is rebuilt; a v62 file brings its own knobs,
@@ -157,9 +160,11 @@ public:
 
 private:
     bool put_copy(const mp::CityCopy& copy, std::uint8_t mask, int local_seat, std::string& error);
-    // A session rule: the match's while start_match runs, otherwise this PC's setting.
+    // A session rule: the match's while start_match runs, the played game's own while it is started again,
+    // otherwise this PC's setting.
     int rule(const char* key, int fallback) const;
-    std::map<std::string, int> match_rules_;
+    std::map<std::string, int> own_rules_;
+    std::map<std::string, int> played_rules() const;
     // The gangs that get a player's start in a custom new city; a match's while start_match runs.
     std::uint8_t player_gangs_ = 1;
     // The tables of a game with changed settings, null when the player's own files serve as they are.

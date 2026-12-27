@@ -68,6 +68,27 @@ std::uint32_t command_person_id(const core::World& w, std::size_t g) {
     return b1 > 0 && b1 <= all.size() ? all[b1 - 1].id : 0;
 }
 
+void hof_fill_leader(HofRecord& nr, const core::World& w, std::size_t g,
+                     const core::CityGenParams::LeaderIdentity& otherwise) {
+    core::CityGenParams::LeaderIdentity id;
+    std::string first, nick, last;
+    if (w.command_identity(g, first, nick, last, id.female, id.ethnic, id.face)) {
+        id.first = first;
+        id.nick = nick;
+        id.last = last;
+    } else {
+        id = otherwise;
+    }
+    nr.first = id.first;
+    nr.last = id.last;
+    nr.nick = id.nick;
+    nr.gender = static_cast<std::uint8_t>(0x80 | (id.female ? 1 : 0));   // bit 7: a live entry
+    nr.ethnic = static_cast<std::uint8_t>(id.ethnic & 0xF);
+    nr.face_bits = id.face | 0x8000u;
+    nr.occupation = 30;   // gang leader
+    nr.is_default = false;
+}
+
 std::vector<std::size_t> gang_roster(const core::World& w, std::size_t cap) {
     // U13: the roster 0x5FF5E0 walks the gang's +0xFC list
     // alone: GangCommand_Load 0x4474A0 puts the first 0x284 list there (the second on

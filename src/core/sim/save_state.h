@@ -196,6 +196,11 @@ struct SaveView {
 // IO failure.
 bool save_world_state(const World& w, const std::string& scene,
                       const std::string& path, const SaveView* view = nullptr);
+// SAVE-01, a departure from the original on purpose. `image` as the file `path`: written beside it first, so a
+// file that stood there stays as it was until the new one is whole. False leaves the old one.
+bool replace_save_file(const std::string& path, const std::vector<std::uint8_t>& image);
+// The slot's old file goes once `now` is written, unless both names are the same file.
+void drop_replaced_save(const std::string& old, const std::string& now);
 
 // Apply a snapshot onto a freshly-loaded World of the SAME scenario.
 // Returns false on IO/validation failure (wrong scene, dim/count mismatch).

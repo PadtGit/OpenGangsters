@@ -136,11 +136,7 @@ void MsgReader::street_keys(const ActionFrame& act,
         if (cat < 0 || cat > 3) continue;
         if (in.ctrl) {
             int wx = 0, wy = 0;
-            if (newest_point(cat, wx, wy)) {
-                float vx = 0.0f, vy = 0.0f;
-                RooftopWindow::world_to_focus(wx, wy, vx, vy);
-                cam.set_focus(vx, vy);
-            }
+            if (newest_point(cat, wx, wy)) centre(cam, wx, wy);
         } else {
             open_on_category(cat);
         }
@@ -158,10 +154,15 @@ bool MsgReader::strip_rmb_centre(int hit, bool rmb_held, bool glide,
     if (hit < 408 || hit > 411) return false;
     int wx = 0, wy = 0;
     if (!newest_point(hit - 408, wx, wy)) return false;
+    centre(cam, wx, wy);
+    return true;
+}
+
+void MsgReader::centre(present::Camera& cam, int wx, int wy) const {
+    if (centre_map_view && centre_map_view(wx, wy)) return;
     float vx = 0.0f, vy = 0.0f;
     RooftopWindow::world_to_focus(wx, wy, vx, vy);
     cam.set_focus(vx, vy);
-    return true;
 }
 
 void MsgReader::tick(double dt) {
@@ -283,19 +284,21 @@ int MsgReader::bar_state(int id) const {
 bool MsgReader::newest_point(int cat, int& wx, int& wy) const {
     for (auto it = inbox.msgs.rbegin(); it != inbox.msgs.rend(); ++it) {
         if (msg_category(it->type) != cat) continue;
-        if (it->pos_c >= 0) {
-            wx = 96 * it->pos_c + it->sub_x;
-            wy = 96 * it->pos_r + it->sub_y;
-            return true;
-        }
-        if (it->cell_c >= 0) {
-            wx = 96 * it->cell_c + 48;
-            wy = 96 * it->cell_r + 48;
-            return true;
-        }
-        return false;   // 0x482960 reads the newest record, never an older one
+        return point_of(*it, wx, wy);   // 0x482960 reads the newest record, never an older one
     }
     return false;
+}
+
+bool MsgReader::point_of(const Msg& m, int& wx, int& wy) {
+    if (m.pos_c >= 0) {
+        wx = 96 * m.pos_c + m.sub_x;
+        wy = 96 * m.pos_r + m.sub_y;
+        return true;
+    }
+    if (m.cell_c < 0) return false;
+    wx = 96 * m.cell_c + 48;
+    wy = 96 * m.cell_r + 48;
+    return true;
 }
 
 bool MsgReader::latest_anchor(int cat, int& cell_c, int& cell_r) const {
@@ -506,17 +509,9 @@ void MsgReader::layout(const FrameContext& fc) {
                     case 1: nav(-1); break;
                     case 2: nav(1); break;
                     case 3: nav(2); break;
-                    case 4: {   // view event: centre the camera
-                        if (shown_m != nullptr) {
-                            const Msg& m = *shown_m;
-                            if (m.cell_c >= 0) {
-                                // The diamond centre.
-                                float vx = 0.0f, vy = 0.0f;
-                                present::IsoView::cell_centre_view(
-                                    m.cell_c, m.cell_r, vx, vy);
-                                cam->set_focus(vx, vy);
-                            }
-                        }
+                    case 4: {   // view event: the view that is up goes to the record's Pos6
+                        int wx = 0, wy = 0;
+                        if (shown_m != nullptr && point_of(*shown_m, wx, wy)) centre(*cam, wx, wy);
                         break;
                     }
                     case 5: {   // clear message (0x69CB20): next, else prev

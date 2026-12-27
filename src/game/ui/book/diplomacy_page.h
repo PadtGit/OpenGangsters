@@ -33,7 +33,8 @@ void snitch_fill_tabs(BookState& st, const core::World& w);
 void snitch_text(BookState& st, const core::World& w, const AppAssets& a);
 // 0x6A3910 over the seven text records: the speech wrapped at `width` (the record +954), at most
 // seven rows, the rest "".
-std::array<std::string, 7> snitch_lines(const SprFont& font, const std::string& text, int width);
+std::array<std::string, 7> snitch_lines(const std::function<int(const std::string&)>& measure,
+                                        const std::string& text, int width);
 
 class DiplomacyPage {
 public:

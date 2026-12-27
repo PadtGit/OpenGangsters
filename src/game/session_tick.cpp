@@ -213,9 +213,9 @@ void SessionTick::rollover(std::uint32_t week_before) {
     }
 }
 
-// Autosave_WeeklySave 0x7041E0 (single player): the slot's listed file is unlinked,
-// then "Week <counter + 1>.011" (even counter) / ".012" (odd) is written - the vault's slots
-// 11 / 12. Skipped once the outcome has latched (the world+0xB0 saving-gate stand-in;
+// Autosave_WeeklySave 0x7041E0 (single player): "Week <counter + 1>.011" (even counter) /
+// ".012" (odd) is written - the vault's slots 11 / 12 and the slot's listed file goes. The
+// original unlinks it first; here it stays until the new one is whole (SAVE-01). Skipped once the outcome has latched (the world+0xB0 saving-gate stand-in;
 // city+0x2EC2 set = no autosave of any week, 0x7041E0 L36). Returns the writer's result, as the
 // retail function does; the caller owns the failure surface (0x7044B0's error box).
 bool SessionTick::write_weekly_autosave(const present::Camera& cam, float zoom) {
@@ -228,9 +228,9 @@ bool SessionTick::write_weekly_autosave(const present::Camera& cam, float zoom) 
     core::SaveView asv{cam.x(), cam.y(), zoom, true};
     const int aslot = ui::book::autosave_slot(world.week());
     const std::string listed = ui::book::listed_slot_file(aslot);
-    if (!listed.empty()) std::filesystem::remove(listed, aec);
     const std::string apath = ui::book::autosave_file(world.week());
     if (core::save_world_state(world, scene_name_, apath, &asv)) {
+        core::drop_replaced_save(listed, apath);
         std::printf("[autosave] week %u -> %s\n", world.week(), apath.c_str());
         autosave_fail_streak = false;
         return true;

@@ -133,12 +133,15 @@ void World::group_time_env(OrderTimeEnv& env, bool draw) const {
 // 0x49C890: only a 200 x 160 area (0x407603 / 0x40306C; here the city's fine size) with a set
 // cell. Per block, the inner 3x3 (columns outer): a set cell that 0x5C4610 (thunk 0x408AEE) moves
 // to another cell is cleared (0x40200E). A cell on the block's rim is not looked at.
+// ORDER-03: the map always picks whole buildings, so the cell it moves to is set already. Handed a
+// part alone, the order keeps that building instead of losing it.
 void World::reduce_booked_area(Order& o) {
     if (!grid_ || o.area.empty()) return;
     const int fw = static_cast<int>(grid_->fine_width()), fh = static_cast<int>(grid_->fine_height());
     if (o.area.w != fw || o.area.h != fh) return;
     movement_.set_grid(&*grid_);
     civilians_.set_grid(&*grid_);
+    std::vector<std::pair<int, int>> main_cells;
     for (int y = 0; y < fh; y += 5)
         for (int x = 0; x < fw; x += 5)
             for (int i = 1; i < 4; ++i)
@@ -146,8 +149,11 @@ void World::reduce_booked_area(Order& o) {
                     if (!o.area.test(x + i, y + j)) continue;
                     int c = x + i, r = y + j;
                     civilians_.resolve_5c4610(c, r, movement_);
-                    if (c != x + i || r != y + j) o.area.clear_bit(x + i, y + j);
+                    if (c == x + i && r == y + j) continue;
+                    o.area.clear_bit(x + i, y + j);
+                    if (c >= 0 && r >= 0 && c < fw && r < fh) main_cells.emplace_back(c, r);
                 }
+    for (const auto& [c, r] : main_cells) o.area.set(c, r);
 }
 
 int World::team_time_used(std::size_t g, std::size_t unit_index, std::size_t skip_entry) const {
@@ -221,6 +227,12 @@ std::uint32_t World::booking_head1(std::size_t unit_index) const {
     return is_crew_head(all[unit_index]) ? u1 : top_crew_head(u1);
 }
 
+std::int32_t World::team_sticks(std::size_t unit_index) const {
+    const std::uint32_t h1 = booking_head1(unit_index);
+    const auto& all = entities_.all();
+    return h1 != 0 && h1 <= all.size() ? all[h1 - 1].lt_armory[5] : 0;
+}
+
 // 0x5B9C00 mode 1 (@0x5BA03E-@0x5BA083: card +0x2DD0 == 21, team = card +0x2E28, gang =
 // team +0x74): if (team+0x198 - team+0x19C <= 0 && gang+0x340 != 0 && team+0x198 < 200)
 // { gang+0x340 -= 1; team+0x198 += 1; } then 0x4917D0. 0x682450 (the network submit, kind
@@ -262,6 +274,15 @@ void World::unbook_team_bomb(std::size_t /*g*/, std::uint32_t unit_index1) {
     }
 }
 
+// 0x5B9C00 (LABEL_61) takes a refused order off the list again (0x48FAE0), but the stick it had
+// moved for it stays with the team, and +0x19C goes on counting the order. With the fixes on both go back,
+// as in a cancel (0x5BA630 mode 1). `had` = the team's sticks before; one it already owned stays its own.
+void World::undo_refused_bomb(std::size_t g, std::size_t unit_index, const Order& o, std::int32_t had) {
+    if (o.kind != OrderKind::BombBusiness || !fix_original_bugs()) return;
+    rerun_team_after_cancel(g, unit_index);
+    if (team_sticks(unit_index) > had) unbook_team_bomb(g, static_cast<std::uint32_t>(unit_index) + 1);
+}
+
 // 1b.2 (0x48F860): the duplicate press APPENDS the order with no gate run.
 std::size_t World::plan_book_raw(std::size_t g, std::size_t unit_index, const Order& o) {
     if (g >= week_plans_.size()) return SIZE_MAX;
@@ -286,12 +307,14 @@ int World::plan_gate_booked(std::size_t g, std::size_t entry, Order* trimmed) {
     const CapturedOrder cap = es[entry];
     if (cap.unit_index1 == 0) return kRefusalNone;
     const std::size_t unit = cap.unit_index1 - 1;
+    const std::int32_t had = team_sticks(unit);
     book_team_bomb(g, unit, cap.order);
     es.erase(es.begin() + static_cast<std::ptrdiff_t>(entry));
     Order probe = cap.order;
     const int r = booking_refusal(g, unit, probe);
     if (r != kRefusalNone) {
         if (trimmed && r == kRefusalOnlyThisMuch) *trimmed = probe;
+        undo_refused_bomb(g, unit, cap.order, had);
         return r;
     }
     es.insert(es.begin() + static_cast<std::ptrdiff_t>(entry), cap);
@@ -307,6 +330,7 @@ int World::plan_assign(std::size_t g, std::size_t unit_index, const Order& o,
     // entry ever names him. Refused like a man the book cannot hold (-2).
     if (unit_index < entities_.all().size() && entities_.all()[unit_index].raw_tag == 31)
         return kRefusalNotEnoughPeople;
+    const std::int32_t had = team_sticks(unit_index);
     book_team_bomb(g, unit_index, o);   // 0x5B9C00 ahead of 0x4917D0
     Order probe = o;
     reduce_booked_area(probe);   // 0x48F860 adds the reduced copy, 0x4917D0 prices it
@@ -314,6 +338,7 @@ int World::plan_assign(std::size_t g, std::size_t unit_index, const Order& o,
     if (r != kRefusalNone) {
         // 0x48FAE0 removes the order again; -10 hands the trimmed area back.
         if (trimmed && r == kRefusalOnlyThisMuch) *trimmed = probe;
+        undo_refused_bomb(g, unit_index, o, had);
         return r;
     }
     plan_append(g, unit_index, o);

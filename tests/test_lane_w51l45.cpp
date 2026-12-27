@@ -1,16 +1,20 @@
 // L45 (book UI, 2026-12-02): the 1:1 ports... Each pin names the
 // retail address it reads.
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "core/map/city_grid.h"
+#include "core/sim/save_state.h"
 #include "game/cell_info.h"
 #include "game/frame_context.h"
 #include "game/input_router.h"
@@ -331,8 +335,8 @@ GOC_TEST(w51l45_volume_knob_hit_is_the_frame_mask) {
         }
 }
 
-// `? " * < > /` are inserted, and a save under such a name FAILS after the old
-// file is unlinked (0x703F80, 0x7017F0): the code-9000 box, no write.
+// `? " * < > /` are inserted, and a save under such a name FAILS: the code-9000 box, no write.
+// (The original has unlinked the slot's old file by then, 0x703F80; ours keeps it, SAVE-01 below.)
 GOC_TEST(w51l45_savename_illegal_chars_insert_and_save_fails) {
     rev3::BookRig r("w51l45_savename");
     if (!r.load()) {
@@ -518,4 +522,86 @@ GOC_TEST(ext_options_objectives_type14_704E30) {
             EXPECT_EQ(r.st.opt.objectives, held);
         }
     }
+}
+
+// SAVE-01: a save that fails costs the player nothing. The slot's old game goes when the new one is there.
+GOC_TEST(review_a_save_that_fails_leaves_the_old_game) {
+    namespace fs = std::filesystem;
+    rev3::BookRig r("review_save");
+    if (!r.load()) {
+        std::puts("  (no install - skip)");
+        return;
+    }
+    std::error_code ec;
+    const fs::path home = goctest::temp_fixture_dir("review_save_cwd"), was = fs::current_path();
+    fs::remove_all(home, ec);
+    fs::create_directories(home / "saves", ec);
+    fs::current_path(home);
+    const auto text = [](const std::string& f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto files = [] { return std::distance(fs::directory_iterator("saves"), fs::directory_iterator()); };
+    book::SaveLoadPage& v = r.screen->saveload;
+    bool works = true;
+    v.set_hooks(book::SaveLoadHooks{[&](const std::string& f) {
+                                        const std::string now = "the new game";
+                                        return works && goc::core::replace_save_file(f, {now.begin(), now.end()});
+                                    },
+                                    [&](const std::string&, bool*) { return true; }, {}});
+    const goc::game::ui::PageSpace ps = goc::game::ui::page_space(640, 480);
+    const auto save_as = [&](const std::string& name) {   // slot 3; true = no complaint
+        r.confirm = book::BookConfirm{};
+        r.st.open = r.st.saveload = true;
+        r.st.opt.panel = book::OptPanel::SlotList;
+        r.st.opt.slot_mode = 4;
+        r.st.slot_sel = 2;
+        r.st.save_name_focus = true;
+        r.st.save_name.clear();
+        book::save_name_type(r.st, name);
+        rev3::press(v, ps, book::kVaultAcceptId);
+        EXPECT(r.confirm.on_yes != nullptr);   // the slot is taken: asked first
+        if (auto yes = std::move(r.confirm.on_yes)) yes();
+        r.confirm = book::BookConfirm{};
+        v.track(ps, 0.0f, 0.0f, false);
+        v.track(ps, 0.0f, 0.0f, false);
+        return !r.confirm.active;
+    };
+    std::ofstream("saves/Old.03", std::ios::binary) << "the old game";
+    EXPECT(!save_as("Test?") && files() == 1 && text("saves/Old.03") == "the old game");
+    works = false;
+    EXPECT(!save_as("Other") && files() == 1 && text("saves/Old.03") == "the old game");
+    EXPECT(!save_as("Old") && files() == 1 && text("saves/Old.03") == "the old game");
+    works = true;
+    EXPECT(save_as("Other") && files() == 1 && text("saves/Other.03") == "the new game");
+    std::ofstream("saves/Other.03", std::ios::binary) << "the old game";
+    EXPECT(save_as("Other") && files() == 1 && text("saves/Other.03") == "the new game");
+    EXPECT(save_as("OTHER") && files() == 1);   // the same file on Windows, another one on Linux
+    // The writer itself: no room beside the file, no such folder, a folder in the file's place.
+    std::ofstream("saves/Kept.04", std::ios::binary) << "the old game";
+    fs::create_directories("saves/Kept.04.tmp/x");
+    EXPECT(!goc::core::replace_save_file("saves/Kept.04", {1, 2, 3}) && text("saves/Kept.04") == "the old game");
+    EXPECT(!goc::core::replace_save_file("nowhere/Kept.04", {1, 2, 3}));
+    fs::create_directories("saves/Folder.05/x");
+    EXPECT(!goc::core::replace_save_file("saves/Folder.05", {1, 2, 3}) && !fs::exists("saves/Folder.05.tmp"));
+    // SAVE-05: an old file that cannot be taken away. The slot lists the new one, whichever name comes first.
+    for (const auto& [old, now] : {std::pair{"Alpha", "Zulu"}, {"Zulu", "Alpha"}}) {
+        fs::remove_all("saves", ec);
+        fs::create_directories("saves");
+        const std::string was_file = "saves/" + std::string(old) + ".03", new_file = "saves/" + std::string(now) + ".03";
+        std::ofstream(was_file, std::ios::binary) << "the old game";
+        EXPECT(v.slot_file(2) == was_file);
+        fs::last_write_time(was_file, fs::last_write_time(was_file) - std::chrono::seconds(5));
+        std::ofstream(new_file, std::ios::binary) << "the new game";
+        EXPECT(v.slot_file(2) == new_file && v.slot_name(2) == now && files() == 2);
+        EXPECT(book::listed_slot_file(2) == new_file);   // the main menu reads the same
+        std::ifstream reader(was_file, std::ios::binary);   // Windows keeps an open file
+        goc::core::drop_replaced_save(was_file, new_file);
+        reader.close();
+        EXPECT(v.slot_file(2) == new_file && text(new_file) == "the new game");
+        goc::core::drop_replaced_save(was_file, new_file);
+        EXPECT(files() == 1 && v.slot_file(2) == new_file);
+    }
+    fs::current_path(was);
+    fs::remove_all(home, ec);
 }

@@ -158,7 +158,7 @@ std::array<std::uint8_t, 40> blob_of(int type, std::int32_t blocks, std::int32_t
 
 // 0x648C40: one row per slot 1..12, in slot order, packed; name = the file name up to its
 // last '.', date = the file's short date. Rows are tied to the slot's extension, not to the file
-// system's order: b.03 loses to a.03 (the first in name order), x.gocsave is no slot file at all.
+// system's order: b.03 loses to a.03 (the newer one, SAVE-05), x.gocsave is no slot file at all.
 GOC_TEST(w51_368_load_slots_one_per_slot_in_slot_order) {
     ScratchCwd cwd("slots");
     touch("saves/b.03");

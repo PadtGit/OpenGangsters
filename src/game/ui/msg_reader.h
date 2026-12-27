@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -174,6 +175,13 @@ public:
     // (96 * fine cell + sub-pixel; the reader anchor cell centre when the record carries no Pos6).
     // False only when the category is empty or the newest has no position at all.
     bool newest_point(int cat, int& wx, int& wy) const;
+    // One record's world point, read the same way.
+    static bool point_of(const Msg& m, int& wx, int& wy);
+    // The main view goes to a world point: View Event (412, 0x69B4B0), Ctrl+F5-F8 and the
+    // right button on a message icon all call vt+0x74(x, y, 1) of the view that is up. The app's hook
+    // moves the City Plan / the Rooftop and returns true; with the street up `cam` is centred.
+    std::function<bool(int wx, int wy)> centre_map_view;
+    void centre(present::Camera& cam, int wx, int wy) const;
     // Remove one record (feed retire / player delete), keeping `cur` valid.
     void remove_at(std::size_t i);
     // GAPBOOK: MessageInbox_WeeklyPurge 0x482450 on the player's inbox (the rollover 0x65FA00
@@ -218,8 +226,8 @@ public:
     // centre `cam` on latest_anchor); the caller gates on the closed book.
     void street_keys(const ActionFrame& act, const platform::InputFrame& in,
                      present::Camera& cam);
-    // GH-BATCH3 #6: the street's right-button hover centring (0x709380)
-    // : with the RIGHT button held (dword_7B3B74) and no glide in
+    // GH-BATCH3 #6: the right-button hover centring of all three views (0x709380
+    // the Rooftop 0x754E30, the City Plan 0x4EC770): with the RIGHT button held (dword_7B3B74) and no glide in
     // flight (dword_7B3B7C), the first nonzero hit code under the pointer
     // latches (dword_9008B8 forces the hover to it while held); a latch of
     // a message icon 408-411 centres `cam` once on that category's newest

@@ -363,12 +363,23 @@ struct Packer {
         return row_pos[static_cast<std::size_t>(at)];
     }
 
+    // The original looks at the first row's first slot alone and writes the order over whatever
+    // the other rows and later slots hold (0x493230, 0x493730). With the fixes on all of them count.
+    bool taken(int r, int s, const Binned& b) const {
+        if (!env.grid || !env.grid->fix_original_bugs()) return false;
+        for (int j = 0; j < b.o->crew; ++j)
+            for (int q = 0; q < b.slots && s + q < kGroupTimeSlots; ++q)
+                if (cell[static_cast<std::size_t>(r + j)][static_cast<std::size_t>(s + q)]) return true;
+        return false;
+    }
+
     // 0x493730: some free cell whose crew rows and slot run stay on the grid.
     bool fits_anywhere(const Binned& b) const {
         for (int s = 0; s < kGroupTimeSlots; ++s)
             for (int r = 0; r < free; ++r) {
                 if (cell[static_cast<std::size_t>(r)][static_cast<std::size_t>(s)]) continue;
-                if (r + b.o->crew <= free && (b.slots <= 0 || s + b.slots <= kGroupTimeSlots))
+                if (r + b.o->crew <= free && (b.slots <= 0 || s + b.slots <= kGroupTimeSlots) &&
+                    !taken(r, s, b))
                     return true;
             }
         return false;
@@ -433,6 +444,10 @@ struct Packer {
                     const int crew = b->o->crew;
                     if (crew + r > free) {
                         if (r > 0) skipped = true;
+                        continue;
+                    }
+                    if (taken(r, s, *b)) {
+                        skipped = true;
                         continue;
                     }
                     for (int j = 0; j < crew; ++j)
@@ -911,6 +926,11 @@ int only_this_much(GroupTimeTeam& team, Order* order, const OrderTimeEnv& env) {
         default:
             return -1;   // @0x492F0D
     }
+    // ORDER-02: a single building has nothing nearer in it, and its block's bitmap is no cell set.
+    if (order->area.empty() && (order->kind == OrderKind::ExtortBusiness ||
+                                ((order->kind == OrderKind::Recruit || order->kind == OrderKind::IntimidatePerson) &&
+                                 order->target_index1 == 0 && order->target_id == 0)))
+        return kRefusalNotEnoughPeople;
     const bool cell_mode = order->area.w >= 200;   // 0x412620 == 200: a cell set, not a block set
     const OrderArea original = order->area.empty() ? tour_blocks(*order, false, env)
                                                    : order->area;

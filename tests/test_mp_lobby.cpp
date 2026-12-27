@@ -1087,3 +1087,38 @@ GOC_TEST(cg16_mp_the_host_changes_the_settings_in_the_lobby) {
         EXPECT_EQ(r.live, !goc::core::rule_needs_new_city(r.rule));
     leave_by(id::kIdPageCancel);
 }
+
+// MP-01: the host's field never shows a planning time that is not the match's without saying so.
+GOC_TEST(review_the_planning_time_shown_is_the_matchs) {
+    Lan lan;
+    Pc host(lan, "Ann", "One"), guest(lan, "Bo", "Two");
+    if (!host.assets.ui_font) { std::puts("  (skipped: no install)"); return; }
+    const std::vector<Pc*> all{&host, &guest};
+    EXPECT(meet(lan, host, guest));
+    for (int i = 0; i < 12 && !host.widget(id::kIdEditMpMinutes); ++i) EXPECT(click(lan, host, all, id::kIdMpTimePrev));
+    EXPECT(host.widget(id::kIdEditMpMinutes) != nullptr);
+    EXPECT(click(lan, guest, all, id::kIdPagePrimary));   // ready
+    EXPECT(until(lan, all, [&] { return host.live(id::kIdPagePrimary); }));
+    EXPECT_EQ(host.lobby().rules.planning_seconds, 20 * 60);
+    EXPECT(click(lan, host, all, id::kIdEditMpMinutes));
+    host.menu.state.caret_pos = static_cast<int>(host.menu.state.mp_minutes.size());
+    const auto type = [&](const char* text) {
+        goc::platform::InputFrame in;
+        in.text = text;
+        in.backspace = !*text;
+        host.frame(in);
+        pass(lan, all, 2);
+    };
+    type("");
+    EXPECT(host.menu.state.mp_minutes == "2" && host.lobby().rules.planning_seconds == 2 * 60);
+    type("");
+    EXPECT(host.menu.state.mp_minutes.empty() && host.lobby().rules.planning_seconds == 2 * 60);
+    EXPECT(!host.live(id::kIdPagePrimary));   // the match's 2 is not on the page
+    type("0");
+    EXPECT(!host.live(id::kIdPagePrimary));
+    EXPECT(click(lan, host, all, id::kIdEditMpChat));   // left: the match's is
+    EXPECT(host.menu.state.mp_minutes == "2" && host.lobby().rules.planning_seconds == 2 * 60);
+    pass(lan, all, 20);
+    EXPECT(click(lan, guest, all, id::kIdPagePrimary));   // a change of the rules asks him again
+    EXPECT(until(lan, all, [&] { return host.live(id::kIdPagePrimary); }) || guest.front.game()->ready() == false);
+}

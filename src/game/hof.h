@@ -8,6 +8,7 @@
 //   +34 char[14] LAST name +48 char[14] NICKNAME   ( CAUTION)
 //   +64 u8 gender flags    +65 u8 ethnic group     +72 u8 occupation
 //   +76 u32 face bits (|0x8000 forced)             +80 u32 person id/seed
+//   +84 u32 0x4F4E4745: no Easter Egg comes of this row (ours: 0x667DA0 writes nothing here)
 //   +96 u32 career id (cmd+2084 — the dedupe key)
 //   +100 u32 default-entry flag (1 = seeded from DefaultHST.xtx)
 //
@@ -43,6 +44,7 @@ struct HofRecord {
                                          //   the dedupe key; 0 = unset —
                                          //   the dedupe then keys on +80)
     bool is_default = false;             // +100
+    bool goals_count = true;             // +84: false for a score of a game whose goals do not count
 };
 
 constexpr std::size_t kHofRecords = 11;

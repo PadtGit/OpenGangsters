@@ -54,7 +54,7 @@ inline constexpr bool is_resource_drag(int code) {
 struct DragPayload {
     int code = kDragNone;
     std::size_t person = SIZE_MAX;  // entity index (codes 1/2/3)
-    int pool_row = -1;              // hire-pool index (code 6)
+    int pool_row = -1;              // the listed person's entity index (code 6)
     // Ghost art (0x62F470 @0x62F684): retail draws the PAYLOAD object's frame dword_80C3B8
     // at the mouse point - for the person codes the source slot's own composed portrait (0x5ED7A0
     // -> 0x53EC30), not Sprites.spr frame 0 (misread it). The recode keys it by
@@ -94,6 +94,31 @@ private:
     float press_x_ = 0.0f;
     float press_y_ = 0.0f;
 };
+
+// The gang page's drop of a pool hood (payload 1) or a hire row (payload 6), 0x5E6C20. Its
+// two zones are bounds of the mouse's X alone (dword_80C9D0 against record words +1632 = 11, +2026 =
+// 243 / 307 and the right page's first word 327 / 408): the left page takes the man at ANY height.
+// (had read them as Y bounds, so only the note pad under the card took him.)
+enum class PageDrop { None, Promote, Assign, HireLieutenant, HireMember, HirePool };
+struct PageDropPoint {
+    bool on_page = false;        // 11 < x < 243 / 307 (payload 1)
+    bool on_hire_page = false;   // 11 < x < 327 / 408 (payload 6: the spine as well)
+    bool on_pool_clip = false;   // the bookmark 739
+    bool on_tab = false;         // the hovered id is 709-716
+};
+inline PageDrop page_drop_0x5E6C20(int code, const PageDropPoint& p, int lieutenants, bool specialist) {
+    if (code == kDragPoolHood && p.on_page) {
+        if (p.on_tab) return lieutenants < 8 ? PageDrop::Promote : PageDrop::None;
+        return lieutenants == 0 ? PageDrop::Promote : PageDrop::Assign;   // members < 9: the verb's gate
+    }
+    if (code == kDragHireRow && p.on_hire_page) {
+        if (p.on_pool_clip) return PageDrop::HirePool;
+        if (!p.on_tab) return lieutenants == 0 ? PageDrop::HireLieutenant : PageDrop::HireMember;
+        if (lieutenants >= 8) return PageDrop::None;
+        return specialist && lieutenants > 0 ? PageDrop::HireMember : PageDrop::HireLieutenant;
+    }
+    return PageDrop::None;
+}
 
 // The card PAY editor step ("+$5 / right-click
 // -$5"). The adjustment starts from the EFFECTIVE wage the card displays —

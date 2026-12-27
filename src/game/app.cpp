@@ -2183,17 +2183,23 @@ int run(const AppConfig& cfg) {
     };
     // The map windows' drag edge warp / press-point restore (0x4090CF).
     city_plan.warp_cursor = rooftop.warp_cursor = watch_windows.warp_cursor;
+    // The City Plan / the Rooftop goes to a world point, with its flash (vt+0x74 0x4EBB10 / 0x754180);
+    // false with the street up.
+    const auto centre_map_view = [&](int wx, int wy, int mode) {
+        if (!world.grid()) return false;
+        if (city_plan.active()) city_plan.open(*world.grid(), wx, wy, fb.w, fb.h, kWndScale, mode);
+        else if (rooftop.active()) rooftop.open(*world.grid(), wx, wy, fb.w, fb.h, kWndScale, true);
+        else return false;
+        return true;
+    };
+    msg_reader.centre_map_view = [&](int wx, int wy) { return centre_map_view(wx, wy, 1); };
     watch_windows.locate = [&](std::uint32_t id1) {
         const auto& all = world.entities().all();
         if (id1 == 0 || id1 > all.size() || !world.grid()) return;
         const core::Entity& e = all[id1 - 1];
         const int wx = 96 * e.fine_col + e.sub_x;
         const int wy = 96 * e.fine_row + e.sub_y;
-        if (city_plan.active()) {
-            city_plan.open(*world.grid(), wx, wy, fb.w, fb.h, kWndScale, 2);
-        } else if (rooftop.active()) {
-            rooftop.open(*world.grid(), wx, wy, fb.w, fb.h, kWndScale, true);
-        } else {
+        if (!centre_map_view(wx, wy, 2)) {
             float fx = 0.0f, fy = 0.0f;
             ui::RooftopWindow::world_to_focus(wx, wy, fx, fy);
             cam.set_focus(fx, fy);
@@ -2311,21 +2317,8 @@ int run(const AppConfig& cfg) {
         game::HofRecord nr;
         game::hof_fill_scored(nr, hm, bonus, command_person_id(world, hg),
                               world.career_stamp());
-        nr.first = menu_state.first;
-        nr.last = menu_state.last;
-        nr.nick = menu_state.nick;
-        // Live entry (bit7) + the R6 identity bit0; the identity's ethnic
-        // group byte rides the record's +65 (E18 — the record copies
-        // the leader identity prefix).
-        nr.gender = static_cast<std::uint8_t>(
-            0x80 | (menu_state.gender != 0 ? 1 : 0));
-        nr.ethnic = static_cast<std::uint8_t>(menu_state.ethnic & 0xFF);
-        nr.occupation = 30;   // gang leader
-        nr.is_default = false;
-        // The leader identity's face bits (the 0x63A550 packing of
-        // the stored head + parts — the record copies the identity).
-        if (heads_cat && !heads_cat->heads().empty())
-            nr.face_bits = menu.face_bits();
+        game::hof_fill_leader(nr, world, hg, session.start_leader(hg));
+        nr.goals_count = goals_count(world, mp_in_play);   // EGG-02
         const int slot = game::hof_insert(hof, nr);
         if (slot >= 0) {
             hof_highlight = slot;
@@ -2567,9 +2560,12 @@ int run(const AppConfig& cfg) {
             if (heads_cat && !heads_cat->heads().empty()) blob.face = menu.face_bits();
             session.set_leader_blob(blob);
         }
+        // 0x65D200 keeps the colour of a loaded gang (+0x20) with its names: a restart has it, and not the menu's.
+        const core::GangDef* played = restart ? local_gang_def(world) : nullptr;
+        const int colour = played ? played->colour_index : menu_state.colour;
         Session::StartResult sr = session.start_pick(
             pick, menu_state.economy % 3, menu_state.opponents,
-            leader_name(), restart ? session.custom_game() : std::move(custom));
+            leader_name(), restart ? session.custom_game() : std::move(custom), restart);
         // A loaded GOCS snapshot rebuilt the store: re-derive the book's
         // cached roster rows before anything reads them.
         if (sr.gsv_loaded) {
@@ -2600,7 +2596,7 @@ int run(const AppConfig& cfg) {
                 // session too (GangDef::colour_index - the swatch
                 // consumers land with R7's flag pairs; the FACE
                 // bits stay staged with the core identity model).
-                cmd.set_gang_colour({menu_state.colour});
+                cmd.set_gang_colour({colour});
             }
             // (retail 0x72BA90 -> 0x706E30): the new session's street
             // view opens at the human HQ — fresh starts AND loads (the
@@ -2819,7 +2815,16 @@ int run(const AppConfig& cfg) {
         [&](const std::string& path, bool* rebuilt) {
             if (mp_not_here()) return false;
             core::SaveView sv;
-            return reload_session_from_save(path, sv, rebuilt);
+            std::string city;
+            std::uint32_t week = 0;
+            if (!core::peek_save_state(path, &city, &week) || city == scene_name)
+                return reload_session_from_save(path, sv, rebuilt);
+            // SAVE-02: 0x703BC0 -> 0x657D90 takes a game of any city, the file's in place of the one that is up.
+            const Session::StartResult r =
+                session.start_save(path, menu_state.economy % 3, menu_state.opponents, leader_name());
+            if (rebuilt) *rebuilt = r.started || r.rebuilt;
+            if (r.started || r.rebuilt) session_restart_pick = r.restart_pick;
+            return r.started;
         },
         [&]() {
             reset_session_ui();
@@ -4073,10 +4078,10 @@ int run(const AppConfig& cfg) {
             // The retail F5-F8 street keys (MsgReader::
             // street_keys).
             if (!clip.open) msg_reader.street_keys(act, in, cam);
-            // GH-BATCH3 #6: the street's RMB hover on a message icon centres
-            // on that category's newest message (0x709380; street
-            // view only - the plan 0x4EC770 / rooftop 0x754E30 lack it).
-            if (!clip.open && !city_plan.active() && !rooftop.active())
+            // GH-BATCH3 #6: the RMB hover on a message icon centres the view
+            // on that category's newest message (0x709380; the plan
+            // 0x4EC770 and the rooftop 0x754E30 do the same).
+            if (!clip.open)
                 msg_reader.strip_rmb_centre(
                     ui::WorldStripWindow::hit_code(
                         world_strip.style(), kWndScale, fb.w, fb.h,
@@ -4438,6 +4443,10 @@ int run(const AppConfig& cfg) {
                         look_for_eggs();
                     }
                     const core::Outcome oc = world.outcome_for(world.local_gang());   // His own result
+                    if (mp_in_play && oc == core::Outcome::LoseStraight)   // no reel tells him who won, and how
+                        for (std::size_t s = 0; s < mp_names.size(); ++s)
+                            if (world.outcome_for(static_cast<int>(s)) == core::Outcome::WinStraight)
+                                mp_farewell = ui::plate_lines(mp_names[s] + " has gone straight and wins the match.");
                     // (0x72C570 then): no exit fade before the teardown -
                     // the backdrop fades up from black (step 7, 0x5CFD20 L29), then the step-5
                     // fade-out, then the reel.

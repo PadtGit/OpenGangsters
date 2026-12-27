@@ -2143,6 +2143,9 @@ private:
     // a head with a spare stick (+0x198 - +0x19C > 0) hands one back to the gang's +0x340
     // while that holds fewer than 200.
     void unbook_team_bomb(std::size_t g, std::uint32_t unit_index1);
+    // A refused Bomb gives back what book_team_bomb moved for it; `had` = team_sticks before.
+    std::int32_t team_sticks(std::size_t unit_index) const;   // team +0x198
+    void undo_refused_bomb(std::size_t g, std::size_t unit_index, const Order& o, std::int32_t had);
     int last_cancel_refusal_ = 0;
 
 public:

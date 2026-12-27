@@ -377,7 +377,7 @@ GOC_TEST(w51_294_speech_wraps_at_record_width) {
     if (!r.load() || !r.assets.ui_font) { std::printf("  (skipped: install or Scene1 absent)\n"); return; }
     const goc::game::SprFont& f = *r.assets.ui_font;
     const std::string text = "I know 2 of Capone's hoods, nothing of Moran's hoods and 3 available hoods.";
-    const auto rows = book::snitch_lines(f, text, 194);
+    const auto rows = book::snitch_lines([&f](const std::string& t) { return f.measure_6a31e0(t); }, text, 194);
     std::string joined;
     int used = 0;
     for (const auto& row : rows) {

@@ -255,6 +255,8 @@ void QaScript::step(Frame& f, const QaHooks& hooks) {
         // both read it, so map panning is auditable headless.
         f.in.pan_x += static_cast<float>(st.a);
         f.in.pan_y += static_cast<float>(st.b);
+        f.in.held_pan_x += static_cast<float>(st.a);   // the Rooftop / City Plan read the keys' part
+        f.in.held_pan_y += static_cast<float>(st.b);
         std::printf("[qa] pan %d,%d\n", st.a, st.b);
         ++ip_;
     } else if (st.kind == 20) {

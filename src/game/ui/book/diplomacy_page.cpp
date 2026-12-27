@@ -730,10 +730,9 @@ void DiplomacyPage::draw(const BookPaint& p, float mx_, float my_) const {
         // page font; rows at 640 y 304 / 317 / 330 / 343 / 356 / 369 / 381 (the last pitch is 12),
         // at 800 y 351 + 16 i.
         if (a.ui_font) {
-            const SprFont& base = *a.ui_font;
-            const SprFont& wf = (ps.hi && base.hires()) ? *base.hires() : base;
             const Rgba c21 = a.pal ? (*a.pal)[21] : ink;
-            const auto lines = snitch_lines(wf, st.dip_text, ps.hi ? kRowW8 : kRowW6);
+            const auto lines = snitch_lines(ui::PageMeasure{*a.ui_font, ps.hi, ps.s, ps.ts}, st.dip_text,
+                                            ps.hi ? kRowW8 : kRowW6);
             static constexpr short kY6[7] = {304, 317, 330, 343, 356, 369, 381};
             for (int i = 0; i < kRows; ++i)
                 if (!lines[static_cast<std::size_t>(i)].empty())
@@ -873,10 +872,11 @@ void snitch_text(BookState& st, const core::World& w, const AppAssets& a) {
     st.dip_price = price;
 }
 
-std::array<std::string, 7> snitch_lines(const SprFont& font, const std::string& text, int width) {
+std::array<std::string, 7> snitch_lines(const std::function<int(const std::string&)>& measure,
+                                        const std::string& text, int width) {
     std::array<std::string, 7> rows;
     std::size_t start = 0, end = 0, n = 0;
-    while (n < rows.size() && ui::retail_break_6a3910(font, text, width, start, end)) {
+    while (n < rows.size() && ui::retail_break_6a3910(measure, text, width, start, end)) {
         rows[n++] = text.substr(start, end - start);
         start = end;
     }

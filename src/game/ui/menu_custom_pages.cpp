@@ -205,7 +205,10 @@ void MenuScreen::save_preset() {
     const std::size_t from = preset_name_.find_first_not_of(' '), to = preset_name_.find_last_not_of(' ');
     if (from == std::string::npos) return;
     const std::string name = preset_name_.substr(from, to - from + 1);
-    setup_note_ = setup_.save_preset(name)
+    // The settings can have changed since Save As was pressed.
+    setup_note_ = setup_.preset() >= 0
+                      ? "Not saved: these settings are the preset " + setup_.preset_name() + " already."
+                  : setup_.save_preset(name)
                       ? "Saved. It is the file " + name + ".txt in the folder " + preset_folder + ", beside your saves."
                       : "It could not be saved under this name.";
     preset_naming_ = false;
@@ -356,6 +359,8 @@ void MenuScreen::custom_input(const platform::InputFrame& in) {
     // The hit boxes still belong to this frame's layout. A simultaneous wheel
     // or End key must not move the row underneath an arrow or slider press.
     if (in.clicked) return;
+    // A slider that is held is known by its row on the page: the list stays where it is.
+    if (state.drag_id >= kIdSetupSlide0 && state.drag_id < kIdSetupEnd) return;
     const bool list = state.page == MenuPage::BugFixes;
     const int visible = list ? kListRows : setup_visible();
     const int rows = static_cast<int>(list ? bug_lines().size() : setup_rows_.size());
@@ -458,6 +463,7 @@ bool MenuScreen::activate_custom(const MenuWidget& w) {
         app_.settings.set_str(kSettingsKey, setup_.memo());
         to_page(MenuPage::Main);
     } else if (w.id == kIdPagePrimary) {
+        if (!setup_.match) read_eggs();   // nothing that is still locked
         core::CustomGame game{setup_.rules, {}};
         if (!setup_.mod.empty()) {
             std::string problem;

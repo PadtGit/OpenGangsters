@@ -923,3 +923,41 @@ GOC_TEST(dsp1_par2_posted_hood_stays_at_his_post) {
                 w.debug_cell_host_gang(*shop));
     EXPECT_EQ(w.debug_cell_host_gang(*shop), 0);
 }
+
+// ORDER-03: 0x49C890 leaves the main cell of each building. Given one other part alone it left nothing, and the
+// empty order was booked. The map never sends one: it always picks whole buildings.
+GOC_TEST(review_a_part_of_a_building_books_the_building) {
+    Dsp1Game g = dsp1_week1();
+    if (!g.w || g.lts.empty()) { std::puts("  (skipped: no install)"); return; }
+    World& w = *g.w;
+    const auto sites = dsp1_sites(w);
+    int parts = 0;
+    for (int y = 0; y < 160 && parts < 3; ++y)
+        for (int x = 0; x < 200 && parts < 3; ++x) {
+            const auto main = w.debug_resolve_5c4610(x, y);
+            if (!sites.extort.test(x, y) || main == std::pair{x, y} || x % 5 == 0 || x % 5 == 4 || y % 5 == 0 || y % 5 == 4)
+                continue;
+            Order o;
+            o.kind = OrderKind::ExtortBusiness;
+            o.crew = 1;
+            o.dest_col = static_cast<std::uint16_t>(x);
+            o.dest_row = static_cast<std::uint16_t>(y);
+            o.area.resize(200, 160);
+            o.area.set(x, y);
+            Order part = o;
+            w.reduce_booked_area(part);
+            EXPECT(part.area.count() == 1 && part.area.test(main.first, main.second));
+            Order mixed = o;   // beside another building that was picked whole
+            const auto [hx, hy] = w.debug_resolve_5c4610(w.gangs()[0].hq_col, w.gangs()[0].hq_row);
+            mixed.area.set(hx, hy);
+            const bool apart = std::pair{hx, hy} != main;
+            w.reduce_booked_area(mixed);
+            EXPECT(mixed.area.test(main.first, main.second) && mixed.area.count() == (apart ? 2 : 1));
+            o.area.set(main.first, main.second);   // the whole footprint: the main cell, as before
+            w.reduce_booked_area(o);
+            EXPECT(o.area.bits == part.area.bits);
+            ++parts;
+        }
+    std::printf("  %d parts tried\n", parts);
+    EXPECT(parts > 0);
+}

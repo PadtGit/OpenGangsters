@@ -177,7 +177,7 @@ LeaveBox::Choice LeaveBox::input(platform::InputFrame& in, int fb_w, int fb_h) {
     if (done) close();
     in.clicked = in.right_clicked = in.lmb_down = in.rmb_down = false;
     in.enter = in.enter_held = in.escape = in.escape_held = in.space = in.backspace = false;
-    in.pan_x = in.pan_y = in.key_pan_x = in.key_pan_y = 0.0f;
+    in.pan_x = in.pan_y = in.key_pan_x = in.key_pan_y = in.held_pan_x = in.held_pan_y = 0.0f;
     in.zoom_mul = 1.0f;
     in.mouse_x = in.mouse_y = -1.0f;
     in.text.clear();

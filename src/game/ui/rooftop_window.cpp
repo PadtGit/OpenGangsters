@@ -93,6 +93,13 @@ void RooftopWindow::listener_world(float mx, float my, int fbw, int fbh, int S, 
     wy = 96 * (cam_y_ + py) / RooftopView::kCell;
 }
 
+void RooftopWindow::scroll(float dx, float dy, int S) {
+    if (!active_ || drag_.active) return;
+    const float s = static_cast<float>(std::max(1, S));
+    cam_x_ += static_cast<int>(std::lround(dx / s));
+    cam_y_ += static_cast<int>(std::lround(dy / s));
+}
+
 void RooftopWindow::tick(const core::CityGrid& grid, double dt, float mx,
                          float my, bool rmb, int fbw, int fbh, int S) {
     if (!active_) return;

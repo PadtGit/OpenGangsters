@@ -2,6 +2,7 @@
 // GroupTime (team orders), 0x5679E0 order time, 0x492E80 / 0x413A50 "only
 // this much", and the lawyer's 0x760880 gate (core/orders/group_time.h,
 // core/sim/booking.cpp).
+#include <array>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "core/map/city_grid.h"
 #include "core/orders/group_time.h"
 #include "core/sim/world.h"
 #include "data/codec/dat_codec.h"
@@ -411,4 +413,51 @@ GOC_TEST(regrade41_extort_sparse_selection_keeps_every_cell) {
     o.area.set(0, 1);
     o.area.set(1, 1);
     EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 3 * 260 + 200);
+}
+
+// Three raids, one man beside the leader. The original looks at the first slot of the first row alone, so
+// the third job lies over nine slots of the second and the dial shows 22 slots for 31.
+GOC_TEST(fixes_every_job_of_a_week_has_hours_of_its_own) {
+    goc::core::CityGrid grid;
+    Order near_by = make(OrderKind::Raid, 1, 0), far_off = make(OrderKind::Raid, 100, 0),
+          two_men = make(OrderKind::Raid, 100, 0, 2);
+    near_by.flags |= goc::core::kOrderAreaSmall;
+    far_off.flags |= goc::core::kOrderAreaSmall | goc::core::kOrderNoDistract;
+    for (const bool fix : {false, true}) {
+        grid.set_fix_original_bugs(fix);
+        OrderTimeEnv env;
+        env.grid = &grid;
+        auto t = team_of({&near_by, &far_off, &two_men});
+        t.people = 1;
+        t.from_col = t.from_row = 0;
+        const TeamList l = team_list(t, env);
+        std::vector<goc::core::GroupTimePlacement> at;
+        EXPECT_EQ(group_time_check(t, l, env, &at), fix ? 7750 : 5500);
+        EXPECT_EQ(at.size(), l.orders.size());
+        std::array<std::array<int, goc::core::kGroupTimeSlots>, 2> cells{};
+        int twice = 0;
+        for (std::size_t i = 0; i < at.size() && i < l.orders.size(); ++i) {
+            const Order& o = *l.orders[i];
+            for (int r = at[i].row; r < at[i].row + o.crew; ++r)
+                for (int s = at[i].slot; s < at[i].slot + (o.dest_col == 1 ? 1 : 10); ++s)
+                    if (r >= 0 && r < 2 && s >= 0 && s < goc::core::kGroupTimeSlots)
+                        twice += cells[static_cast<std::size_t>(r)][static_cast<std::size_t>(s)]++ > 0;
+        }
+        EXPECT_EQ(twice, fix ? 0 : 9);
+    }
+}
+
+// ORDER-02: one building out of reach has nothing smaller in it. It was cut to a set of blocks that the rest of
+// the game reads as cells, 156 rows further up the map.
+GOC_TEST(review_a_single_building_is_not_trimmed) {
+    const OrderTimeEnv env;
+    for (const OrderKind k : {OrderKind::ExtortBusiness, OrderKind::Recruit, OrderKind::IntimidatePerson}) {
+        Order o = make(k, 196, 156);
+        auto t = team_of({&o});
+        t.people = 0;
+        t.from_col = t.from_row = 0;
+        EXPECT(group_time_check(t, env) < 0);
+        EXPECT_EQ(only_this_much(t, &o, env), kRefusalNotEnoughPeople);
+        EXPECT(o.area.empty() && o.dest_col == 196 && o.dest_row == 156);
+    }
 }

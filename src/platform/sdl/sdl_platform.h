@@ -193,6 +193,11 @@ struct InputFrame {
     // so the book's bookmarks and edit fields never move the camera. Ctrl / Alt held = none.
     float key_pan_x = 0.0f;
     float key_pan_y = 0.0f;
+    // The part of pan_x / pan_y that held keys and sticks made, without the right-button drag: the
+    // Rooftop View and the City Plan have a drag of their own (a recode extension; retail scrolls
+    // only the street with keys, 0x708190).
+    float held_pan_x = 0.0f;
+    float held_pan_y = 0.0f;
 };
 
 // Opaque GPU texture handle.

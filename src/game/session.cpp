@@ -799,8 +799,9 @@ bool Session::reload_from_save(const std::string& spath,
         gi80.version = core::current_save_version();   // G2B: the current generator
         scene_ok = generate_scene(seed, gen_diff, opp, player, &gi80);
         ok = scene_ok && core::load_world_state(world_, scene_name, spath, &sv);
-        if (ok) core::rebuild_territory_planes(*world_.grid(), human_gang_idx(world_));
     }
+    // After every load, as start_save does. The scene's own planes are those of its first day.
+    if (ok) core::rebuild_territory_planes(*world_.grid(), human_gang_idx(world_));
     if (scene_ok) {
         // Applied even when the snapshot itself refused (exotic: the
         // scenario file changed on disk since the save) so the fallback
@@ -891,8 +892,22 @@ bool Session::boot() {
 }
 
 int Session::rule(const char* key, int fallback) const {
-    const auto it = match_rules_.find(key);
-    return it != match_rules_.end() ? it->second : settings_.get_int(key, fallback);
+    const auto it = own_rules_.find(key);
+    return it != own_rules_.end() ? it->second : settings_.get_int(key, fallback);
+}
+
+// SAVE-04: the settings block dword_902914 (40 bytes) of the game that is played. A load puts the loaded game's in
+// place of the menu's (0x657D90 L4218), and Restart (0x7047D0) and Start a New City (0x7045F0) begin from it.
+std::map<std::string, int> Session::played_rules() const {
+    const core::VictoryInfo& v = world_.victory();
+    return {{"SP_FIX_ORIGINAL_BUGS", world_.fix_original_bugs() ? 1 : 0},
+            {"DEFAULT_MONEY", v.starting_cash},
+            {"DEFAULT_HOODS", v.starting_hoods},
+            {"DEFAULT_TERRITORY", v.starting_blocks},
+            {"DEFAULT_GAMETYPE", v.type},
+            {"DEFAULT_SGTERRITORY", v.target_blocks},
+            {"DEFAULT_SGWEALTH", static_cast<int>(v.target_assets)},
+            {"DEFAULT_SGPOWER", v.target_weeks}};
 }
 
 // One starting city on every PC. All that a single-player start takes from the settings, the
@@ -926,7 +941,7 @@ bool Session::start_match(const mp::MatchSetup& m, int local_seat, std::string& 
         r.fix_original_bugs = s.get(core::Rule::FixOriginalBugs) == 1;
         if (game->changed()) custom = std::make_shared<const core::CustomGame>(std::move(*game));
     }
-    match_rules_ = {{"SP_FIX_ORIGINAL_BUGS", r.fix_original_bugs}, {"HOST_GERMAN", r.host_german},
+    own_rules_ = {{"SP_FIX_ORIGINAL_BUGS", r.fix_original_bugs}, {"HOST_GERMAN", r.host_german},
                     {"MAP_W", r.map_w}, {"MAP_H", r.map_h}, {"DEFAULT_MONEY", r.money},
                     {"DEFAULT_HOODS", r.hoods}, {"DEFAULT_TERRITORY", r.businesses},
                     {"DEFAULT_GAMETYPE", r.gametype}, {"DEFAULT_SGTERRITORY", r.sg_territory},
@@ -975,7 +990,7 @@ bool Session::start_match(const mp::MatchSetup& m, int local_seat, std::string& 
     }
     if (ok && copy) ok = put_copy(*copy, mask, local_seat, error);
     start_ids_ = keep_ids;
-    match_rules_.clear();
+    own_rules_.clear();
     player_gangs_ = 1;
     world_.set_custom_players(0);
     return ok;
@@ -1015,7 +1030,18 @@ bool Session::put_copy(const mp::CityCopy& copy, std::uint8_t mask, int local_se
 
 Session::StartResult Session::start_pick(const std::string& pick,
                                          int economy, int opponents,
-                                         const std::string& menu_leader, CustomGamePtr custom) {
+                                         const std::string& menu_leader, CustomGamePtr custom, bool again) {
+    if (again) {
+        const core::VictoryInfo now = world_.victory();
+        const int rivals = world_.opponents_ai();
+        own_rules_ = played_rules();
+        const auto& boss = start_ids_[0];   // 0x65D200: the loaded command's, after a load
+        StartResult res = start_pick(pick, now.economy_strength, rivals,
+                                     boss.last.empty() ? menu_leader : leader_initial_name(boss.first, boss.last),
+                                     std::move(custom));
+        own_rules_.clear();
+        return res;
+    }
     StartResult res;
     res.restart_pick = pick;
     std::string leader = menu_leader;   // the gang goes by it

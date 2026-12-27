@@ -80,8 +80,8 @@ void PageTransitions::filter_input(platform::InputFrame& in, const FadeSite& dfl
         in.pad_dpad_y = 0;
         in.key_pan_x = 0.0f;
         in.key_pan_y = 0.0f;
-        in.pan_x = 0.0f;
-        in.pan_y = 0.0f;
+        in.pan_x = in.held_pan_x = 0.0f;
+        in.pan_y = in.held_pan_y = 0.0f;
         in.zoom_mul = 1.0f;
         return;
     }

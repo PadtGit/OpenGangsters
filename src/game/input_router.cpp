@@ -167,8 +167,8 @@ ActionFrame ActionFrame::route(const platform::InputFrame& in) {
 }
 
 void eat_dialog_pointer(platform::InputFrame& in, bool over_clock) {
-    in.pan_x = 0.0f;
-    in.pan_y = 0.0f;
+    in.pan_x = in.held_pan_x = 0.0f;
+    in.pan_y = in.held_pan_y = 0.0f;
     if (over_clock) return;   // the clock keeps the click, its drag follow and its cursor
     in.clicked = false;
     in.right_clicked = false;
@@ -180,8 +180,12 @@ void eat_dialog_pointer(platform::InputFrame& in, bool over_clock) {
 }
 
 void add_street_held_pan(platform::InputFrame& in) {
-    in.pan_x += 24.0f * static_cast<float>(in.pad_dpad_x) + in.key_pan_x;
-    in.pan_y += 24.0f * static_cast<float>(in.pad_dpad_y) + in.key_pan_y;
+    const float dx = 24.0f * static_cast<float>(in.pad_dpad_x) + in.key_pan_x;
+    const float dy = 24.0f * static_cast<float>(in.pad_dpad_y) + in.key_pan_y;
+    in.pan_x += dx;
+    in.pan_y += dy;
+    in.held_pan_x += dx;   // the Rooftop View and the City Plan scroll by these
+    in.held_pan_y += dy;
 }
 
 void eat_glide_input(platform::InputFrame& in) {
@@ -193,8 +197,8 @@ void eat_glide_input(platform::InputFrame& in) {
     in.text.clear();
     in.keys.clear();
     in.pad.clear();
-    in.pan_x = 0.0f;
-    in.pan_y = 0.0f;
+    in.pan_x = in.held_pan_x = 0.0f;
+    in.pan_y = in.held_pan_y = 0.0f;
     in.zoom_mul = 1.0f;
 }
 

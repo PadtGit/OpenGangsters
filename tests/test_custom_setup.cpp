@@ -744,7 +744,7 @@ GOC_TEST(cg16_bug_list_opens_from_both_places) {
     if (!r.ok) { std::puts("  (skipped: no install)"); return; }
     const auto check_button = [&] {
         const auto* button = r.item(kIdBugFixes);
-        EXPECT(button && button->enabled && button->label == "View 52 Fixes");
+        EXPECT(button && button->enabled && button->label == "View 54 Fixes");
     };
     r.menu->state.opt_fix_bugs = false;
     EXPECT(r.open(kIdNewCustomGame));
@@ -787,4 +787,86 @@ GOC_TEST(cg16_bug_list_opens_from_both_places) {
     EXPECT(r.open(kIdPagePrimary));
     EXPECT(r.menu->state.page == MenuPage::AdvancedOptions);
     EXPECT(r.menu->state.opt_fix_bugs);
+}
+
+// PRESET-01: settings that became a preset's again while the name was typed are not saved over another one.
+GOC_TEST(review_a_refused_preset_leaves_the_file) {
+    namespace fs = std::filesystem;
+    PageRig r("review_preset");
+    if (!r.ok) { std::puts("  (skipped: no install)"); return; }
+    const fs::path dir = goctest::temp_fixture_dir("review_page_presets");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    r.menu->preset_folder = dir.string();
+    const auto text = [&] {
+        std::ifstream in(dir / "MyChoice.txt", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    EXPECT(r.open(kIdNewCustomGame));
+    EXPECT(r.press(kIdSetupTab0 + static_cast<int>(RulePage::Law)) && r.press(kIdSetupPrev0));
+    EXPECT(r.press(kIdPresetSave));
+    r.type("MyChoice");
+    r.step({});
+    EXPECT(r.press(kIdPresetSave));
+    const std::string before = text();
+    EXPECT(before.find("police") != std::string::npos);
+    for (const bool by_enter : {false, true}) {
+        EXPECT(r.press(kIdSetupPrev0));
+        EXPECT(r.press(kIdPresetSave));
+        r.type("MyChoice");
+        r.step({});
+        EXPECT(r.press(kIdRestoreDefaults));   // Reset This Page: the original's settings
+        if (by_enter) {
+            EXPECT(r.press(kIdEditPresetName));
+            goc::platform::InputFrame enter;
+            enter.enter = true;
+            r.step(enter);
+            r.step({});
+        } else {
+            EXPECT(r.press(kIdPresetSave));
+        }
+        EXPECT(text() == before);
+        EXPECT(r.item(kIdEditPresetName) == nullptr);
+        EXPECT(r.press(kIdSetupPrev0));
+    }
+    // The writer refuses them as well, before it touches the file.
+    CustomSetup s = page();
+    s.folder = dir;
+    s.load_presets();
+    EXPECT(!s.save_preset("MyChoice") && text() == before);
+    // A file that cannot be written keeps the old one.
+    s.rules.set(Rule::Police, 25);
+    fs::create_directories(dir / "MyChoice.txt.tmp" / "x");
+    EXPECT(!s.save_preset("MyChoice") && text() == before);
+    fs::remove_all(dir, ec);
+}
+
+// MENU-01: the list stands still while a slider is held, so only that setting moves.
+GOC_TEST(review_a_held_slider_keeps_its_row) {
+    PageRig r("review_slider");
+    if (!r.ok) { std::puts("  (skipped: no install)"); return; }
+    EXPECT(r.open(kIdNewCustomGame));
+    EXPECT(r.press(kIdSetupTab0 + CustomSetup::kShops));
+    const MenuWidget* bar = r.item(kIdSetupSlide0);
+    EXPECT(bar && bar->enabled);
+    if (!bar) return;
+    goc::platform::InputFrame in;
+    in.lmb_down = true;
+    in.mouse_x = static_cast<float>(bar->rect.x + bar->rect.w - 1);
+    in.mouse_y = static_cast<float>(bar->rect.y + bar->rect.h / 2);
+    r.click_win(in.mouse_x, in.mouse_y, true);
+    for (int i = 0; i < 6; ++i) {
+        goc::platform::InputFrame f = in;
+        if (i == 0) f.zoom_mul = 0.8f;
+        if (i == 1) f.keys.push_back(goc::platform::Key::PageDown);
+        if (i == 2) f.keys.push_back(goc::platform::Key::End);
+        r.step(f);
+        EXPECT_EQ(r.menu->state.scroll, 0);
+    }
+    r.step({});
+    EXPECT_EQ(r.menu->setup().rules.amounts().size(), std::size_t{1});
+    in = {};
+    in.zoom_mul = 0.8f;   // let go: the list moves again
+    r.step(in);
+    EXPECT(r.menu->state.scroll > 0);
 }

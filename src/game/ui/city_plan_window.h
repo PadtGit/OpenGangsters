@@ -105,6 +105,8 @@ public:
     // the flash / label timers and the 0x800 plane phase.
     void tick(const core::CityGrid& grid, double dt, float mx, float my,
               bool rmb, int fbw, int fbh, int S, bool lmb = false);
+    // The held arrow keys / WASD / stick, as RooftopWindow::scroll.
+    void scroll(float dx, float dy, int S);
 
     // A client press at screen (x,y).
     enum class Press { None, Label, OpenStreet, OpenRooftop };

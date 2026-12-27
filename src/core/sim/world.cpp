@@ -16726,10 +16726,13 @@ Outcome World::evaluate_match_outcome() {
         if (session == Outcome::None && outcome_is_win(now[g])) session = now[g];
     }
     if (won) {
-        // Nobody but an ally is left standing at WinEliminate, so he shares it.
+        // Nobody but an ally is left standing at WinEliminate, so he shares it. The other wins have losers:
+        // MP-02, he who saw a rival become mayor (0x666F40's own scan looks past one gang) or go straight.
         const Outcome loss = session == Outcome::WinTerritory ? Outcome::LoseTerritory
                              : session == Outcome::WinMoney   ? Outcome::LoseMoney
                              : session == Outcome::WinPower   ? Outcome::LosePower
+                             : session == Outcome::WinMayor   ? Outcome::LoseElection
+                             : session == Outcome::WinStraight ? Outcome::LoseStraight
                                                               : Outcome::WinEliminate;
         for (std::size_t g = 0; g < gangs_.size() && g < gang_slots(); ++g)
             if (gangs_[g].human && seat_outcome_[g] == Outcome::None) seat_outcome_[g] = loss;
@@ -16786,11 +16789,11 @@ Outcome World::evaluate_gang_outcome(std::size_t human) {
                gangs_[a].stance[b] == kStanceAlliance &&
                gangs_[b].stance[a] == kStanceAlliance;
     };
+    // MP-03: a beaten person is no opposition and nobody's rival for the goal, whatever his gang still has.
+    const auto rival = [&](std::size_t g) { return g != human && !seat_out(static_cast<int>(g)); };
     int live_opp = 0;
     for (std::size_t g = 0; g < n; ++g)
-        if (g != human && gangs_[g].active && !mutual_allies(g, human) &&
-            !seat_out(static_cast<int>(g)))   // A beaten person is no opposition
-            ++live_opp;
+        if (rival(g) && gangs_[g].active && !mutual_allies(g, human)) ++live_opp;
     // ---- the win checks ----------------------------------------------------
     const int type = victory_.type;
     if (live_opp == 0 && type != kGoalNone) return Outcome::WinEliminate;   // With no goal, play on
@@ -16828,7 +16831,7 @@ Outcome World::evaluate_gang_outcome(std::size_t human) {
                                  static_cast<std::uint32_t>(manpower[g]));
         }
         for (std::size_t g = 0; g < n; ++g) {
-            if (g == human) continue;
+            if (!rival(g)) continue;
             if (power[g] >= power[human]) greatest = false;
             if (power[g] > power[human]) outranked = true;
         }
@@ -16859,13 +16862,13 @@ Outcome World::evaluate_gang_outcome(std::size_t human) {
     if (type != 0) {
         if (type == 1 && victory_.target_blocks > 0) {
             for (std::size_t g = 0; g < n; ++g)
-                if (g != human && territory[g] >= victory_.target_blocks)
+                if (rival(g) && territory[g] >= victory_.target_blocks)
                     return Outcome::LoseTerritory;
         }
         if (deadline && outranked) return Outcome::LosePower;
         if (type == 2 && victory_.target_assets > 0) {
             for (std::size_t g = 0; g < n; ++g)
-                if (g != human && money[g] >= victory_.target_assets)
+                if (rival(g) && money[g] >= victory_.target_assets)
                     return Outcome::LoseMoney;
         }
         return Outcome::None;
@@ -16880,14 +16883,15 @@ Outcome World::evaluate_gang_outcome(std::size_t human) {
         {1, 2, 3}, {0, 2, 3}, {0, 1, 2}, {1, 2, 3}};
     if (gang_slots().n > kGangs) {   // a custom game with more gangs: every other one
         for (std::size_t k = 0; k < gang_slots(); ++k)
-            if (k != human && politics_.has_mayor(k)) return Outcome::LoseElection;
+            if (rival(k) && politics_.has_mayor(k)) return Outcome::LoseElection;
         return Outcome::None;
     }
     // 0x666F40 L117,450-498 reads each +1228 independently.
     if (politics_.mayor_gang >= 4) return Outcome::LoseElection;
-    for (std::size_t k = 0; k < (human < 4 ? 3u : 4u); ++k)
-        if (politics_.has_mayor(human < 4 ? kMayorScan[human][k] : k))
-            return Outcome::LoseElection;
+    for (std::size_t k = 0; k < (human < 4 ? 3u : 4u); ++k) {
+        const std::size_t g = human < 4 ? kMayorScan[human][k] : k;
+        if (politics_.has_mayor(g) && !seat_out(static_cast<int>(g))) return Outcome::LoseElection;
+    }
     return Outcome::None;
 }
 

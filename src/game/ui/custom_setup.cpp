@@ -250,6 +250,7 @@ const SetupPreset& CustomSetup::preset_at(int i) const {
 core::CustomRules CustomSetup::preset_rules(int i, const core::CustomRules& now) const {
     core::CustomRules r = core::CustomRules::parse_loose(preset_at(i).text);
     if (r.is_stock(Rule::FixOriginalBugs)) r.set(Rule::FixOriginalBugs, now.get(Rule::FixOriginalBugs));
+    if (!history_found) r.reset(Rule::HistoricalRivals);   // a shared file does not unlock them
     return r;
 }
 
@@ -316,16 +317,24 @@ void CustomSetup::load_presets() {
 }
 
 bool CustomSetup::save_preset(const std::string& name) {
+    const std::string text = "# OpenGangsters, a preset for New Custom Game\n" + rules.text();
+    if (!core::CustomRules::parse_loose(text).changed()) return false;   // load_presets would leave it out
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
     std::filesystem::path file = folder / (name + ".txt");
     // The same name in large or small letters is the same preset, also where the disk has both (Linux).
     for (const SetupPreset& s : saved_)
         if (small_letters(s.name) == small_letters(shown_name(file))) file = s.file;
-    {
-        std::ofstream out(file, std::ios::binary);
-        out << "# OpenGangsters, a preset for New Custom Game\n" << rules.text();
-        if (!out.flush()) return false;
+    // Beside it first: a preset of this name stays as it is until the new one is whole.
+    std::filesystem::path beside = file;
+    beside += ".tmp";
+    std::ofstream out(beside, std::ios::binary | std::ios::trunc);
+    out << text;
+    out.close();
+    if (out) std::filesystem::rename(beside, file, ec);
+    if (!out || ec) {
+        std::filesystem::remove(beside, ec);
+        return false;
     }
     load_presets();
     for (int i = kBuiltIn; i < preset_count(); ++i)
@@ -434,7 +443,10 @@ bool CustomSetup::turn_crew(core::CharacterId who) {
 void CustomSetup::keep_found(const std::function<bool(core::CharacterId)>& may_lead,
                              const std::function<bool(core::CharacterId)>& may_join, bool history) {
     history_found = history;
-    if (!history) rules.reset(Rule::HistoricalRivals);
+    if (!history) {
+        rules.reset(Rule::HistoricalRivals);
+        if (own_) own_->reset(Rule::HistoricalRivals);
+    }
     if (leader != 0 && !may_lead(leader)) leader = 0;
     for (std::size_t i = crew.size(); i-- > 0;)
         if (crew[i] != 0 && (crew[i] == leader || !may_join(crew[i]))) turn_crew(crew[i]);

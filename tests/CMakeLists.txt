@@ -166,6 +166,8 @@ add_executable(goc_tests
     test_lane_u16.cpp
     test_lane_w51l53.cpp
     test_lane_s44.cpp
+    test_player_reports.cpp
+    test_bug_review.cpp
     test_lane_s37.cpp
     test_lane_s40.cpp
     test_lane_s43.cpp

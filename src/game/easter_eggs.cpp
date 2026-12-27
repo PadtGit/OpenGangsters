@@ -217,6 +217,7 @@ void EggWatch::look_at_hall(Settings& s, const std::vector<HofRecord>& rows) {
     Discoveries d = Discoveries::read(s);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         if (rows[i].is_default || rows[i].first.empty()) continue;   // the file's own men, and an empty place
+        if (!rows[i].goals_count) continue;
         if (i < static_cast<std::size_t>(kHallPlace)) found(d, Secret::Historical);
         if (rows[i].wealth >= kMillion) found(d, Secret::Diamonds);
     }

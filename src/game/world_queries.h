@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "assets/pal/palette.h"
+#include "core/map/city_gen.h"
 #include "core/sim/world.h"
 #include "data/names/names_dat.h"
 #include "data/xtx/xtx_tables.h"
@@ -117,6 +118,10 @@ HofLiveMetrics hof_live_metrics(const core::World& w, std::size_t g);
 // The gang command's person id (retail cmd+64, the HoF record's +80): the
 // designated boss's entity id; 0 = no boss.
 std::uint32_t command_person_id(const core::World& w, std::size_t g);
+// The identity half of the record (0x667DA0): names, sex, ethnic group and face of the command itself,
+// so a loaded game's leader and not the menu's. `otherwise` when the gang has no command.
+void hof_fill_leader(HofRecord& nr, const core::World& w, std::size_t g,
+                     const core::CityGenParams::LeaderIdentity& otherwise);
 
 // ---- the identity / place / order / business query layer -----------------
 // Bound once per process to the live world (its order queues read through

@@ -487,11 +487,20 @@ GOC_TEST(w51_438_rollover_writes_no_autosave_begin_and_quit_do) {
     cwd.reset();   // the loader resolves the scenario relative to the install, not the temp dir
     EXPECT(goc::core::load_world_state(r.world, "Scene1", abs_file));
     cwd = std::make_unique<W61Cwd>(goctest::temp_fixture_dir("goc_w51_438_cwd2"));
-    // A listed file in the slot is unlinked first: the slot keeps ONE file.
+    // The slot keeps ONE file. (Re-pin, SAVE-01: the listed one goes after the write, not before it.)
+    fs::create_directories("saves");
+    const std::string older = "saves/Week 0" + file.substr(file.size() - 4);
+    { std::ofstream f(older); f << "x"; }
     EXPECT(tick.write_weekly_autosave(cam, 1.0f));
+    EXPECT(!fs::exists(older) && fs::exists(file));
     int n = 0;
     for (const auto& de : fs::directory_iterator("saves")) { (void)de; ++n; }
     EXPECT_EQ(n, 1);
+    // A write that fails leaves the week's file as it was.
+    fs::create_directories(file + ".tmp/x");
+    const auto size = fs::file_size(file);
+    EXPECT(!tick.write_weekly_autosave(cam, 1.0f));
+    EXPECT(fs::exists(file) && fs::file_size(file) == size);
     // A file where the directory should be: the write fails.
     fs::remove_all("saves");
     { std::ofstream blocker("saves"); blocker << "x"; }
