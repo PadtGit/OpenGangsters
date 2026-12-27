@@ -151,6 +151,9 @@ public:
     // 0x48FF60 L1264, World::repark_team_cars): the old target's +0x2C bits 7 / 6 / 5 cleared
     //The new cell held, the tail's fields re-set; +0x54 and the errand kept.
     void reseat_gang_car(EntityStore& entities, std::size_t i);
+    // vt+0x34 = 0x615B90 on a listed gang car (the gang weekly, World::weekly_gang_cars): its route
+    // freed, the car set down at its target, state 0, +0x54 bit 1 (a running turn) cleared.
+    void week_reset_gang_car(EntityStore& entities, std::size_t i, IRng& rng, const VehicleAuxTable* aux);
     // 0x618CD0 (vt+8, World::remove_car_from_world) on a listed car: its directional nibble
     // (0x614040) and its claim counters (0x614400) released, its target's +0x2C bits 6 / 7 / 5
     // cleared, off the mover's list (the vertex queue left first).

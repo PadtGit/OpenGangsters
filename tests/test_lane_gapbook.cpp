@@ -87,6 +87,43 @@ GOC_TEST(gapbook_feed_weekly_purge_0x482450_empties_the_four_lists) {
     EXPECT(next.id > feed.purge_mark());
 }
 
+// 0x481E20 case 7: the fourth text line of a sighting (0x481000) is the seen man's name. Every man has
+// a record of his own; a second sighting of the same man is dropped within 1000 px of the first and
+// takes its place from farther away. Ten records are kept.
+GOC_TEST(reports16_every_man_seen_keeps_a_message_0x481E20) {
+    const auto seen = [](const char* name, char ink, int c, int r) {
+        return gb_record(7, (std::string("I've just seen \n\x02") + ink + name + "\n\x02\x01 moving round here!").c_str(),
+                         c, r);
+    };
+    TelegramFeed feed;
+    const auto& list = feed.live()[1];
+    Telegram a = seen("\"Ace\" Gallo", 8, 10, 10), b = seen("\"Knuckles\" Moran", 8, 11, 10);
+    EXPECT(feed.insert(a));
+    EXPECT(feed.insert(b));                    // another man, one square on
+    EXPECT_EQ(list.size(), std::size_t{2});
+    Telegram near = seen("\"Ace\" Gallo", 8, 12, 10);
+    EXPECT(!feed.insert(near));                // the same man, 192 px on
+    Telegram far = seen("\"Ace\" Gallo", 8, 40, 10);
+    EXPECT(feed.insert(far));                  // the same man, 2880 px on: the old record goes
+    EXPECT_EQ(list.size(), std::size_t{2});
+    EXPECT(list[0].id == b.id && list[1].id == far.id);
+    EXPECT_EQ(far.serial, a.serial);
+    EXPECT(feed.retired() == std::vector<std::uint32_t>{a.id});
+    Telegram other = seen("\"Ace\" Gallo", static_cast<char>(188), 40, 10);
+    EXPECT(feed.insert(other));                // the same name in another gang's ink
+    for (int i = 0; i < 12; ++i) {
+        Telegram t = seen(("\"No. " + std::to_string(i) + "\" Rossi").c_str(), 8, 40, 10);
+        EXPECT(feed.insert(t));
+    }
+    EXPECT_EQ(list.size(), std::size_t{10});
+    // Without a gang the name stands in the third line and the fourth is empty: any two are alike.
+    TelegramFeed plain;
+    Telegram p = gb_record(7, "I've just seen one man moving round here!", 10, 10);
+    Telegram q = gb_record(7, "I've just seen another man moving round here!", 11, 10);
+    EXPECT(plain.insert(p));
+    EXPECT(!plain.insert(q));
+}
+
 // The player's inbox (city+0x24D0) through the session's telegram feed: the purge deletes the
 // reader's records, clears the unread bytes +0x88..+0x8B and turns Override (+0xA4 / +0x90, the
 // 0x482930 latch) off; a record composed before the purge (id <= the mark) never reaches the reader,

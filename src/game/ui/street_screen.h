@@ -263,6 +263,7 @@ public:
 
 private:
     bool input_lock_ = false;
+    bool plan_list_press_ = false;   // LEGEND-BOOK: the held press began on a City Plan list
     void draw_person_chips(FrameContext& fc);
     void draw_box(FrameContext& fc) const;
     // The person's map point (0x7380D0) in framebuffer px.

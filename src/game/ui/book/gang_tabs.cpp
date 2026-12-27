@@ -7,9 +7,7 @@
 
 #include "core/sim/world.h"
 #include "game/ui/hud_style.h"
-#include "game/ui/scaled_blit.h"
 #include "present/views/gang_art.h"
-#include "present/views/poi_icons.h"
 
 namespace goc::game::ui::book {
 
@@ -49,18 +47,33 @@ void gang_switch_draw(const BookContext& bx, const BookPaint& p, const B& at, fl
     const AppAssets& a = bx.app.assets;
     const WidgetRect r = switch_rect(a, p.ps, at);
     p.put_at(a.mg_cb, kPlate, r.x, r.y, false);
-    if (a.dots_bank) {
-        const int first = bx.st.second_gangs ? 0 : kGangs;
-        const int size = std::max(6, r.w * 2 / 5), gap = (r.w - 2 * size) / 3, top = (r.h - 2 * size) / 3;
-        for (int k = 0; k < kGangs && first + k < bx.app.world.gang_slots(); ++k) {
-            const auto dot = static_cast<std::size_t>(present::poi::dots_ring_row(first + k));
-            if (dot < a.dots_bank->size())
-                draw_sprite_scaled(p.out, (*a.dots_bank)[dot], r.x + gap + (k & 1) * (size + gap),
-                                   r.y + top + (k >> 1) * (size + top), size, size);
+    gang_switch_arrow(bx, p, r, mx, my);
+}
+
+void gang_switch_arrow(const BookContext& bx, const BookPaint& p, WidgetRect r, float mx, float my) {
+    const bool back = bx.st.second_gangs;
+    const bool hover = point_in_rect(mx, my, r.x, r.y, r.w, r.h);
+    if (hover) {
+        const int last = bx.app.world.gang_slots().n;
+        const std::string tip = back ? "Gangs 1 to 4" : last == 5 ? "Gang 5" : "Gangs 5 to " + std::to_string(last);
+        tip_post(bx.st, kGangSwitchId, r.x + r.w, r.y + r.h, tip, BookState::kTipCurl);
+    }
+    // A stamped arrow with a light bevel on the lower edge.
+    const int size = std::min(r.w, r.h) * 2 / 3;
+    const int left = r.x + (r.w - size) / 2, top = r.y + (r.h - size) / 2;
+    for (int y = 0; y < size; ++y) {
+        const int py = y * 18 / size;
+        for (int x = 0; x < size; ++x) {
+            const int u = (back ? size - 1 - x : x) * 18 / size;
+            const int depth = u < 9 ? 2 : 17 - u;
+            if (std::abs(py - 8) > depth && std::abs(py - 9) > depth) continue;
+            const int sx = left + x, sy = top + y;
+            if (sx < 0 || sy < 0 || sx >= p.out.w || sy >= p.out.h) continue;
+            const assets::Rgba ink = hover ? assets::Rgba{158, 33, 11, 255} : assets::Rgba{58, 31, 17, 255};
+            p.out.px[static_cast<std::size_t>(sy) * p.out.w + sx] =
+                py > 8 + depth ? assets::Rgba{255, 246, 213, 255} : ink;
         }
     }
-    if (point_in_rect(mx, my, r.x, r.y, r.w, r.h))
-        tip_post(bx.st, kGangSwitchId, r.x, r.y + r.h + 4, "The other gangs", BookState::kTipCurl);
 }
 
 WidgetRect picture_rect(const BookPaint& p, const std::optional<assets::SpriteBank>& bank, std::size_t fr, int x, int y) {

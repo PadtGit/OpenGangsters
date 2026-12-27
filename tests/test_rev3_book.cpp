@@ -519,6 +519,89 @@ GOC_TEST(rev3_g7_roster_selection_follows_the_person) {
     EXPECT_EQ(r.st.roster_sel, 0);
 }
 
+// The last movement may arrive with mouse-up, even if no held frame was drawn.
+GOC_TEST(extort_time_city_plan_drag_includes_release_block) {
+    BookRig r("extort_drag");
+    if (!r.load()) { std::printf(kSkip); return; }
+    const Team t = stage_team(r);
+    EXPECT(t.ok());
+    if (!t.ok() || !r.world.grid()) return;
+    r.world.set_planning_enabled(true);
+    r.world.enter_planning();
+    r.st.book_open = true;
+    const int kind = static_cast<int>(OrderKind::ExtortBusiness);
+    book::arm_job_card(r.st, kind);
+    const PageSpace ps = ui::page_space(640, 480);
+    r.st.map_zoom = ui::kBookMapPlanLevel;
+    const auto& gang = r.world.gangs()[r.human()];
+    const int bx = gang.hq_col / 5, by = gang.hq_row / 5;
+    // Centre the test rectangle clear of the verb strip on the left.
+    r.st.map_cx = ui::book_cell_world(5 * (bx - 2) + 2);
+    r.st.map_cy = ui::book_cell_world(5 * by + 2);
+    r.st.map_dirty = true;
+    auto fb = page_fb(640, 480);
+    r.screen->map.draw({fb, ps, r.assets}, -1.0f, -1.0f);
+    const auto wr = book::book_map_wrect(r.st, ps);
+    const auto pj = book::book_map_proj(r.st, ps, r.world.grid());
+    const auto x = [&](int i) { return static_cast<float>(wr.x) + pj.px_x(ui::book_cell_world(5 * (bx + i) + 2)); };
+    const auto y = [&](int i) { return static_cast<float>(wr.y) + pj.px_y(ui::book_cell_world(5 * (by + i) + 2)); };
+    const auto start = [&](int i, int j) {
+        WidgetList wl;
+        r.screen->map.layout(ps, wl, x(i), y(j));
+        const Widget* w = find_widget(wl, book::kMapClientId);
+        EXPECT(w && w->on_click);
+        if (w && w->on_click) w->on_click();
+        EXPECT(r.st.area_click_pending);
+    };
+    // Scene 1 west of HQ has six eligible blocks in a three-by-three rectangle.
+    start(-3, -1);
+    auto& map = r.screen->map;
+    map.band_step(ps, x(-3), y(-1), x(-1), y(1), false, true, false);
+    const auto& mask = r.st.strip_cover.sites.extort;
+    const auto area = ui::area_from_selection(kind, r.st.area_sel, 200, 160);
+    EXPECT_EQ(area.count(), 48);
+    for (int row = (by - 1) * 5; row < (by + 2) * 5; ++row)
+        for (int col = (bx - 3) * 5; col < bx * 5; ++col)
+            EXPECT(area.test(col, row) == mask.test(col, row));
+    // Reverse drag, with a held sample short of the final block, toggles it all off.
+    start(-1, 1);
+    map.band_step(ps, x(-1), y(1), x(-2), y(0), true, false, true);
+    map.band_step(ps, x(-1), y(1), x(-3), y(-1), false, true, false);
+    EXPECT(!r.st.target_staged && r.st.area_sel.empty());
+    // Both edges in one frame, followed by unrelated pointer motion.
+    goc::present::Camera cam;
+    goc::game::Selection sel;
+    goc::game::FrameContext fc{fb, cam, 1, sel};
+    ui::DragLatch latch;
+    goc::platform::InputFrame in;
+    in.clicked = in.left_released = true;
+    in.click_x = x(-3);
+    in.click_y = y(-1);
+    in.release_x = x(-1);
+    in.release_y = y(1);
+    in.mouse_x = x(-2);
+    in.mouse_y = y(0);
+    r.screen->input(fc, in, latch, r.drag);
+    EXPECT(!r.st.area_click_pending && !r.st.area_band);
+    EXPECT(ui::area_from_selection(kind, r.st.area_sel, 200, 160).bits == area.bits);
+    // The 48 selected cells are 13 businesses. The listed order holds one cell for each
+    // (0x49C890, World::reduce_booked_area); opening its card paints the whole shops again.
+    const auto g = goc::game::human_gang_slot(r.world);
+    const auto before = r.world.week_plan(g).entries.size();
+    EXPECT(press(r.screen->gang, ps, book::kTrayIssueId));
+    EXPECT_EQ(r.st.order_pending, -1);
+    const auto& entries = r.world.week_plan(g).entries;
+    EXPECT_EQ(entries.size(), before + 1);
+    if (entries.size() > before) {
+        goc::core::Order want;
+        want.kind = OrderKind::ExtortBusiness;
+        want.area = area;
+        r.world.reduce_booked_area(want);
+        EXPECT_EQ(want.area.count(), 13);
+        EXPECT(entries.back().order.area.bits == want.area.bits);
+    }
+}
+
 // An Extort drag must read the same mask the card updates on confirmation.
 // Otherwise a second drag over the same shops books and charges for them again.
 GOC_TEST(extort_time_band_excludes_already_booked_cells) {

@@ -74,7 +74,8 @@ public:
     // modes 1/2 (the street footprint flash, 2 s).
     void open(const core::CityGrid& grid, int world_x, int world_y, int fbw,
               int fbh, int S, bool flash);
-    void close() { active_ = false; fp_armed_ = false; fp_x0_ = -1; }
+    // The view's legend windows go with it; a new view opens them anew (0x707B80).
+    void close() { active_ = false; fp_armed_ = false; fp_x0_ = -1; legends.close_all(); }
     // The world point at the map's centre (Space -> the Street view).
     void centre_world(int fbw, int fbh, int S, int& wx, int& wy) const;
     // The sound listener's world point (0x754E30): the view centre

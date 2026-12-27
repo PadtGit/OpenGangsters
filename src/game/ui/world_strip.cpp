@@ -237,7 +237,15 @@ unsigned WorldStripWindow::toggle_layers(unsigned word, unsigned mask) {
     // bit's current state picks op 0x800000 (clear) or 1/49/65/129 (set;
     // 49/65/129 also open the 8/0x20/0x100 legend windows: game/ui/legend_windows).
     if (mask == 0) return word & ~0xFF8u;
-    return (word & mask) ? (word & ~mask) : (word | mask);
+    if (word & mask) return word & ~mask;
+    // LAYER-RADIO: the set op of 0x759DA0 (@) / 0x4F03E0 first posts a clear of the
+    // layer's rivals: Land Value 0x10 -> 1664, Security 0x80 -> 1552, Hostility 0x200 -> 1168, Hot
+    // Spots 0x400 -> 656 (one of the four at a time); Controlled 0x20 <-> Business Types 0x100.
+    unsigned rivals = 0;
+    if (constexpr unsigned kShades = 0x690u; mask & kShades) rivals |= kShades & ~mask;
+    if (mask & 0x20u) rivals |= 0x100u;
+    if (mask & 0x100u) rivals |= 0x20u;
+    return (word & ~rivals) | mask;
 }
 
 int WorldStripWindow::help_topic(StripStyle s, int id) {

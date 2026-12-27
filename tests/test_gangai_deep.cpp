@@ -1164,9 +1164,8 @@ GOC_TEST(gangai_morale_demand_ratchet_bands) {
     std::vector<std::size_t> settled_tg;
     for (std::size_t i = 0; i < ents.size(); ++i)
         if (ents[i].kind == goc::core::EntityKind::Person && ents[i].alive &&
-            ents[i].gang == static_cast<int>(tg) && ents[i].settled && i != cheap && i != fair &&
-            i != authored)
-            settled_tg.push_back(i);
+            ents[i].gang == static_cast<int>(tg) && ents[i].settled)
+            settled_tg.push_back(i);   // the subjects too: their own release costs the others as much
     roll_weeks(*w, 1);
     int toll = 0;
     for (const std::size_t i : settled_tg)

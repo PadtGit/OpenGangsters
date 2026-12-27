@@ -3347,9 +3347,9 @@ int World::advance(double real_dt_seconds, const FrameClock* fast) {
         // then D.A.s (over city+0x104), after the police / F.B.I. weeklies.
         run_officials_caseload_reset();
         // 0x615B90 closes the parts only inside its target branch, and the
-        // ambient vans / cars take it in the traffic walk (step 30, below). The gang vehicles'
-        // re-seat is 0x48E140  and the garage walk 0x6CFB30, neither on
-        // this base: until they land the gang vehicles keep the old blanket close here.
+        // ambient vans / cars take it in the traffic walk (step 30, below). A listed gang car took
+        // it in the gang weekly (weekly_gang_cars); this blanket close is left for the police cars
+        // and the gang cars on no list.
         if (aux_table_.ready())
             for (Entity& v : entities_.all_mutable())
                 if (aux_vehicle(v) && !(v.gang < 0 && (v.raw_tag == 12 || v.raw_tag == 13) &&
@@ -3950,16 +3950,13 @@ void World::commit_human_teams() {
     for (std::size_t g = 0; g < gangs_.size(); ++g) {
         if (!gangs_[g].human || !gangs_[g].active) continue;
         std::vector<CapturedOrder>& entries = week_plans_[g].entries;
-        // 0x494410 arms the human's crews every week,
-        // booked orders or none.
+        // 0x494410 arms the human's teams at every commit,
+        // booked orders or none (commit_team).
         if (entries.empty()) {
             // r19: 0x6D6860 commits every team of +0xFC, booked or not
             // (the orderless teams' men take the Return-to-Base, 0x496310 fL406).
             std::vector<CapturedOrder> none;
-            std::vector<CapturedOrder> none_view;
-            std::vector<std::uint32_t> none_aborted;
-            dispatch_team_orders(g, none, &none_view, &none_aborted);
-            arm_human_gang(g, none_view, none_aborted);
+            dispatch_team_orders(g, none);
             if (!none.empty()) muster_gang_orders(g, std::move(none));
             continue;
         }
@@ -4017,12 +4014,9 @@ void World::commit_human_teams() {
                                          return true;
                                      }),
                       planned.end());
-        // (lane DSP1) / 0x48FF60's rows; the arming 0x494410 reads the
-        // team's whole list (the row table), and a team that took the early return is not armed.
-        std::vector<CapturedOrder> arm_view;
-        std::vector<std::uint32_t> aborted_heads;
-        dispatch_team_orders(g, planned, &arm_view, &aborted_heads);
-        arm_human_gang(g, arm_view, aborted_heads);
+        // (lane DSP1) / 0x48FF60's rows, the arming 0x494410 and the
+        // hand-out, team by team.
+        dispatch_team_orders(g, planned);
         if (!planned.empty()) muster_gang_orders(g, std::move(planned));
     }
     // After the teams' commits (0x6D6860) the human weekly frees
@@ -15617,44 +15611,51 @@ void World::drain_corpse_requests() {
 // he was handed (0x48FF60 @0x491362 writes their +0xBC at the commit; the recode's
 // release_direct links them after this pass); the schedule rows are team_scheds_. The list
 // orders within a lieutenant are the crew lists' insertion order (gaps1to1 r14).
-void World::arm_dispatched_members(std::size_t g, const std::vector<CapturedOrder>& handed) {
-    if (armories_.size() < (g + 1) * kArmorySlots || g >= gangs_.size()) return;
-    const std::int32_t* arm = &armories_[g * kArmorySlots];
-    auto& all = entities_.all_mutable();
-    const std::size_t n = all.size();
-    const int gi = static_cast<int>(g);
-    const std::vector<char> posted = posted_managers(grid_ ? &*grid_ : nullptr, entities_, n);
-    const GangDef& gd = gangs_[g];
-    const auto listed = [&](std::size_t i) {
-        const Entity& e = all[i];
-        return e.kind == EntityKind::Person && e.alive && on_gang_lists(e, gi, all) &&
-               i + 1 != gd.accountant_index1 && i + 1 != gd.attorney_index1 && !posted[i];
-    };
+World::ArmWalk World::arm_walk(int gi, const std::vector<CapturedOrder>& handed,
+                               std::vector<char> off_lists) const {
+    const std::size_t n = entities_.all().size();
+    ArmWalk w;
+    w.off_lists = std::move(off_lists);
     // +0x88: the handed records (seats ride with their runner's record, crew 0).
-    std::vector<int> danger(n + 1, 0);
-    std::vector<std::vector<std::uint32_t>> seats_of(n + 1);
+    w.danger.assign(n + 1, 0);
+    w.seats_of.resize(n + 1);
     std::uint32_t runner1 = 0;
     for (const CapturedOrder& c : handed) {
         if (c.unit_index1 == 0 || c.unit_index1 > n) continue;
         if (is_squad_seat(c)) {
             if (runner1 != 0 && c.unit_index1 != runner1) {
-                auto& v = seats_of[runner1];
+                auto& v = w.seats_of[runner1];
                 if (std::find(v.begin(), v.end(), c.unit_index1) == v.end())
                     v.push_back(c.unit_index1);
             }
             continue;
         }
         runner1 = c.unit_index1;
-        danger[runner1] += arm_order_danger(gi, c.order);
+        w.danger[runner1] += arm_order_danger(gi, c.order);
+        // The runners of the handed records, in commit order (seats excluded).
+        if (std::find(w.leaders.begin(), w.leaders.end(), runner1) == w.leaders.end())
+            w.leaders.push_back(runner1);
     }
-    const auto firearms = [&](std::size_t i) { return static_cast<int>(all[i].firearms); };
-    struct Node { int score; std::uint32_t idx1; };
-    std::vector<Node> nodes;
-    const auto add = [&](int score, std::size_t i) {
-        nodes.push_back({score, static_cast<std::uint32_t>(i + 1)});
+    return w;
+}
+
+void World::arm_list_nodes(std::size_t g, std::size_t li, const ArmWalk& w,
+                           std::vector<ArmNode>& nodes) const {
+    const auto& all = entities_.all();
+    const std::size_t n = all.size();
+    const int gi = static_cast<int>(g);
+    const GangDef& gd = gangs_[g];
+    const auto listed = [&](std::size_t i) {
+        const Entity& e = all[i];
+        return e.kind == EntityKind::Person && e.alive && on_gang_lists(e, gi, all) &&
+               i + 1 != gd.accountant_index1 && i + 1 != gd.attorney_index1 && !w.off_lists[i];
+    };
+    const auto add = [&](int danger, std::size_t i) {
+        nodes.push_back({danger + static_cast<int>(all[i].firearms),
+                         static_cast<std::uint32_t>(i + 1)});
     };
     // +0x114 of `head`: his +0xBC men, his squad, the seats of his records.
-    const auto men_of = [&](std::size_t head, std::uint32_t lt1) {
+    const auto men_of = [&](std::size_t head) {
         std::vector<std::size_t> staff;
         const auto put = [&](std::size_t i) {
             if (i != head && listed(i) && std::find(staff.begin(), staff.end(), i) == staff.end())
@@ -15662,74 +15663,80 @@ void World::arm_dispatched_members(std::size_t g, const std::vector<CapturedOrde
         };
         // gaps1to1 r15: the +0xBC men in the head's +0x114 list order (crew_by_link: Entity::head_seq, the
         // insertion order; r14 took the lieutenant's +0x1A0 order here).
-        (void)lt1;
         for (const std::uint32_t m1 : crew_by_link(all, static_cast<std::uint32_t>(head) + 1))
             put(m1 - 1);
         for (const std::uint32_t s1 : all[head].squad)
             if (s1 != 0 && s1 <= n) put(s1 - 1);
-        for (const std::uint32_t s1 : seats_of[head + 1]) put(s1 - 1);
+        for (const std::uint32_t s1 : w.seats_of[head + 1]) put(s1 - 1);
         return staff;
     };
-    // The runners of the handed records, in commit order (seats excluded), and the row test.
-    std::vector<std::uint32_t> leaders;
-    for (const CapturedOrder& c : handed)
-        if (c.unit_index1 != 0 && c.unit_index1 <= n && !is_squad_seat(c) &&
-            std::find(leaders.begin(), leaders.end(), c.unit_index1) == leaders.end())
-            leaders.push_back(c.unit_index1);
+    const auto l1 = static_cast<std::uint32_t>(li + 1);
+    const int dl = w.danger[l1];
+    add(dl + 20, li);                                     // 0x494410 L118 / 0x6DBFE0 L233
+    for (const std::size_t m : men_of(li)) add(dl, m);    // +0x114, L346
+    std::vector<std::size_t> heads;                       // +0x1C0
+    for (std::size_t h = 0; h < n; ++h) {
+        const Entity& e = all[h];
+        if (h == li || e.kind != EntityKind::Person || !e.alive || e.gang != gi ||
+            w.off_lists[h] || e.raw_tag != 28 || e.type_index == 31 || e.crew_leader_index1 != l1)
+            continue;
+        heads.push_back(h);
+    }
+    if (const OrderedList* cl = crew_list_of(l1); cl)
+        order_by_list(*cl, heads, [](std::size_t i) { return static_cast<std::uint32_t>(i + 1); });
+    // The commit's whole-week leaders: 0x48FF60 @0x491264-@0x4912CB takes the leader off the
+    // team pool +0x1A0 (0x4A1740), re-makes him a class-28 head (new 0x160, 0x407383 ctor,
+    // 0x4061F4 copy, the old object's vt+8) and appends him to the team's +0x1C0 (0x408BA7),
+    // then hands him the record (@0x4912E6) and puts his crew on his +0x114 (@0x491362).
+    // The recode's commit keeps him a pool man (raw 29, crew link the team record) until
+    // release_direct; he is the +0x1C0 tail here, in commit order.
+    for (const std::uint32_t r1 : w.leaders) {
+        const std::size_t h = r1 - 1;
+        if (h == li || all[h].crew_leader_index1 != l1 || all[h].raw_tag == 28 || !listed(h))
+            continue;
+        heads.push_back(h);
+    }
+    for (const std::size_t h : heads) {
+        const int dh = w.danger[h + 1];
+        add(dh, h);
+        for (const std::size_t m : men_of(h)) add(dh, m);
+    }
+}
+
+void World::arm_row_nodes(int gi, const TeamSchedule& ts, const TeamRecord*& last,
+                          std::vector<ArmNode>& nodes) const {
+    const auto& all = entities_.all();
+    for (const TeamRow& row : ts.rows) {
+        if (row.man1 == ts.head1 || row.man1 == 0 || row.man1 > all.size()) continue;
+        int d = 0;
+        for (const std::int16_t ri : row.slot) {
+            if (ri <= 0 || static_cast<std::size_t>(ri) > ts.recs.size()) continue;
+            const TeamRecord* r = &ts.recs[static_cast<std::size_t>(ri - 1)];
+            if (r == last) continue;
+            last = r;
+            d += arm_order_danger(gi, r->c.order);
+        }
+        nodes.push_back({d + static_cast<int>(all[row.man1 - 1].firearms), row.man1});
+    }
+}
+
+void World::arm_dispatched_members(std::size_t g, const std::vector<CapturedOrder>& handed) {
+    if (armories_.size() < (g + 1) * kArmorySlots || g >= gangs_.size()) return;
+    const std::int32_t* arm = &armories_[g * kArmorySlots];
+    auto& all = entities_.all_mutable();
+    const int gi = static_cast<int>(g);
+    const ArmWalk walk = arm_walk(
+        gi, handed, posted_managers(grid_ ? &*grid_ : nullptr, entities_, all.size()));
+    std::vector<ArmNode> nodes;
     // 0x6DBFE0 scores issued heads on +0x1C0, then walks all the
     // schedule rows on +0x248. A row already handed to a head occurs
     // in both walks, including both nodes in the list sort.
     const TeamRecord* last = nullptr;   // v4: runs on across rows and lieutenants
     const auto lieutenant = [&](std::size_t li) {
-        const auto l1 = static_cast<std::uint32_t>(li + 1);
-        const int dl = danger[l1];
-        add(dl + firearms(li) + 20, li);                              // L233
-        for (const std::size_t m : men_of(li, l1)) add(dl + firearms(m), m);   // +0x114, L346
-        std::vector<std::size_t> heads;                               // +0x1C0
-        for (std::size_t h = 0; h < n; ++h) {
-            const Entity& e = all[h];
-            if (h == li || e.kind != EntityKind::Person || !e.alive || e.gang != gi ||
-                posted[h] || e.raw_tag != 28 || e.type_index == 31 || e.crew_leader_index1 != l1)
-                continue;
-            heads.push_back(h);
-        }
-        if (const OrderedList* cl = crew_list_of(l1); cl)
-            order_by_list(*cl, heads, [](std::size_t i) { return static_cast<std::uint32_t>(i + 1); });
-        for (const std::size_t h : heads) {
-            const int dh = danger[h + 1];
-            add(dh + firearms(h), h);
-            for (const std::size_t m : men_of(h, l1)) add(dh + firearms(m), m);
-        }
-        // The commit's whole-week leaders: 0x48FF60 @0x491264-@0x4912CB takes the leader off the
-        // team pool +0x1A0 (0x4A1740), re-makes him a class-28 head (new 0x160, 0x407383 ctor,
-        // 0x4061F4 copy, the old object's vt+8) and appends him to the team's +0x1C0 (0x408BA7),
-        // then hands him the record (@0x4912E6) and puts his crew on his +0x114 (@0x491362).
-        // The recode's commit keeps him a pool man (raw 29, crew link the team record) until
-        // release_direct; he is the +0x1C0 tail here, in commit order.
-        for (const std::uint32_t r1 : leaders) {
-            const std::size_t h = r1 - 1;
-            if (h == li || all[h].crew_leader_index1 != l1 || all[h].raw_tag == 28 ||
-                !listed(h))
-                continue;
-            const int dh = danger[r1];
-            add(dh + firearms(h), h);
-            for (const std::size_t m : men_of(h, l1)) add(dh + firearms(m), m);
-        }
-        for (const TeamSchedule& ts : team_scheds_) {                 // +0x248
-            if (ts.gang != gi || ts.head1 != l1) continue;
-            for (const TeamRow& row : ts.rows) {
-                if (row.man1 == l1 || row.man1 == 0 || row.man1 > n) continue;
-                int d = 0;
-                for (const std::int16_t ri : row.slot) {
-                    if (ri <= 0 || static_cast<std::size_t>(ri) > ts.recs.size()) continue;
-                    const TeamRecord* r = &ts.recs[static_cast<std::size_t>(ri - 1)];
-                    if (r == last) continue;
-                    last = r;
-                    d += arm_order_danger(gi, r->c.order);
-                }
-                add(d + firearms(row.man1 - 1), row.man1 - 1);
-            }
-        }
+        arm_list_nodes(g, li, walk, nodes);
+        for (const TeamSchedule& ts : team_scheds_)               // +0x248
+            if (ts.gang == gi && ts.head1 == static_cast<std::uint32_t>(li + 1))
+                arm_row_nodes(gi, ts, last, nodes);
     };
     std::vector<std::size_t> fc, second;
     gang_lieutenant_lists(gi, fc, second);
@@ -15739,7 +15746,7 @@ void World::arm_dispatched_members(std::size_t g, const std::vector<CapturedOrde
     for (const std::size_t li : fc) lieutenant(li);
     for (const std::size_t li : second) lieutenant(li);
     // ascending by score (0x6DD1E0 with ecx = the pivot).
-    retail_list_sort(nodes, [this](const Node& p, const Node& e) {
+    retail_list_sort(nodes, [this](const ArmNode& p, const ArmNode& e) {
         const int cmp = e.score < p.score ? 1 : (e.score > p.score ? -1 : 0);
         return fix_original_bugs_ ? -cmp : cmp;
     }, rng_.get());
@@ -15755,7 +15762,7 @@ void World::arm_dispatched_members(std::size_t g, const std::vector<CapturedOrde
     probe.nodes = nodes.size();
     for (std::size_t k = 0; k < 4; ++k) probe.long_guns += std::max<std::int32_t>(0, guns[k].left);
     probe.pistols = std::max<std::int32_t>(0, guns[4].left);
-    for (const Node& nd : nodes) {
+    for (const ArmNode& nd : nodes) {
         std::uint8_t code = 9;           // every count spent: still a pistol (0x6DCFB2)
         for (Gun& gun : guns)
             if (gun.left > 0) { --gun.left; code = gun.code; break; }
@@ -15936,21 +15943,20 @@ int World::arm_order_danger(int gi, const Order& o) const {
     }
 }
 
-// 0x494410 Gang_RankMembersByWorkload (049/00494410.txt;
-// the only caller is the weekly rebuild 0x48FF60 of every crew head on the
-// gang's +0xFC list, from GangAI_WeeklyMaintenance 0x6D6860).
+// 0x494410 Gang_RankMembersByWorkload (049/00494410.txt; thunk 0x403373).
+// The only caller is a team's weekly commit 0x48FF60 (@0x491581, fL1241), after its picks and
+// before its car deal 0x403D32 and its hand-out 0x404877; the early return loc_4909F7 skips it.
 //  * Gate (disasm 0x49447F-0x494495): only a gang whose 0x46C4B0 AI byte is
-//    0 — the human's men are armed here, the AI's by 0x6DBFE0.
-//  * Workload of a person's booked orders (+0x88 list; the 0x494410 switch):
-//    kind 1 +5, 0x0E +20, 0x15 +10, 0x17 +30, 0x1A +20 (+10 when flags & 4),
-//    any other +1; then per order the 0x567660 territory class of its
-//    target block: 3 (nobody's) +2, 1 (own gang's) +1, 2 (a rival's) +5.
-//  * Ranking (0x4A3180 appends 8-byte {weight, person} nodes): the head at
-//    W(head) + 20 + Firearms (+0xB3); each man of his +0x114 list at
-//    W(head) + his Firearms (the head's workload, not his own);
-//    each +0x1C0 sub-head at W(sub) + Firearms, then his men at W(sub) +
-//    theirs; each +0x240 planning-book slot person other than the
-//    head at W(his slot orders) + Firearms (disasm 0x494864-0x49493C).
+//    0 - the human's men are armed here, the AI's by 0x6DBFE0.
+//  * Danger of a person's orders (+0x88 list; the 0x494410 switch): arm_order_danger.
+//  * Nodes (0x40533F appends {weight, person}): the team record at D(his) + 20 + Firearms
+//    (+0xB3); each man of his +0x114 at D(his) + the man's Firearms; each +0x1C0 head at D(the
+//    head's) + Firearms, then that head's +0x114 at D(the head's) + theirs; each row +0x248
+//    (count +0x240) whose man is not the team record at D(the row's slot records) + Firearms
+//    (disasm 0x494814-0x49493C). ARM-ONCE: the commit takes every man it picks off the pool
+//    +0x1A0 (0x40600A = 0x4A1740) before it gives him a seat, a head's place or a row, and
+//    0x494410 never walks +0x1A0, so each man of the team is on one node. A row's man goes
+//    back on the pool with +0xBC := 0 (fL1212-L1213): he is on nobody's +0x114.
 //  * Sort: the list quicksort 0x4A3EC0 (pivot rand(0x272) % n, comparator
 //    0x4959D0 = descending weight; heavier nodes tail-appended, equal ones
 //    PREPENDED, lighter tail-appended; greater ++ equal ++ lesser).
@@ -15959,83 +15965,36 @@ int World::arm_order_danger(int gi, const Order& o) const {
 //    the order 10, 3, 1, 2, 9 (decrementing only the local); once all are
 //    spent, SetWeapon(0) (0x494BB8 `push esi`, esi = 0). The head's dwords
 //    are inventory levels and never move here.
-// Recode reductions: the +0x88 order list and the planning-book slots are
-// both read from the commit's booked CapturedOrders (one book per person);
-// the 0x567660 area kinds (7/0x0C/0x0E/0x0F/0x12, the 0x408C60 bitmap test)
-// classify by the order's destination block; it runs at the begin-week plan
-// commit (the booked orders' week).
-void World::arm_human_gang(std::size_t g, const std::vector<CapturedOrder>& planned,
-                           const std::vector<std::uint32_t>& skip_heads) {
+// `handed` = the records this commit has handed so far (the preferred men's and the whole-week
+// leaders', with their Return-to-Base): the +0x88 lists at @0x491581, each followed by its seats.
+void World::arm_human_team(std::size_t g, const TeamSchedule& ts,
+                           const std::vector<CapturedOrder>& handed) {
     auto& all = entities_.all_mutable();
+    if (g >= gangs_.size() || !gangs_[g].human || ts.head1 == 0 || ts.head1 > all.size()) return;
     const int gi = static_cast<int>(g);
-    auto order_weight = [&](const Order& o) { return arm_order_danger(gi, o); };
-    auto workload = [&](std::uint32_t idx1) {
-        int w = 0;
-        for (const CapturedOrder& c : planned)
-            if (c.unit_index1 == idx1) w += order_weight(c.order);
-        return w;
-    };
-    auto is_head = [](const Entity& p) { return p.raw_tag == 28 || p.raw_tag == 31; };
-    auto live_member = [&](const Entity& p) {
-        return p.kind == EntityKind::Person && p.alive && p.gang == gi;
-    };
-    struct Node { int weight; std::uint32_t idx1; };
-    for (std::size_t h = 0; h < all.size(); ++h) {
-        Entity& head = all[h];
-        if (!live_member(head) || !is_head(head)) continue;
-        const std::uint32_t h1 = static_cast<std::uint32_t>(h + 1);
-        if (top_crew_head(h1) != h1) continue;   // a sub-head: ranked by his head
-        if (std::find(skip_heads.begin(), skip_heads.end(), h1) != skip_heads.end())
-            continue;   // The early return skips 0x494410 (fL1241)
-        std::vector<Node> nodes;
-        const int wh = workload(h1);
-        nodes.push_back({wh + head.firearms + 20, h1});
-        std::vector<std::uint32_t> subs;
-        for (std::size_t m = 0; m < all.size(); ++m) {
-            const Entity& p = all[m];
-            if (m == h || !live_member(p) || p.crew_leader_index1 != h1) continue;
-            if (is_head(p)) { subs.push_back(static_cast<std::uint32_t>(m + 1)); continue; }
-            nodes.push_back({wh + p.firearms, static_cast<std::uint32_t>(m + 1)});
-        }
-        for (const std::uint32_t s1 : subs) {
-            const int ws = workload(s1);
-            nodes.push_back({ws + all[s1 - 1].firearms, s1});
-            for (std::size_t m = 0; m < all.size(); ++m) {
-                const Entity& p = all[m];
-                if (!live_member(p) || p.crew_leader_index1 != s1 || m + 1 == s1) continue;
-                nodes.push_back({ws + p.firearms, static_cast<std::uint32_t>(m + 1)});
-            }
-        }
-        // The +0x240 planning-book slots: every booked person of this crew
-        // tree other than the head, at his own orders' workload.
-        std::vector<std::uint32_t> booked;
-        for (const CapturedOrder& c : planned) {
-            if (c.unit_index1 == 0 || c.unit_index1 == h1 || c.unit_index1 > all.size())
-                continue;
-            if (top_crew_head(c.unit_index1) != h1) continue;
-            if (std::find(booked.begin(), booked.end(), c.unit_index1) != booked.end())
-                continue;
-            booked.push_back(c.unit_index1);
-            nodes.push_back({workload(c.unit_index1) + all[c.unit_index1 - 1].firearms,
-                             c.unit_index1});
-        }
-        // Site 1: 0x494410's inline top (@0x494980-@0x494AF2) with 0x4959D0 (r = 1 when
-        // e.w > p.w: descending) and the 0x4A3EC0 arm: every class is built by prepending, the
-        // pivot stays in the top level and is placed by the arm below (retail_list_sort).
-        retail_list_sort(nodes, [](const Node& p, const Node& e) {
-            return e.weight > p.weight ? 1 : (e.weight < p.weight ? -1 : 0);
-        }, rng_.get());
-        struct Gun { std::uint8_t code; std::int32_t left; };
-        const auto& a = head.lt_armory;
-        std::array<Gun, 5> guns{{{10, a[0]}, {3, a[4]}, {1, a[3]}, {2, a[2]}, {9, a[1]}}};
-        for (const Node& n : nodes) {
-            std::uint8_t code = 0;   // stock spent: SetWeapon(0)
-            for (Gun& gun : guns)
-                if (gun.left > 0) { --gun.left; code = gun.code; break; }
-            // The setter's pose with the code (weapon_pose.h).
-            if (rng_) hood_set_weapon(all[n.idx1 - 1], code, *rng_);   // Hood_SetWeapon 0x6F9970
-            else all[n.idx1 - 1].weapon = code;
-        }
+    std::vector<char> off = posted_managers(grid_ ? &*grid_ : nullptr, entities_, all.size());
+    for (const TeamRow& row : ts.rows)
+        if (row.man1 != 0 && row.man1 != ts.head1 && row.man1 <= off.size()) off[row.man1 - 1] = 1;
+    std::vector<ArmNode> nodes;
+    arm_list_nodes(g, ts.head1 - 1, arm_walk(gi, handed, std::move(off)), nodes);
+    const TeamRecord* last = nullptr;   // v26: runs on across the rows
+    arm_row_nodes(gi, ts, last, nodes);
+    // Site 1: 0x494410's inline top (@0x494980-@0x494AF2) with 0x4959D0 (r = 1 when
+    // e.w > p.w: descending) and the 0x4A3EC0 arm: every class is built by prepending, the
+    // pivot stays in the top level and is placed by the arm below (retail_list_sort).
+    retail_list_sort(nodes, [](const ArmNode& p, const ArmNode& e) {
+        return e.score > p.score ? 1 : (e.score < p.score ? -1 : 0);
+    }, rng_.get());
+    struct Gun { std::uint8_t code; std::int32_t left; };
+    const auto& a = all[ts.head1 - 1].lt_armory;
+    std::array<Gun, 5> guns{{{10, a[0]}, {3, a[4]}, {1, a[3]}, {2, a[2]}, {9, a[1]}}};
+    for (const ArmNode& n : nodes) {
+        std::uint8_t code = 0;   // stock spent: SetWeapon(0)
+        for (Gun& gun : guns)
+            if (gun.left > 0) { --gun.left; code = gun.code; break; }
+        // The setter's pose with the code (weapon_pose.h).
+        if (rng_) hood_set_weapon(all[n.idx1 - 1], code, *rng_);   // Hood_SetWeapon 0x6F9970
+        else all[n.idx1 - 1].weapon = code;
     }
 }
 
@@ -23163,6 +23122,7 @@ void World::run_weekly_crew_morale() {
                 !weekly_hq_check(g))
                 continue;
         }
+        weekly_gang_cars(g, 0);   // 0x6CFB30: the garage, ahead of every member
         // 0x48E140's prolog zeroes +0x13C (@0x48E276, L269) before every gate, so the
         // Audit panel's SHORTFALL holds this rollover's box cut all week (staged below); the
         // man need not be alive, held or unposted (a dead, not yet delisted lieutenant is a tab).
@@ -23300,6 +23260,7 @@ void World::run_weekly_crew_morale() {
                 !e.parked && !lt_walked[i]) {
                 lt_walked[i] = 1;
                 const std::vector<std::size_t> freed = lieutenant_held_walks(i);
+                weekly_gang_cars(g, static_cast<std::uint32_t>(i) + 1);   // 0x48E140
                 if (!freed.empty()) {
                     walk.insert(walk.begin() + static_cast<std::ptrdiff_t>(wi), freed.begin(),
                                 freed.end());
@@ -23687,6 +23648,16 @@ void World::run_weekly_crew_morale() {
         // (World::run_street_looks), not here. A held lieutenant the demote arm above re-made as a
         // hood (vt+0xA0 = 0x6F9A20, a nullsub) is never freed. A registered prisoner is freed too
         // and his 0x5C record stays (original_bugs).
+        // Every arm of 0x48E140 reaches its car walk (LABEL_145 @L733): the cars of a posted, held
+        // or dead lieutenant too, whom the walk above passed over.
+        for (std::size_t v = 0; v < all.size(); ++v) {
+            const std::uint32_t h1 = all[v].car_holder1;
+            if (!is_gang_vehicle(all[v]) || all[v].gang != static_cast<int>(g) || h1 == 0 ||
+                h1 > lt_walked.size() || lt_walked[h1 - 1])
+                continue;
+            lt_walked[h1 - 1] = 1;
+            weekly_gang_cars(g, h1);
+        }
         // The dead arm of the same weekly and the gang's purge.
         release_dead_heads(g);
         purge_dead_members_6DF710(g);
@@ -27518,6 +27489,7 @@ std::vector<World::AiTeamWeek> World::ai_bind_week(std::size_t g,
         for (std::size_t j = 0; j < list.size(); ++j) {
             const std::size_t idx = list[j];
             Order& o = planned[idx].order;
+            reduce_booked_area(o);   // 0x48F860 (L784) lists the reduced copy
             team.car = cars > 0;
             team.orders.clear();
             for (const std::size_t k : kept) team.orders.push_back(&planned[k].order);
@@ -27815,6 +27787,7 @@ void World::ai_recruit_wave(std::size_t g, std::size_t pool_count,
         for (std::size_t j = 0; j < wave.size();) {
             team.orders.clear();
             for (CapturedOrder& k : kept) team.orders.push_back(&k.order);
+            reduce_booked_area(wave[j].order);   // 0x48F860 (L568)
             team.orders.push_back(&wave[j].order);
             if (group_time_check(team, env) >= 0) {
                 kept.push_back(wave[j]);
@@ -27926,7 +27899,7 @@ void World::commit_ai_team(std::size_t g, AiTeamWeek& team) {
         idx.push_back(n);
     }
     bool aborted = false;
-    if (!commit_team(g, lead1, list, idx, team.orders, nullptr, &aborted) || !aborted) return;
+    if (!commit_team(g, lead1, list, idx, team.orders, &aborted) || !aborted) return;
     // loc_4909F7 releases the team but leaves its already issued squads.
     std::uint32_t owner = 0;
     std::erase_if(team.orders, [&](const CapturedOrder& c) {

@@ -16,7 +16,6 @@
 namespace goc::game::ui {
 
 namespace {
-constexpr int kLegendX = 400, kLegendY = 70;   // 0x754960: all three
 constexpr int kStyle8H = 23;                    // the strip band (0x407A72)
 constexpr int kStyle8Fr = 72;                   // All / Owned / Protected
 
@@ -293,7 +292,7 @@ void LegendWindows::rebuild(KindWin& w, const core::World& world, int screen_h, 
         aw = (*assets_.arrows_bank)[0].w;
         ah = (*assets_.arrows_bank)[1].h;
     }
-    w.list.x = kLegendX;
+    w.list.x = x0_;
     w.list.y = w.y0 + KindWin::kBoxH;
     w.set_rows(rec, nm, counts, keep.empty() ? nullptr : &keep, row_height(), aw, ah, screen_h,
                [this](const std::string& t) { return measure(t); });
@@ -319,6 +318,7 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
                          int S) {
     const int sh = screen_h / std::max(1, S);
     screen_h_ = sh;
+    scale_ = std::max(1, S);
     local_gang_ = local_gang;
     if (const data::EconomicsTable* econ = playing_economics(world, assets_); all_kinds_.empty() && econ) {
         build_kind_list(*econ, all_names_, all_kinds_);
@@ -337,8 +337,8 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
             }
         if (lts_.rows.empty()) lts_.rows.push_back("None");
         const SprFont* f = assets_.ui_font ? &*assets_.ui_font : nullptr;
-        lts_.x = kLegendX;
-        lts_.y = kLegendY;
+        lts_.x = x0_;
+        lts_.y = y0_;
         lts_.row_h = f ? f->line_height() : 9;
         lts_.sel = 0;
         int wide = 70;   // 0x7006F0: max(listW, 70) + 8
@@ -354,7 +354,7 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
     if (want_control && !control_open_) {
         // 0x754960 mask 0x20: 0x407766(local gang) = 0x543580, the style-8 window.
         open_kind_win(control_, local_gang >= 0 && local_gang <= 3 ? local_gang : 0xFF,
-                      kLegendY + kStyle8H, world, local_gang, sh);
+                      y0_ + kStyle8H, world, local_gang, sh);
         control_open_ = true;
     } else if (!want_control) {
         control_open_ = false;
@@ -363,7 +363,7 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
     const bool want_types = (layers & 0x100u) != 0;
     if (want_types && !types_open_) {
         // mask 0x100: 0x407766(255), the Business Types window (gang 0xFF).
-        open_kind_win(types_, 0xFF, kLegendY, world, local_gang, sh);
+        open_kind_win(types_, 0xFF, y0_, world, local_gang, sh);
         types_open_ = true;
     } else if (!want_types) {
         types_open_ = false;
@@ -382,6 +382,38 @@ void LegendWindows::sync(unsigned layers, const core::World& world,
         legend_strip_run(control_.strip, run, prot,
                          [&](bool retain) { rebuild(control_, world, sh, retain); }, world.fix_original_bugs());
     }
+}
+
+void LegendWindows::set_origin(int x, int y) {
+    const int dx = x - x0_, dy = y - y0_;
+    if (dx == 0 && dy == 0) return;
+    x0_ = x;
+    y0_ = y;
+    lts_.x += dx;
+    lts_.y += dy;
+    for (KindWin* w : {&control_, &types_}) {
+        w->list.x += dx;
+        w->list.y += dy;
+        w->y0 += dy;
+    }
+}
+
+bool LegendWindows::over(float x, float y) const {
+    const int px = static_cast<int>(x) / scale_, py = static_cast<int>(y) / scale_;
+    const auto in = [&](int x0, int y0, int w, int h) {
+        return px >= x0 && px < x0 + w && py >= y0 && py < y0 + h;
+    };
+    if (x < 0 || y < 0) return false;
+    if (lt_open_ && in(lts_.x, lts_.y, lts_.w, lts_.height())) return true;
+    for (const KindWin* w : {&control_, &types_}) {
+        if (w == &control_ ? !control_open_ : !types_open_) continue;
+        const int top = w == &control_ ? y0_ : w->y0;
+        // The client draw_kind_win fills (0x543440), the strip above it included.
+        if (in(x0_, top, w->list.w + 2 * w->list.pad + 3,
+               w->y0 - top + KindWin::kBoxH + w->list.total_h() + 2 * w->list.pad + 3))
+            return true;
+    }
+    return false;
 }
 
 void LegendWindows::close_all() {
@@ -420,7 +452,7 @@ void LegendWindows::type(const std::string& text, bool backspace,
 KindWin* LegendWindows::win_with_box_at(int px, int py) {
     for (KindWin* w : {&control_, &types_}) {
         if (w == &control_ ? !control_open_ : !types_open_) continue;
-        if (px >= kLegendX && px < kLegendX + w->list.w + 2 * w->list.pad && py >= w->y0 &&
+        if (px >= x0_ && px < x0_ + w->list.w + 2 * w->list.pad && py >= w->y0 &&
             py < w->y0 + KindWin::kBoxH)
             return w;
     }
@@ -433,12 +465,12 @@ bool LegendWindows::click(float x, float y, int S) {
     bool taken = false;
     if (control_open_) {
         const auto& ic = assets_.winicons_bank;
-        int fx = kLegendX;
+        int fx = x0_;
         for (int i = 0; i < 3 && ic && !taken; ++i) {
             const std::size_t fr = static_cast<std::size_t>(kStyle8Fr + i);
             if (fr >= ic->size()) break;
             const int w = (*ic)[fr].w;
-            if (py >= kLegendY && py < kLegendY + kStyle8H && px >= fx && px < fx + w) {
+            if (py >= y0_ && py < y0_ + kStyle8H && px >= fx && px < fx + w) {
                 // 0x544570 / 0x544700: the face's state decides (a disabled one is code 11).
                 if (legend_strip_press(control_.strip, i)) control_.rebuild_req = true;
                 taken = true;
@@ -455,7 +487,7 @@ bool LegendWindows::click(float x, float y, int S) {
             b->focus = true;
             std::string padded = b->box;
             if (padded.size() < KindWin::kBoxCap) padded.append(KindWin::kBoxCap - padded.size(), ' ');
-            const int rel = px - kLegendX - 2;
+            const int rel = px - x0_ - 2;
             std::size_t k = 0;
             while (k < KindWin::kBoxCap && measure(padded.substr(0, k)) < rel) ++k;
             b->caret = k == KindWin::kBoxCap ? std::min(b->box.size(), KindWin::kBoxCap)
@@ -585,16 +617,16 @@ void LegendWindows::draw_kind_win(present::Framebuffer& fb, const KindWin& w, in
     // height follow 0x543580 (the widest child + 3, the open drop-down + 23).
     const int cw = w.list.w + 2 * w.list.pad + 3;
     const int ch = KindWin::kBoxH + w.list.total_h() + 2 * w.list.pad + 3;
-    fill_rect(fb, kLegendX * s, w.y0 * s, cw * s, ch * s, pal(240));
+    fill_rect(fb, x0_ * s, w.y0 * s, cw * s, ch * s, pal(240));
     // The edit box (type 5, 26 characters): a look-only frame (no retail frame to place or colour it).
     const int bw = cw - 3;
-    fill_rect(fb, kLegendX * s, w.y0 * s, bw * s, KindWin::kBoxH * s, pal(168));
-    fill_rect(fb, (kLegendX + 1) * s, (w.y0 + 1) * s, (bw - 2) * s, (KindWin::kBoxH - 2) * s, pal(255));
+    fill_rect(fb, x0_ * s, w.y0 * s, bw * s, KindWin::kBoxH * s, pal(168));
+    fill_rect(fb, (x0_ + 1) * s, (w.y0 + 1) * s, (bw - 2) * s, (KindWin::kBoxH - 2) * s, pal(255));
     if (f) {
         const int ty = w.y0 + (KindWin::kBoxH - f->line_height()) / 2;
-        f->draw(fb, (kLegendX + 2) * s, ty * s, w.box, pal(136), static_cast<float>(s));
+        f->draw(fb, (x0_ + 2) * s, ty * s, w.box, pal(136), static_cast<float>(s));
         if (w.focus) {
-            const int cx = kLegendX + 2 + f->text_width(w.box.substr(0, w.caret), 1.0f);
+            const int cx = x0_ + 2 + f->text_width(w.box.substr(0, w.caret), 1.0f);
             fill_rect(fb, cx * s, (w.y0 + 2) * s, s, (KindWin::kBoxH - 4) * s, pal(136));
         }
     }
@@ -609,12 +641,12 @@ void LegendWindows::draw(present::Framebuffer& fb, int S) const {
         draw_kind_win(fb, control_, S);
         const auto& ic = assets_.winicons_bank;
         const LegendStrip& st = control_.strip;
-        int fx = kLegendX;
+        int fx = x0_;
         for (int i = 0; i < 3 && ic; ++i) {
             const std::size_t fr = static_cast<std::size_t>(kStyle8Fr + i);
             if (fr >= ic->size()) break;
             const auto& a = (*ic)[fr];
-            draw_sprite_scaled(fb, a, fx * s, kLegendY * s, a.w * s, a.h * s);
+            draw_sprite_scaled(fb, a, fx * s, y0_ * s, a.w * s, a.h * s);
             // 0x543440: the lit slot's face 100 / 101 / 102 (value - 1), a disabled Owned / Protected
             // 104 / 105.
             const std::uint8_t state = i == 0 ? st.all : i == 1 ? st.owned : st.prot;
@@ -623,7 +655,7 @@ void LegendWindows::draw(present::Framebuffer& fb, int S) const {
                                                            : 0;
             if (face != 0 && face < ic->size()) {
                 const auto& b = (*ic)[face];
-                draw_sprite_scaled(fb, b, fx * s, kLegendY * s, b.w * s, b.h * s);
+                draw_sprite_scaled(fb, b, fx * s, y0_ * s, b.w * s, b.h * s);
             }
             fx += a.w;
         }

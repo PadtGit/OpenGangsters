@@ -302,6 +302,10 @@ struct SoundListener {
     // (+0x16E8) it calls neither (Hold).
     bool paused = false;
     bool hold = false;
+    // The same latch while the book is up: it is set from "Week N has ended" (a new session's build
+    // 0x72BA90, too) through the paper and the planning book to "Begin the Working Week", so the
+    // street stays as silent as the stop-all of 0x65FA00 / 0x72BA90 left it.
+    bool planning = false;
     // (lane uirest): the Rooftop 0x754E30 / City Plan 0x4EC770 frame feeds the
     // listener to 0x6A6D60 (thunk 0x408AAD) in place of the street's 0x6A5E40; x / y are then the
     // map window's listener point (0x754E30 0x4EC770) as a view focus.
@@ -389,6 +393,7 @@ public:
         book_voices_.clear();
         prev_loops_.clear();
         primed_ = false;
+        planning_ = false;
         clock_s_ = 0.0;
         cell_sites_.clear();
         cell_grid_ = nullptr;
@@ -529,6 +534,7 @@ private:
     double second_roll_s_ = 0.0;
     std::vector<LoopWant> prev_loops_;   // GOC_SND_DEBUG membership diffing
     bool primed_ = false;
+    bool planning_ = false;      // the last update was one under SoundListener::planning
     bool speech_ok_ = true;
     bool leader_female_ = false;            // DEFAULT_GENDER
     std::uint32_t human_boss_index1_ = 0;   // refreshed per update

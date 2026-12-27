@@ -263,8 +263,14 @@ bool Window::pump(InputFrame& in) {
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
             in.clicked = true;
+            in.left_released = false;
             in.click_x = e.button.x;
             in.click_y = e.button.y;
+        }
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
+            in.left_released = true;
+            in.release_x = e.button.x;
+            in.release_y = e.button.y;
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_RIGHT) {
             in.right_clicked = true;   // the views' drag (0x736740) + the MEN spinner (0x5B1600)
@@ -447,6 +453,8 @@ bool Window::pump(InputFrame& in) {
         in.mouse_y = (in.mouse_y - fy) / fs;
         in.click_x = (in.click_x - fx) / fs;
         in.click_y = (in.click_y - fy) / fs;
+        in.release_x = (in.release_x - fx) / fs;
+        in.release_y = (in.release_y - fy) / fs;
         in.pan_x /= fs;
         in.pan_y /= fs;
         in.key_pan_x /= fs;

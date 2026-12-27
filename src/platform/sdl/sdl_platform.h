@@ -137,6 +137,8 @@ struct InputFrame {
     float pan_y = 0.0f;
     float zoom_mul = 1.0f;  // multiplicative zoom this frame (1 = none)
     bool clicked = false;   // a left-click (press) happened this frame
+    bool left_released = false;
+    float release_x = 0.0f, release_y = 0.0f;  // before any later motion in this frame
     float click_x = 0.0f;   // screen px of the click
     float click_y = 0.0f;
     // Right-button PRESS this frame (armed-order/rotate disarm).

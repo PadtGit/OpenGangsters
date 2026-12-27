@@ -801,6 +801,16 @@ void TrafficSystem::reseat_gang_car(EntityStore& entities, std::size_t i) {
         }
 }
 
+void TrafficSystem::week_reset_gang_car(EntityStore& entities, std::size_t i, IRng& rng,
+                                        const VehicleAuxTable* aux) {
+    if (!rmw_ || !grid_) return;
+    for (std::size_t k = 0; k < cars_.size(); ++k)
+        if (cars_[k].entity_index == i && cars_[k].listed()) {
+            rmw_->reseat_615B90(*this, entities, rng, k, aux);
+            return;
+        }
+}
+
 void TrafficSystem::drop_car(EntityStore& entities, std::size_t i) {
     for (std::size_t k = 0; k < cars_.size(); ++k)
         if (cars_[k].entity_index == i) {

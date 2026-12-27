@@ -267,9 +267,8 @@ GOC_TEST(teamsched19_commit_aborts_on_a_bomb_past_the_allowance) {
         planned[0].order.crew = 1;
         planned[0].order.dest_col = 60;
         planned[0].order.dest_row = 52;
-        std::vector<CapturedOrder> view;
         std::vector<std::uint32_t> aborted;
-        w.dispatch_team_orders(0, planned, &view, &aborted);
+        w.dispatch_team_orders(0, planned, &aborted);
         const bool was_aborted = std::find(aborted.begin(), aborted.end(), team1) != aborted.end();
         EXPECT_EQ(was_aborted ? 1 : 0, held == 0 ? 1 : 0);
     }
@@ -300,9 +299,7 @@ GOC_TEST(teamsched19_orderless_human_team_sends_its_men_home) {
         mall[m1 - 1].fine_row = static_cast<std::uint16_t>(hq.hq_row + 12);
     }
     std::vector<CapturedOrder> none;
-    std::vector<CapturedOrder> view;
-    std::vector<std::uint32_t> aborted;
-    w.dispatch_team_orders(0, none, &view, &aborted);
+    w.dispatch_team_orders(0, none);
     int rtb = 0;
     for (const std::uint32_t m1 : men) {
         const auto* q = w.orders().queue(m1 - 1);

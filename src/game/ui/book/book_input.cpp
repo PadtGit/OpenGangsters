@@ -58,7 +58,7 @@ bool BookScreen::quit_chord(ActionFrame& act) {
     return !ui::book::clipboard_has_keyboard(bx_.st) &&
            !ui::book::team_line_has_keyboard(bx_.st) &&
            !ui::book::save_name_has_keyboard(bx_.st) &&
-           !ui::book::setup_has_keyboard(bx_.st.setup);
+           !ui::book::setup_has_keyboard(bx_.st.setup) && !map.legends.has_keyboard();
 }
 
 // The retail Organizer SECTION KEYS while
@@ -100,7 +100,8 @@ void BookScreen::key_input(FrameContext& frame, ActionFrame& act,
         const bool typing = ui::book::clipboard_has_keyboard(clip) ||
                             ui::book::team_line_has_keyboard(clip) ||
                             ui::book::save_name_has_keyboard(clip) ||
-                            ui::book::setup_has_keyboard(clip.setup);   // GAPUI: the picker's box
+                            ui::book::setup_has_keyboard(clip.setup) ||   // GAPUI: the picker's box
+                            map.legends.has_keyboard();                  // LEGEND-BOOK: the list's
         // 0x4A6060: even when a long briefing puts OK off
         // screen, Return lights the first button and fires on release.
         if (clip.saveload && clip.opt.objectives && !typing) {
@@ -308,6 +309,16 @@ void BookScreen::key_input(FrameContext& frame, ActionFrame& act,
             }
             if (found) ui::book::setup_row_staged(clip, bx_.app.world);
             if (in.enter) clip.setup.box.focus = false;   // 0x5FAAF0
+        } else if (typing && map.legends.has_keyboard()) {
+            // LEGEND-BOOK: the list window's box (0x5FAAF0 -> message 9 -> the typed search 0x544350).
+            std::vector<ui::book::EditKey> eks;
+            for (const platform::Key k : in.keys) {
+                ui::book::EditKey ek{};
+                if (ui::book::edit_key_from(k, ek)) eks.push_back(ek);
+            }
+            const int pick = map.legends.kind_pick();
+            map.legends.type(in.text, in.backspace, eks, in.enter);
+            if (map.legends.kind_pick() != pick) clip.map_dirty = true;
         } else if (typing && ui::book::save_name_has_keyboard(clip)) {
             // U13: the save-name edit's keys (the same 0x5FAAF0 edit).
             ui::book::save_name_type(clip, in.text);
@@ -443,6 +454,12 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
         if (!in.lmb_down) drag.clear();
         return;
     }
+    // LEGEND-BOOK: a press on the map's list window is the window's until the button is up.
+    if (map.legend_input(in, frame.wnd_scale)) {
+        in.clicked = false;
+        drag.clear();
+        return;
+    }
     // The one-frame double-click pulse (0x765550 / 0x765760), ticked once per frame before
     // any consumer.
     clip.dbl.step(in.lmb_down || in.clicked, static_cast<double>(clip.clock_ms) / 1000.0);
@@ -465,7 +482,8 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
     // (8): the armed area pick's band (0x754E30).
     if (clip.open && !clip.news && !clip.saveload && !book_confirm.active &&
         map.band_step(page_space(fb.w, fb.h), drag_latch.press_x(),
-                      drag_latch.press_y(), in.mouse_x, in.mouse_y,
+                      drag_latch.press_y(), in.left_released ? in.release_x : in.mouse_x,
+                      in.left_released ? in.release_y : in.mouse_y,
                       drag_latch.latched(), drag_latch.released(), in.lmb_down))
         in.clicked = false;
     // The map child's held-button service (0x4EC770 / 0x754E30).
@@ -719,6 +737,11 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
         // confirm, help, the paper / vault, the tab strips, the
         // pages, the chrome tail, the map).
         click(frame, in.click_x, in.click_y);
+        // A quick drag can start and finish in one SDL poll. The press above
+        // just armed it, so there will be no held frame or latch release.
+        if (clip.area_click_pending && in.left_released && !in.lmb_down)
+            map.band_step(page_space(fb.w, fb.h), in.click_x, in.click_y,
+                          in.release_x, in.release_y, false, true, false);
         // The book had this click — spend it for the rest
         // of the frame. The world click chain below guards on
         // !clip.open, which correctly walls off every click while

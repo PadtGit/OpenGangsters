@@ -145,10 +145,16 @@ void WitnessSystem::on_gangster_seen(MarkerWitness& m, std::size_t cell_index,
         post(owner);
     // Arm 2: a new witness record.
     if (m.is_witness_of(src1) || owner < 0) return;
+    // After the two-bit count wraps, a reused slot can belong to a previous
+    // racket owner. Replace all three bits in extended cities. The original
+    // four-gang game keeps its two-bit OR behaviour.
+    const unsigned slot = m.count & 3u;
+    if (gangs.size() > kGangs)
+        m.gang_bits = static_cast<std::uint8_t>(m.gang_bits & ~(3u << (2 * slot)));
     m.gang_bits = static_cast<std::uint8_t>(
-        m.gang_bits | ((owner & 3) << (2 * (m.count & 3))));
-    m.gang_high = static_cast<std::uint8_t>(m.gang_high | ((owner >> 2) << (m.count & 3)));
-    m.slot[m.count & 3] = src1;
+        m.gang_bits | ((owner & 3) << (2 * slot)));
+    m.gang_high = static_cast<std::uint8_t>((m.gang_high & ~(1u << slot)) | ((owner >> 2) << slot));
+    m.slot[slot] = src1;
     m.count = static_cast<std::uint8_t>((m.count + 1) & 3);
     on_witnessed(src, owner, gangs);
     // 1 in 7 (rand % 7, call tag 0x1C5) names src to the owner (0x4615A0).
@@ -276,6 +282,7 @@ void WitnessSystem::keeper_pass(EntityStore& entities, const CityGrid& grid, std
 void WitnessSystem::weekly_reset() {
     for (MarkerWitness& m : keepers_) {
         m.gang_bits = 0;
+        m.gang_high = 0;
         m.pending1 = 0;
         m.count = 0;
     }

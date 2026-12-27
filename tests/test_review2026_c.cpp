@@ -92,6 +92,29 @@ std::size_t crew_head(goc::core::World& w, int g, std::size_t need,
     return h;
 }
 
+// Gang g's first team record (class 31: raw 28, type 31) with exactly `need` of the gang's
+// hoods on his team (0x48FF60 / 0x494410 run on the +0xFC teams only).
+std::size_t team_record(goc::core::World& w, int g, std::size_t need, std::vector<std::size_t>& men) {
+    auto& all = const_cast<goc::core::EntityStore&>(w.entities()).all_mutable();
+    std::size_t h = SIZE_MAX;
+    for (std::size_t i = 0; i < all.size() && h == SIZE_MAX; ++i)
+        if (all[i].kind == EntityKind::Person && all[i].alive && all[i].gang == g &&
+            all[i].raw_tag == 28 && all[i].type_index == 31)
+            h = i;
+    if (h == SIZE_MAX) return SIZE_MAX;
+    const auto h1 = static_cast<std::uint32_t>(h + 1);
+    for (Entity& e : all)
+        if (e.kind == EntityKind::Person && e.crew_leader_index1 == h1) e.crew_leader_index1 = 0;
+    men.clear();
+    for (std::size_t m = 0; m < all.size() && men.size() < need; ++m)
+        if (all[m].kind == EntityKind::Person && all[m].alive && all[m].gang == g &&
+            all[m].raw_tag == 29 && all[m].crew_leader_index1 == 0) {
+            all[m].crew_leader_index1 = h1;
+            men.push_back(m);
+        }
+    return men.size() == need ? h : SIZE_MAX;
+}
+
 }  // namespace
 
 // ---- the Give/Take Weapon moves (cmd27 0x683270 / cmd28 0x683530) --
@@ -124,8 +147,8 @@ GOC_TEST(ord15_give_take_weapon_moves_gang_stock_to_head_armory) {
 }
 
 // ---- 0x494410 arms the human's men from the head's armory ---------
-// Ranking = W(head) + 20 + Firearms for the head, W(head) + Firearms for his
-// men (descending); the armory goes 10/3/1/2/9 and the rest are unarmed.
+// Ranking = D(head) + 20 + Firearms for the head, D(his row's orders) + Firearms for a row man
+// (descending); the armory goes 10/3/1/2/9 and the rest are unarmed. The team's commit runs it.
 GOC_TEST(ord15_human_arming_ranks_by_firearms_and_falls_back_unarmed) {
     if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
     auto w = world_of("Scene1");
@@ -133,7 +156,7 @@ GOC_TEST(ord15_human_arming_ranks_by_firearms_and_falls_back_unarmed) {
     if (!w) return;
     const std::size_t hg = human_gang(*w);
     std::vector<std::size_t> men;
-    const std::size_t h = crew_head(*w, static_cast<int>(hg), 2, &men);
+    const std::size_t h = team_record(*w, static_cast<int>(hg), 2, men);
     EXPECT(h != SIZE_MAX);
     if (h == SIZE_MAX) return;
     auto& all = const_cast<goc::core::EntityStore&>(w->entities()).all_mutable();
@@ -142,27 +165,70 @@ GOC_TEST(ord15_human_arming_ranks_by_firearms_and_falls_back_unarmed) {
     all[men[0]].firearms = 250;   // ranks above the head (0 + 20)
     all[men[1]].firearms = 10;    // below the head
     all[h].lt_armory = {0, 1, 0, 0, 1, 0};   // one pistol, one tommy
-    w->arm_human_gang(hg, {});
+    std::vector<goc::core::CapturedOrder> none;
+    w->dispatch_team_orders(hg, none);
     EXPECT_EQ(static_cast<int>(all[men[0]].weapon), 3);   // the tommy first
     EXPECT_EQ(static_cast<int>(all[h].weapon), 9);        // then the pistol
     EXPECT_EQ(static_cast<int>(all[men[1]].weapon), 0);   // spent: unarmed
     EXPECT_EQ(all[h].lt_armory[4], 1);                    // levels unchanged
     EXPECT_EQ(all[h].lt_armory[1], 1);
-    // A booked Ambush on men[1] (kind 0x17: +30, +2 nobody's block) adds his
-    // planning-book node at 32 + 10 = 42 ahead of men[0] (40); his crew node
-    // (W(head) 0 + 10) still follows and re-arms him from the spent stock
-    // (0x494410 keeps both nodes): the tommy goes to him, then is replaced.
+    // A booked Ambush on men[1] (kind 0x17: +30, +2 nobody's block, and his Return-to-Base)
+    // ranks him at 42 or more, ahead of men[0] (40). ARM-ONCE: he is a +0x1C0 head by then and
+    // on no other list, so the tommy stays with him and men[0] has the pistol.
     all[h].lt_armory = {0, 1, 0, 0, 1, 0};
     all[men[0]].firearms = 40;
-    goc::core::CapturedOrder c;
-    c.unit_index1 = static_cast<std::uint32_t>(men[1] + 1);
-    c.order.kind = goc::core::OrderKind::Ambush;
-    w->arm_human_gang(hg, {c});
+    std::vector<goc::core::CapturedOrder> planned(1);
+    planned[0].unit_index1 = static_cast<std::uint32_t>(men[1] + 1);
+    planned[0].order.kind = goc::core::OrderKind::Ambush;
+    planned[0].order.crew = 1;
+    w->dispatch_team_orders(hg, planned);
+    EXPECT_EQ(static_cast<int>(all[men[1]].weapon), 3);   // 42 or more: the tommy
     EXPECT_EQ(static_cast<int>(all[men[0]].weapon), 9);   // 40: the pistol
     EXPECT_EQ(static_cast<int>(all[h].weapon), 0);        // 20: spent
-    EXPECT_EQ(static_cast<int>(all[men[1]].weapon), 0);   // 42 then 10
     // The AI path is untouched: muster on a non-human gang still arms with
     // the 0x6DBFE0 pistol fallback (test_person_stream pins the priority).
+}
+
+// ARM-ONCE (a player report, 1.3 to 1.5): 0x494410 walks the team record, his +0x114, his
+// +0x1C0 heads with theirs and the row men; the commit 0x48FF60 puts each man of the team on
+// one of them, so as many guns as men arm the whole team, with jobs booked as without.
+GOC_TEST(ord15_as_many_guns_as_men_arm_the_whole_team) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    for (const int jobs : {0, 1, 4}) {
+        for (const int crew : {1, 3}) {
+            auto w = world_of("Scene1");
+            EXPECT(w.has_value());
+            if (!w) return;
+            const std::size_t hg = human_gang(*w);
+            std::vector<std::size_t> men;
+            const std::size_t h = team_record(*w, static_cast<int>(hg), 6, men);
+            EXPECT(h != SIZE_MAX);
+            if (h == SIZE_MAX) return;
+            auto& all = const_cast<goc::core::EntityStore&>(w->entities()).all_mutable();
+            all[h].weapon = 0;
+            for (const std::size_t m : men) all[m].weapon = 0;
+            all[h].lt_armory = {0, 7, 0, 0, 0, 0};
+            std::vector<goc::core::CapturedOrder> planned;
+            for (std::size_t b = 0; b < all.size() && planned.size() < static_cast<std::size_t>(jobs); ++b) {
+                if (all[b].kind != EntityKind::Building || !all[b].alive || all[b].gang >= 0) continue;
+                goc::core::CapturedOrder c;
+                c.unit_index1 = static_cast<std::uint32_t>(h + 1);
+                c.order.kind = goc::core::OrderKind::ExtortBusiness;
+                c.order.dest_col = all[b].fine_col;
+                c.order.dest_row = all[b].fine_row;
+                c.order.target_index1 = static_cast<std::uint32_t>(b + 1);
+                c.order.target_id = all[b].id;
+                c.order.crew = static_cast<std::uint8_t>(crew);
+                planned.push_back(c);
+            }
+            std::vector<std::uint32_t> aborted;
+            w->dispatch_team_orders(hg, planned, &aborted);
+            EXPECT(aborted.empty());
+            int armed = all[h].weapon == 9 ? 1 : 0;
+            for (const std::size_t m : men) armed += all[m].weapon == 9 ? 1 : 0;
+            EXPECT_EQ(armed, 7);
+        }
+    }
 }
 
 // ---- Person_DropWeapon 0x6F8D70 — the head's armory first --------

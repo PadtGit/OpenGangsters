@@ -118,6 +118,36 @@ GOC_TEST(w51_352_rooftop_tram_nudge_by_heading) {
     EXPECT_EQ(b[3].y0 - b[0].y0, 2);
 }
 
+// ROOF-CAR-ALIGN (player report on 1.5): 0x4A9F60 / 0x756FE0 pass pos - (hot + (dim + 1) / 2) to
+// 0x6A0820, which adds the hotspot back: the frame's middle is on the car's own point, whichever way
+// it faces. Left out, the car stood half its length up and left, on the pavement or the lane beside.
+GOC_TEST(reports16_rooftop_vehicles_stand_on_their_own_point) {
+    Roof t;
+    if (!t.ok) {
+        std::printf("  SKIP: no assets / scene\n");
+        return;
+    }
+    goc::present::RooftopFrame f;
+    f.cam_x = 20 * 60 - 100;
+    f.cam_y = 20 * 60 - 100;
+    const Framebuffer base = t.shot(f, 200, 200, {});
+    int worst = 0, drawn = 0;
+    for (const std::uint8_t tag : {std::uint8_t{0xC}, std::uint8_t{0xD}})
+        for (int facing = 0; facing < 8; ++facing) {
+            goc::core::Entity e = tram(60, 60, 48, 0);
+            e.raw_tag = tag;
+            e.facing = static_cast<std::uint8_t>(facing);
+            const Box b = diff_box(base, t.shot(f, 200, 200, {e}));
+            if (b.n == 0) continue;
+            ++drawn;
+            // The point: the cell's middle, 100 + 20 * 48 / 96 = 110.
+            worst = std::max({worst, std::abs((b.x0 + b.x1 + 1) / 2 - 110), std::abs((b.y0 + b.y1 + 1) / 2 - 110)});
+        }
+    EXPECT(drawn >= 8);
+    EXPECT(worst <= 2);
+    std::printf("  %d frames, the farthest %d px off its point\n", drawn, worst);
+}
+
 // The heading a tram takes at a switch (0x621020 :888 / :910 / :933 / :1057) and its draw
 // nudges agree with the s14 type record's n = 4.
 GOC_TEST(w51_352_tram_heading_by_new_rail) {

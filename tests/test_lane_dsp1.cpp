@@ -63,7 +63,7 @@ struct Dsp1Game {
     std::vector<std::size_t> lts;
 };
 
-Dsp1Game dsp1_week1(int speed_level = 4) {
+Dsp1Game dsp1_week1(int speed_level = 4, bool ten_on_first = false) {
     Dsp1Game g;
     g.w = dsp1_scene1();
     if (!g.w) return g;
@@ -85,7 +85,8 @@ Dsp1Game dsp1_week1(int speed_level = 4) {
     }
     if (lts.size() < 2) return g;
     const auto pool = goc::game::ui::book::pool_hoods(w);
-    for (std::size_t k = 0; k < pool.size(); ++k) w.assign_to_team(pool[k], lts[k % lts.size()]);
+    for (std::size_t k = 0; k < pool.size(); ++k)
+        w.assign_to_team(pool[k], lts[ten_on_first ? (k < 9 ? 0 : 1) : k % lts.size()]);
     w.begin_working_week();   // week 0: nothing booked
     w.scheduler().set_speed_level(speed_level);
     int guard = 0;
@@ -227,13 +228,16 @@ GOC_TEST(extort_time_scene1_west_band_survives_booking_and_dispatch) {
                 o.area.set(x, y);
             }
     EXPECT_EQ(o.area.count(), 48);
+    Order listed = o;
+    w.reduce_booked_area(listed);   // 0x49C890: the list keeps each shop's main cell
+    EXPECT_EQ(listed.area.count(), 13);
     EXPECT_EQ(w.plan_assign(0, lt, o), goc::core::kRefusalNone);
     EXPECT_EQ(w.team_time_used(0, lt), 8500);   // 13 shops, 6 blocks, 17 slots
     w.begin_working_week();
     std::vector<CapturedOrder> orders;
     dsp1_captured(w, orders);
     EXPECT(std::any_of(orders.begin(), orders.end(), [&](const CapturedOrder& c) {
-        return c.order.kind == o.kind && c.order.area.bits == o.area.bits &&
+        return c.order.kind == o.kind && c.order.area.bits == listed.area.bits &&
                c.order.crew == o.crew && dsp1_on_team(w, c.unit_index1, lt);
     }));
 }
@@ -289,7 +293,9 @@ GOC_TEST(extort_time_scene1_west_band_cancel_edit_and_week) {
         wire_app_crime_table(*back);
         EXPECT(goc::core::load_world_state(*back, "Scene1", file));
         EXPECT_EQ(back->team_time_used(0, lt), full);
-        EXPECT(back->week_plan(0).entries.back().order.area.bits == whole.area.bits);
+        Order listed = whole;
+        w.reduce_booked_area(listed);
+        EXPECT(back->week_plan(0).entries.back().order.area.bits == listed.area.bits);
     }
     // The week: which shops of the band get their confrontation, and when the last one does.
     std::set<std::pair<int, int>> shops, done;
@@ -325,6 +331,164 @@ GOC_TEST(extort_time_scene1_west_band_cancel_edit_and_week) {
                 dsp1_rackets(w, 0));
     EXPECT(done.size() > 10);   // ten was all that the old price let him book
     EXPECT(last * 5 > 2 * w.ticks_per_week());   // past Tuesday
+}
+
+GOC_TEST(extort_time_scene1_large_order_dispatches_distinct_crews) {
+    if (!dsp1_install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    Dsp1Game game = dsp1_week1(4, true);
+    EXPECT(game.w && !game.lts.empty());
+    if (!game.w || game.lts.empty()) return;
+    World& w = *game.w;
+    const auto sites = dsp1_sites(w);
+    const auto lt = game.lts.front();
+    const auto blocks = dsp1_blocks(w, sites);
+    Order o;
+    o.kind = OrderKind::ExtortBusiness;
+    o.crew = static_cast<std::uint8_t>(w.team_size(lt) + 1);
+    EXPECT_EQ(static_cast<int>(o.crew), 10);
+    o.area.resize(200, 160);
+    std::set<std::pair<int, int>> expected, seen;
+    int selected_blocks = 0;
+    for (auto [bx, by] : blocks) {
+        ++selected_blocks;
+        for (int y = by * 5; y < by * 5 + 5; ++y)
+            for (int x = bx * 5; x < bx * 5 + 5; ++x) {
+                if (!sites.extort.test(x, y)) continue;
+                o.area.set(x, y);
+                const auto* c = w.grid()->at(x, y);
+                if (c->master_col == 0xFFFF) expected.insert({x, y});
+            }
+        if (expected.size() >= 45) break;
+    }
+    EXPECT(expected.size() >= 45);
+    if (expected.empty()) return;
+    o.dest_col = static_cast<std::uint16_t>(expected.begin()->first);
+    o.dest_row = static_cast<std::uint16_t>(expected.begin()->second);
+    auto solo = o;
+    solo.crew = 1;
+    Order offer;
+    EXPECT_EQ(w.plan_assign(0, lt, solo, &offer), goc::core::kRefusalOnlyThisMuch);
+    EXPECT(offer.area.count() > 0 && offer.area.count() < o.area.count());
+    EXPECT_EQ(w.plan_assign(0, lt, o), goc::core::kRefusalNone);
+    EXPECT_EQ(w.week_plan(0).entries.size(), 1u);
+    EXPECT(w.team_time_used(0, lt) > 0);
+    w.begin_working_week();
+    std::vector<CapturedOrder> orders;
+    dsp1_captured(w, orders);
+    int men = 0;
+    std::set<std::uint32_t> leaders, serials;
+    for (const auto& c : orders) {
+        if (c.order.kind != o.kind || !dsp1_on_team(w, c.unit_index1, lt)) continue;
+        EXPECT(leaders.insert(c.unit_index1).second);
+        EXPECT(serials.insert(c.order.serial).second);
+        men += c.order.crew;
+        for (int y = 0; y < 160; ++y)
+            for (int x = 0; x < 200; ++x)
+                if (c.order.area.test(x, y)) EXPECT(seen.insert({x, y}).second);
+    }
+    std::printf("  %d men, %d blocks, %zu routes, %zu of %zu targets\n",
+                men, selected_blocks, leaders.size(), seen.size(), expected.size());
+    EXPECT(leaders.size() > 1);
+    EXPECT_EQ(men, static_cast<int>(o.crew));
+    EXPECT(seen == expected);
+    // Count actual new rackets on this order through the end of the week.
+    // A refusal or rival takeover need not turn into a paying shop.
+    std::set<std::pair<int, int>> won, paying_blocks;
+    int guard = 0;
+    while (!w.planning() && ++guard < 2000000) {
+        for (const auto& [x, y] : expected) {
+            const auto* c = w.grid()->at(x, y);
+            if (c->racket_gang == 0) {
+                won.insert({x, y});
+                paying_blocks.insert({x / 5, y / 5});
+            }
+        }
+        w.advance(0.25);
+    }
+    EXPECT(w.planning());
+    std::printf("  human rackets observed at %zu selected shops across %zu blocks\n",
+                won.size(), paying_blocks.size());
+    EXPECT(paying_blocks.size() > 5);
+}
+
+// 0x493D40: a whole team takes far more ground than one man. The card's one booking becomes a route
+// per man at the hand-out, the routes cover the booked area and no shop is on two of them.
+GOC_TEST(reports16_a_team_shares_out_a_large_area) {
+    if (!dsp1_install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    Dsp1Game game = dsp1_week1();
+    EXPECT(game.w.has_value() && !game.lts.empty());
+    if (!game.w || game.lts.empty()) return;
+    World& w = *game.w;
+    const auto sites = dsp1_sites(w);
+    const auto lt = game.lts.front();
+    const int bx = w.gangs()[0].hq_col / 5, by = w.gangs()[0].hq_row / 5;
+    const int team = w.team_size(lt) + 1;
+    const auto blocks_of = [](const goc::core::OrderArea& a) {
+        std::set<std::pair<int, int>> b;
+        for (int y = 0; y < 160; ++y)
+            for (int x = 0; x < 200; ++x)
+                if (a.test(x, y)) b.insert({x / 5, y / 5});
+        return static_cast<int>(b.size());
+    };
+    // What the card leaves of a large selection for a crew.
+    const auto most = [&](int crew) {
+        Order o;
+        o.kind = OrderKind::ExtortBusiness;
+        o.crew = static_cast<std::uint8_t>(crew);
+        o.area.resize(200, 160);
+        for (int y = std::max(0, 5 * (by - 9)); y < std::min(160, 5 * (by + 10)); ++y)
+            for (int x = std::max(0, 5 * (bx - 9)); x < std::min(200, 5 * (bx + 10)); ++x)
+                if (sites.extort.test(x, y)) {
+                    o.area.set(x, y);
+                    o.dest_col = static_cast<std::uint16_t>(x);
+                    o.dest_row = static_cast<std::uint16_t>(y);
+                }
+        Order kept = o;
+        const int r = w.plan_assign(0, lt, o, &kept);
+        EXPECT(r == goc::core::kRefusalOnlyThisMuch);
+        return kept;
+    };
+    const Order one = most(1), half = most(team / 2), all = most(team);
+    std::printf("  one man %d blocks (%d shops), %d men %d (%d), %d men %d (%d)\n",
+                blocks_of(one.area), one.area.count(), team / 2, blocks_of(half.area),
+                half.area.count(), team, blocks_of(all.area), all.area.count());
+    EXPECT(half.area.count() > 2 * one.area.count());
+    EXPECT(all.area.count() > half.area.count());
+    EXPECT_EQ(w.plan_assign(0, lt, all), goc::core::kRefusalNone);
+    EXPECT_EQ(w.week_plan(0).entries.size(), std::size_t{1});   // the week plan keeps the one booking
+    EXPECT(w.team_time_used(0, lt) > 6000);
+    w.begin_working_week();
+    std::vector<CapturedOrder> cap;
+    dsp1_captured(w, cap);
+    goc::core::OrderArea sum;
+    sum.resize(200, 160);
+    std::set<std::uint32_t> men;
+    std::set<std::uint16_t> ids;
+    int cells = 0, routes = 0;
+    for (const CapturedOrder& c : cap) {
+        if (c.order.kind != OrderKind::ExtortBusiness || !dsp1_on_team(w, c.unit_index1, lt)) continue;
+        ++routes;
+        men.insert(c.unit_index1);
+        ids.insert(c.order.serial);
+        cells += c.order.area.count();
+        for (std::size_t i = 0; i < sum.bits.size(); ++i) sum.bits[i] |= c.order.area.bits[i];
+    }
+    std::printf("  %d routes on %zu men\n", routes, men.size());
+    EXPECT(routes > team / 2 && routes <= team);
+    EXPECT_EQ(men.size(), static_cast<std::size_t>(routes));
+    EXPECT_EQ(ids.size(), static_cast<std::size_t>(routes));   // @0x493F3D: each has its own id
+    EXPECT(sum.bits == all.area.bits);
+    EXPECT_EQ(cells, all.area.count());
+    int guard = 0;
+    while (!w.planning() && ++guard < 2000000) w.advance(0.25);
+    int settled = 0;
+    for (int y = 0; y < 160; ++y)
+        for (int x = 0; x < 200; ++x)
+            if (all.area.test(x, y) &&
+                w.grid()->at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))->racket_gang == 0)
+                ++settled;
+    std::printf("  %d of %d shops ours after the week\n", settled, all.area.count());
+    EXPECT(settled > one.area.count());
 }
 
 // Six crew-1 Extorts on each lieutenant's tab: each order goes to a different man of his

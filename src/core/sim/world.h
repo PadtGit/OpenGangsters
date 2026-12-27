@@ -1944,22 +1944,37 @@ public:
     void drain_corpse_requests();
     std::vector<std::size_t> corpse_requests_;   // Lieutenants fallen this tick (not saved: drained each tick)
     void reanchor_systems();
-    // The human gang's arming. 0x494410
-    // Gang_RankMembersByWorkload runs per crew head of a non-AI gang (the
-    // 0x46C4B0 AI byte gate): it ranks the head, his men and his sub-heads'
-    // men by booked-order workload + Firearms (+0xB3) and arms them from the
-    // head's own armory (Entity::lt_armory) in the order 10/3/1/2/9, the
-    // rest SetWeapon(0). `planned` = the gang's booked week orders.
-    // `skip_heads` - the teams whose commit took the early return (0x48FF60
-    // @0x49145C -> loc_4909F7 skips their 0x494410 at fL1241).
-    void arm_human_gang(std::size_t g, const std::vector<CapturedOrder>& planned,
-                        const std::vector<std::uint32_t>& skip_heads = {});
+    // The human team's arming 0x494410, run by its commit (commit_team)
+    // after the picks: the team record, his +0x114, his +0x1C0 heads with theirs and the row
+    // men, ranked by their orders' danger + Firearms (+0xB3), take the team record's own guns
+    // (Entity::lt_armory) in the order 10/3/1/2/9; the rest SetWeapon(0). `handed` = the
+    // records this commit has handed so far, each followed by its seats.
+    void arm_human_team(std::size_t g, const TeamSchedule& ts,
+                        const std::vector<CapturedOrder>& handed);
+    // The list walks 0x494410 and 0x6DBFE0 share. A node = one {weight, person} record.
+    struct ArmNode {
+        int score = 0;
+        std::uint32_t idx1 = 0;
+    };
+    struct ArmWalk {
+        std::vector<int> danger;                            // D(+0x88) by entity index + 1
+        std::vector<std::vector<std::uint32_t>> seats_of;   // a runner's seats (his +0x114)
+        std::vector<std::uint32_t> leaders;                 // the runners, in commit order
+        std::vector<char> off_lists;                        // on no +0x114 / +0x1C0 list
+    };
+    ArmWalk arm_walk(int gi, const std::vector<CapturedOrder>& handed,
+                     std::vector<char> off_lists) const;
+    // Lieutenant `li`, his +0x114, his +0x1C0 heads and their +0x114.
+    void arm_list_nodes(std::size_t g, std::size_t li, const ArmWalk& w,
+                        std::vector<ArmNode>& nodes) const;
+    // The schedule rows +0x248; `last` = the record counted last.
+    void arm_row_nodes(int gi, const TeamSchedule& ts, const TeamRecord*& last,
+                       std::vector<ArmNode>& nodes) const;
     // (lane DSP1): 0x48FF60's pass over a human team's booked list at the
     // commit - the 0x4917D0 packer gives each order a person row and a start slot, the rows
     // take the team's men, and each order goes to its row's man (0x496310 / 0x495C00 /
     // 0x4C8BB0). Re-keys `planned` in place (booking.cpp).
     void dispatch_team_orders(std::size_t g, std::vector<CapturedOrder>& planned,
-                              std::vector<CapturedOrder>* arm_view = nullptr,
                               std::vector<std::uint32_t>* aborted_heads = nullptr);
     // Round 6: 0x48FF60 for one team record h1 (class 31) over its list
     // planned[idx[...]] in booking order (unit_index1 == h1: the team's own record, else the
@@ -1969,7 +1984,7 @@ public:
     // when the team could not be read (no commit); *aborted = the early return loc_4909F7.
     bool commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrder>& planned,
                      const std::vector<std::size_t>& idx, std::vector<CapturedOrder>& made,
-                     std::vector<CapturedOrder>* arm_view, bool* aborted);
+                     bool* aborted);
     // (lane teamsched): the live team schedule (team_schedule.h).
     //  - team_handout = 0x496310: hands one record per row group; `out` gets each handed
     //    order followed by its squad seats (the group's other men, 0x495C00).
@@ -1987,6 +2002,9 @@ public:
     void deal_team_cars(TeamSchedule& ts);
     //  - repark_team_cars = the weekly re-park, 0x48FF60.
     void repark_team_cars(const TeamSchedule& ts, int pc, int pr);
+    // The gang weekly's car walks: 0x6CFB30 (@+0x19C, the garage: holder1 0) and 0x48E140
+    // (a lieutenant's +0x220). See booking.cpp.
+    void weekly_gang_cars(std::size_t g, std::uint32_t holder1);
     void team_handback(std::size_t person, const Order& o);
     void team_poke(std::size_t person);
     bool team_row_man(std::size_t person) const;   // +0xB8 bit 0
@@ -2051,12 +2069,17 @@ public:
     void clear_accountant_post(std::size_t unit) {
         if (unit < entities_.all().size()) entities_.all_mutable()[unit].accountant_posted = false;
     }
+    // 0x49C890 (thunk 0x404FD4), the last thing 0x48F860 does to the team's own copy of an order
+    // (the human's card 0x5B9C00, a network player's 0x682450 and the AI's 0x6D4690 all add through
+    // it): a cell area keeps one cell per building, its main one. The pick itself stays whole.
+    void reduce_booked_area(Order& o);
     // The unvalidated append (QA staging / save restore surfaces only).
     void plan_append(std::size_t g, std::size_t unit_index, const Order& o) {
         if (g >= week_plans_.size()) return;
         CapturedOrder c;
         c.unit_index1 = static_cast<std::uint32_t>(unit_index) + 1;
         c.order = o;
+        reduce_booked_area(c.order);
         week_plans_[g].entries.push_back(std::move(c));
         accountant_post(g, unit_index, o.kind);
     }
@@ -2100,7 +2123,7 @@ private:
     void fill_team_start(std::size_t g, GroupTimeTeam& team) const;
     bool group_time_team(std::size_t g, std::size_t unit_index, GroupTimeTeam& team,
                          std::vector<Order>& held, std::size_t skip_entry = SIZE_MAX) const;
-    void group_time_env(OrderTimeEnv& env, bool draw, std::size_t booking_gang = SIZE_MAX) const;
+    void group_time_env(OrderTimeEnv& env, bool draw) const;
     // The unit's team head (entity index + 1; 0 = none), as
     // group_time_team picks it, and the Bomb orders its team has booked in the week plan
     // (the +0x19C 0x4917D0 last counted).

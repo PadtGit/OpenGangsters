@@ -20,6 +20,7 @@
 #include "game/mp/mp_front.h"
 #include "game/page_transitions.h"
 #include "game/settings.h"
+#include "game/ui/bug_fixes.h"
 #include "game/ui/hud_style.h"
 #include "game/ui/page_space.h"
 #include "game/ui/scaled_blit.h"
@@ -907,7 +908,7 @@ void MenuScreen::layout(const FrameContext& fc) {
             toggle(kIdTogMmx, 239, ms.opt_mmx, true);
             toggle(kIdTogMouse, 295, ms.opt_mouse_rev, true);
             toggle(kIdFixOriginalBugs, 351, ms.opt_fix_bugs, true);
-            add(kIdBugFixes, 448, 355, 128, 24, "What It Fixes", true);
+            add(kIdBugFixes, 448, 355, 128, 24, bug_fixes_button_label(), true);
             // Retail's front end has NO volume
             // controls - the recode-placed mixer sliders moved to the
             // in-game Game Options view's Volume panel (book tab 707).

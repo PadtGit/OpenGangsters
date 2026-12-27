@@ -28,20 +28,16 @@ int travel(const Order& o, int dx, int dy, bool car) {
     return 48 * ax + 48 * ay;
 }
 
-// The 0x60AD60 ring walk with the 0x567930 visitor: from block (bx, by) find
-// the nearest set block of `work` (visit order: the centre, then per ring v
-// the 4 axis points, the 8·(v-1) edge points, the 4 corners), clear it, add
-// 480·|Δx|/k + 480·|Δy|/k (k = 4 by car, else 2) and move there.
-bool tour_step(OrderArea& work, int& bx, int& by, bool car, int& acc) {
-    const int k = car ? 4 : 2;
+// The 0x60AD60 ring walk: from (bx, by) find the nearest set cell of `work` (visit
+// order: the centre, then per ring v the 4 axis points, the 8·(v-1) edge points,
+// the 4 corners), clear it and move there.
+bool take_nearest(OrderArea& work, int& bx, int& by) {
     // sub_4023B0(40, 32, ...): the original's city in blocks; a custom game's bigger one is walked whole.
     const int W = std::max(40, static_cast<int>(work.w)), H = std::max(32, static_cast<int>(work.h));
     const auto visit = [&](int x, int y) {
         if (!work.test(x, y)) return false;
         const std::size_t i = static_cast<std::size_t>(y) * work.w + static_cast<std::size_t>(x);
         work.bits[i >> 3] = static_cast<std::uint8_t>(work.bits[i >> 3] & ~(0x80u >> (i & 7)));
-        acc += 480 * std::abs(x - bx) / k;
-        acc += 480 * std::abs(y - by) / k;
         bx = x;
         by = y;
         return true;
@@ -63,6 +59,17 @@ bool tour_step(OrderArea& work, int& bx, int& by, bool car, int& acc) {
             visit(a1 - v, a2 + v) || visit(a1 - v, a2 - v))
             return true;
     }
+}
+
+// The walk with the 0x567930 visitor, over blocks: it adds 480·|Δx|/k +
+// 480·|Δy|/k (k = 4 by car, else 2) for the way there.
+bool tour_step(OrderArea& work, int& bx, int& by, bool car, int& acc) {
+    const int k = car ? 4 : 2;
+    const int x = bx, y = by;
+    if (!take_nearest(work, bx, by)) return false;
+    acc += 480 * std::abs(bx - x) / k;
+    acc += 480 * std::abs(by - y) / k;
+    return true;
 }
 
 // 0x412BE0 / 0x4131B0: visit set cells in the same row-major order as
@@ -248,7 +255,8 @@ Pos order_location(const Order& o, const OrderTimeEnv& env) {
 // One order as the packer sees it: the team record's +0x68 / +0x5C / +0x64.
 struct Binned {
     const Order* o = nullptr;
-    int seq = 0;      // +0x68 (the booking counter)
+    int seq = 0;      // +0x68 (the booking counter): its place in TeamList::orders
+    std::size_t src = 0;   // the team.orders entry, for its +0x58
     int slots = 1;    // +0x5C
     int dist = 0;     // +0x64
 };
@@ -264,8 +272,7 @@ int cmp_seq(const Binned* p, const Binned* e) {
 int cmp_assignee_id(const OrderTimeEnv& env, const GroupTimeTeam& team, const Binned* p,
                     const Binned* e) {
     const auto who = [&](const Binned* b) -> std::uint32_t {
-        const auto i = static_cast<std::size_t>(b->seq);
-        return i < team.assignees.size() ? team.assignees[i] : 0u;
+        return b->src < team.assignees.size() ? team.assignees[b->src] : 0u;
     };
     // The key is the person's id; a rig with no entity store keys on the entity index itself.
     const auto key = [&](std::uint32_t w) -> std::int32_t {
@@ -523,33 +530,16 @@ int order_time_cost(const Order& o, int from_col, int from_row, bool car,
             int bx = from_col / 5, by = from_row / 5;
             int acc = 0;
             const int per = ct + (k == 0x12 ? 260 : 240);
-            // The executor sets the racket or refusal flag on the master, so
-            // another selected part of the same shop never costs another visit.
-            // Track visits separately: the route still needs every selected door,
-            // including when the selection contains only parts, not the master.
-            OrderArea priced;
-            if (o.kind == OrderKind::ExtortBusiness && env.extort_by_business && env.grid &&
-                !o.area.empty())
-                priced.resize(o.area.w, o.area.h);
+            // Every set cell of the block counts (0x567EFB-0x567F41), for every gang alike. A listed
+            // order holds one cell per building (0x49C890, World::reduce_booked_area), so that is
+            // one visit per shop however many cells it covers.
             while (work.count() > 0) {
                 if (!tour_step(work, bx, by, car, acc)) break;
-                int visits = 0;
+                int cells = 0;
                 for (int i = 0; i < 5; ++i)
-                    for (int j = 0; j < 5; ++j) {
-                        const int x = bx * 5 + i, y = by * 5 + j;
-                        if (!cell_set(o, x, y)) continue;
-                        if (!priced.empty()) {
-                            const Cell* c = env.grid->at(static_cast<std::uint32_t>(x),
-                                                        static_cast<std::uint32_t>(y));
-                            const bool part = c && c->master_col != 0xFFFF && c->master_row != 0xFFFF;
-                            const int mx = part ? c->master_col : x;
-                            const int my = part ? c->master_row : y;
-                            if (priced.test(mx, my)) continue;
-                            priced.set(mx, my);
-                        }
-                        ++visits;
-                    }
-                acc += visits * per + 200;
+                    for (int j = 0; j < 5; ++j)
+                        if (cell_set(o, bx * 5 + i, by * 5 + j)) ++cells;
+                acc += cells * per + 200;
             }
             return acc;
         }
@@ -588,14 +578,107 @@ void collect_tour_fill(Order& o, OrderArea& work, int from_col, int from_row,
     }
 }
 
+namespace {
+
+// 0x493D40's own test (its switch @0x493E53).
+bool splits_over_crew(const Order& o) {
+    switch (o.kind) {
+        case OrderKind::Recruit: case OrderKind::IntimidatePerson:
+            if (o.target_index1 != 0) return false;
+            break;
+        case OrderKind::CollectProtection: case OrderKind::Explore:
+        case OrderKind::ExtortBusiness:
+            break;
+        default:
+            return false;
+    }
+    return o.crew != 1 && o.area.count() > 0;
+}
+
+// 0x494270: one route out of `left`, `cells` of them still set. The walk starts at the team's fine
+// cell whatever the area's own grid (@0x4942DF), 40 x 32 blocks included.
+void fill_route(Order& route, OrderArea& left, int& cells, const TeamStart& start, bool car,
+                const OrderTimeEnv& env) {
+    int x = start.col, y = start.row;
+    for (bool first = true; cells > 0; first = false) {
+        if (!take_nearest(left, x, y)) {
+            cells = 0;
+            return;
+        }
+        route.area.set(x, y);
+        if (order_time_cost(route, start.col, start.row, car, env) > env.week()) {
+            if (first) {   // @0x494371: it stays in the route, the only cell
+                --cells;
+            } else {       // @0x494349: it goes back for the next route
+                route.area.clear_bit(x, y);
+                left.set(x, y);
+            }
+            return;
+        }
+        --cells;
+    }
+}
+
+}  // namespace
+
 TeamStart team_start(const GroupTimeTeam& team, const std::vector<const Order*>& recs,
                      const OrderTimeEnv& env) {
     const Pos p = team_start_pos(team, recs, env);
     return TeamStart{p.col, p.row, p.sx, p.sy};
 }
 
+std::vector<std::size_t> TeamList::walk() const {
+    std::vector<std::size_t> out;
+    out.reserve(orders.size());
+    for (std::size_t i = routes_from; i-- > 0;) out.push_back(i);
+    for (std::size_t i = routes_from; i < orders.size(); ++i) out.push_back(i);
+    return out;
+}
+
+TeamList team_list(const GroupTimeTeam& team, const OrderTimeEnv& env) {
+    TeamList out;
+    std::vector<std::size_t> sorted(team.orders.size());
+    for (std::size_t i = 0; i < sorted.size(); ++i) sorted[i] = i;
+    // 0x493D10: +0x68 descending.
+    retail_list_sort(sorted, [](std::size_t p, std::size_t e) {
+        return e > p ? 1 : e < p ? -1 : 0;
+    }, env.rng);
+    std::vector<const Order*> recs;
+    for (const std::size_t i : sorted) recs.push_back(team.orders[i]);
+    out.start = team_start(team, recs, env);
+    for (std::size_t i = 0; i < team.orders.size(); ++i) {
+        if (splits_over_crew(*team.orders[i])) continue;
+        out.orders.push_back(team.orders[i]);
+        out.source.push_back(i);
+    }
+    out.routes_from = out.orders.size();
+    for (const std::size_t i : sorted) {
+        const Order& o = *team.orders[i];
+        if (!splits_over_crew(o)) continue;
+        OrderArea left = o.area;
+        int cells = left.count();
+        const std::size_t first = out.routes.size();
+        while (cells > 0) {
+            Order r = o;
+            r.area.clear_all();
+            fill_route(r, left, cells, out.start, team.car, env);
+            out.routes.push_back(std::move(r));
+            // One route more than there are men is enough for the -2: the rest is not made.
+            if (out.routes.size() - first > o.crew) break;
+        }
+        const std::size_t n = out.routes.size() - first;
+        for (std::size_t j = 0; j < n; ++j) {
+            Order& r = out.routes[first + j];
+            r.crew = static_cast<std::uint8_t>(o.crew / n + (j < o.crew % n ? 1 : 0));
+            out.orders.push_back(&r);
+            out.source.push_back(i);
+        }
+    }
+    return out;
+}
+
 int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env) {
-    return group_time_check(team, env, nullptr);
+    return group_time_check(team, team_list(team, env), env, nullptr);
 }
 
 int order_distance_from(const Order& o, int col, int row, const OrderTimeEnv& env) {
@@ -607,9 +690,9 @@ int order_distance_from(const Order& o, int col, int row, const OrderTimeEnv& en
     return pos_dist(from, loc);
 }
 
-int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env,
+int group_time_check(const GroupTimeTeam& team, const TeamList& list, const OrderTimeEnv& env,
                      std::vector<GroupTimePlacement>* placed) {
-    if (placed) placed->assign(team.orders.size(), GroupTimePlacement{});
+    if (placed) placed->assign(list.orders.size(), GroupTimePlacement{});
     long long money = team.others_money;
     // Team +0x19C is the count this run leaves (0x4917D0 L157 zeroes it, case 0x19
     // ++ and, on the -6 refusal, -- before the return), kept on every return path.
@@ -620,19 +703,20 @@ int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env,
         ~BombCountStamp() { t.bombs_counted = n; }
     } bomb_count_stamp{team, bombs_used};
     int whole_week_crew = 0;
-    // The team list sorted by +0x68 (L193: the newest booking first).
-    std::vector<Binned> recs(team.orders.size());
-    std::vector<Binned*> sorted;
-    for (std::size_t i = 0; i < team.orders.size(); ++i) {
-        recs[i].o = team.orders[i];
+    std::vector<Binned> recs(list.orders.size());
+    for (std::size_t i = 0; i < recs.size(); ++i) {
+        recs[i].o = list.orders[i];
         recs[i].seq = static_cast<int>(i);
-        sorted.push_back(&recs[i]);
+        recs[i].src = list.source[i];
     }
-    retail_list_sort(sorted, cmp_seq, env.rng);
-    // L196: 0x499820 over the sorted list gives team +0x250, the pass-1 start.
-    std::vector<const Order*> sorted_orders;
-    for (const Binned* b : sorted) sorted_orders.push_back(b->o);
-    const Pos start1 = team_start_pos(team, sorted_orders, env);
+    std::vector<Binned*> sorted;
+    for (const std::size_t i : list.walk()) sorted.push_back(&recs[i]);
+    // L196: 0x499820 over the sorted list gave team +0x250, the pass-1 start.
+    Pos start1;
+    start1.col = list.start.col;
+    start1.row = list.start.row;
+    start1.sx = list.start.sub_x;
+    start1.sy = list.start.sub_y;
     Pos left = start1;   // team +0x250 as this run leaves it (stamped on every return)
     struct LeftStamp {
         const GroupTimeTeam& t;
@@ -653,8 +737,7 @@ int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env,
     // The +0x58 records, in pass-1 order (LABEL_33 appends them as it walks).
     std::vector<Binned*> pref;
     const auto assignee_of = [&](const Binned* b) -> std::uint32_t {
-        const auto i = static_cast<std::size_t>(b->seq);
-        return i < team.assignees.size() ? team.assignees[i] : 0u;
+        return b->src < team.assignees.size() ? team.assignees[b->src] : 0u;
     };
     for (Binned* b : sorted) {
         const Order& o = *b->o;
@@ -747,8 +830,8 @@ int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env,
     pk.cell.assign(static_cast<std::size_t>(free),
                    std::vector<const Binned*>(kGroupTimeSlots, nullptr));
     pk.row_pos.assign(static_cast<std::size_t>(free), Pos{});
-    for (auto& list : bins) {
-        const int r = pk.pack(list);
+    for (auto& bin : bins) {
+        const int r = pk.pack(bin);
         left = pk.team_pos;   // the packer writes team +0x250 as it starts each order
         if (r < 0) return r;
     }

@@ -2065,8 +2065,8 @@ int run(const AppConfig& cfg) {
          // own word.
          [&](unsigned mask) {
              if (city_plan.active()) {   // 0x4EBF00 on the plan's word
-                 city_plan.layers =
-                     ui::WorldStripWindow::toggle_layers(city_plan.layers, mask);
+                 city_plan.layers = ui::WorldStripWindow::toggle_layers_rooftop(
+                     city_plan.layers, mask, ui::strip_grey_face(world, human_gang_idx(world), 109));
                  return;
              }
              if (rooftop.active()) {
@@ -2409,6 +2409,8 @@ int run(const AppConfig& cfg) {
         // the old store (the Clipboard among them).
         ui::book::reset_session(clip);
         rooftop.legends.forget_kinds();
+        city_plan.legends.forget_kinds();
+        book_screen.map.legends.forget_kinds();
         // 0x5FC8F0 -> 0x74E8D0 then the book build's fill 0x751230 (the world's info counts
         // were filled at the load, World::snitch_fill_all).
         ui::book::snitch_fill_tabs(clip, world);
@@ -3803,7 +3805,9 @@ int run(const AppConfig& cfg) {
             ActionFrame act = ActionFrame::route(in);
             // A focused legend edit box (dword_7B3B80) keeps every hotkey from firing
             // (0x62D850 L80, 0x709380, 0x754E30 all test it).
-            if (rooftop.active() && rooftop.legends.has_keyboard()) act.clear();
+            if (!clip.open && ((rooftop.active() && rooftop.legends.has_keyboard()) ||
+                               (city_plan.active() && city_plan.legends.has_keyboard())))
+                act.clear();
             // The street's title follows the pointer (0x7074E0:
             // every frame, wherever the pointer is, windows and modal dialogs
             // included; a cell with no line leaves the last one up).

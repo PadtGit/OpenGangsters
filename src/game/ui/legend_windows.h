@@ -1,5 +1,8 @@
-// The Rooftop's legend windows, opened by the 109 / 110 / 114 layer
-// toggle 0x754960 at (400,70) and closed by its layer-off:
+// The map children's legend windows, opened by the layer toggle at (400,70) and closed
+// by its layer-off: the Rooftop's 0x754960 (109 / 110 / 114), the City Plan's
+// 0x4EBF00 (the same three; the plan's +0x14C / +0x150 / +0x154), and the organiser's filter
+// strip (LEGEND-BOOK: 0x5E5C40 cases 5 / 9 -> 0x754960 / 0x4EBF00 for 0x20 / 0x100; its bit 8 is
+// {17, 8, the card's lieutenant}, no window):
 //  - 109 Lieutenant's Area, factory type 3 (0x700590): the local gang's
 //    lieutenants, `"nick" name` rows, "None" when empty. Opens only with a
 //    gang+0x108 member. The picked row drives the mask-8 tint.
@@ -192,11 +195,17 @@ class LegendWindows {
 public:
     explicit LegendWindows(const AppAssets& assets) : assets_(assets) {}
 
-    // Open / close with the layer bits. Windows live on the Rooftop only. The strip's per-update step
+    // Open / close with the layer bits (0x20 / 0x100 and, on the two full-screen views, 8). The strip's per-update step
     // (0x544700) runs here too: the census totals decide the disabled faces and the recounts.
     void sync(unsigned layers, const core::World& world, const WorldQueries& wq,
               int local_gang, int screen_h, int S);
     void close_all();
+    // The windows' corner in design px (0x754960 / 0x4EBF00 pass (400,70)). The organiser moves it
+    // with its page (MapPage::legend_sync).
+    void set_origin(int x, int y);
+    // Is the screen point on an open window (the organiser's cursor and press gates)?
+    bool over(float x, float y) const;
+    void drop_focus() { control_.focus = types_.focus = false; }
     // Another game may name its businesses otherwise (a mod): the list is made again when next needed.
     void forget_kinds() { all_kinds_.clear(); all_names_.clear(); }
 
@@ -257,6 +266,8 @@ private:
     std::vector<std::string> all_names_;
     int local_gang_ = 0;
     int screen_h_ = 480;
+    int scale_ = 1;                       // sync's S
+    int x0_ = 400, y0_ = 70;              // 0x754960: all three
 };
 
 }  // namespace goc::game::ui

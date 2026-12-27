@@ -775,7 +775,7 @@ void MsgReader::hover_frame(int S, float mx, float my, bool topmost,
 void MsgReader::draw_tip(FrameContext& fc) const {
     if (tip_.shown == 0) return;
     static const std::vector<std::string> kMore{"Filter Purple gang messages", "Filter Teal gang messages",
-                                                "Filter Pink gang messages", "Filter Yellow gang messages"};
+                                                "Filter Black gang messages", "Filter Yellow gang messages"};
     const bool more = tip_.shown >= kMoreMuteTip;
     const auto& tips = more ? kMore : app_.assets.tooltips;
     const std::size_t ti = static_cast<std::size_t>(tip_.shown - (more ? kMoreMuteTip : 1));

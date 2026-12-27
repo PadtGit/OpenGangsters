@@ -219,6 +219,10 @@ void CityPlanWindow::draw(present::Framebuffer& fb, int S,
     f.local_gang = local_gang;
     f.entities = entities;
     f.gang_rows = gang_rows;
+    f.kind_pick = legends.kind_pick();
+    f.control_mode = legends.control_mode();
+    f.lt_blocks = lt_blocks;
+    f.econ = econ ? econ : assets_.econ ? &*assets_.econ : nullptr;
     f.plane_phase = phase_;
     if (fp_x0_ != -1) {
         f.fp_x0 = fp_x0_;

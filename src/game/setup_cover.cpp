@@ -939,6 +939,14 @@ void footprint_paint(const core::CityGrid& grid, const data::EconState* econ, in
     }
 }
 
+void footprint_paint_all(const core::CityGrid& grid, const data::EconState* econ,
+                         std::vector<std::uint8_t>& plane) {
+    const std::vector<std::uint8_t> seed = plane;
+    const auto fw = static_cast<std::size_t>(grid.fine_width());
+    for (std::size_t i = 0; i < seed.size(); ++i)
+        if (seed[i]) footprint_paint(grid, econ, static_cast<int>(i % fw), static_cast<int>(i / fw), true, plane);
+}
+
 EmployPoliceTypes employ_police_types(const core::World& w, std::size_t g) {
     EmployPoliceTypes out;
     const core::CityGrid* grid = w.grid();
@@ -1028,14 +1036,7 @@ EmployPoliceTypes employ_police_types(const core::World& w, std::size_t g) {
     // 0x4083D2 = 0x688BA0 on each plane: every set cell's vt+0x70 (its footprint).
     const core::Economy* sec = w.economy();
     const data::EconState* econ = sec ? &sec->state() : nullptr;
-    for (auto& pl : out.plane) {
-        const std::vector<std::uint8_t> seed = pl;
-        for (int r = 0; r < fh; ++r)
-            for (int c = 0; c < fw; ++c)
-                if (seed[static_cast<std::size_t>(r) * static_cast<std::size_t>(fw) +
-                         static_cast<std::size_t>(c)])
-                    footprint_paint(*grid, econ, c, r, true, pl);
-    }
+    for (auto& pl : out.plane) footprint_paint_all(*grid, econ, pl);
     return out;
 }
 

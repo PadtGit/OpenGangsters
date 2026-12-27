@@ -131,7 +131,11 @@ void StreetScreen::draw(FrameContext& fc) {
         city_plan_.gang_rows = gang_rows(world_);   // map+0x214
         city_plan_.entities = &world_.entities().all();
         city_plan_.gangs = &world_.gangs();
+        city_plan_.legends.sync(city_plan_.layers, world_, wq_, human_gang_idx(world_), fb.h, kWndScale);
+        city_plan_.lt_blocks = world_.lieutenant_area(city_plan_.legends.lieutenant());
+        city_plan_.econ = world_.economics_table();
         city_plan_.draw(fb, kWndScale, *world_.grid(), human_gang_idx(world_));
+        city_plan_.legends.draw(fb, kWndScale);
     } else if (rooftop_.active() && world_.grid()) {
         // The Rooftop replaces the street render (0x756FE0).
         rooftop_.legends.sync(rooftop_.layers, world_, wq_, human_gang_idx(world_),
@@ -1298,7 +1302,28 @@ void StreetScreen::view_input(FrameContext& fc, const ActionFrame& act,
             hooks_.open_rooftop();
         }
     }
+    // The kind windows' held ids / thumb drag (0x6FF460) and the focused edit
+    // box's keys (0x5FAAF0 -> message 9 -> the typed search 0x544350).
+    const auto legend_update = [&](LegendWindows& lw) {
+        lw.tick(in.lmb_down, in.mouse_x, in.mouse_y, kWndScale);
+        if (!lw.has_keyboard()) return;
+        std::vector<book::EditKey> eks;
+        for (const platform::Key k : in.keys) {
+            book::EditKey ek{};
+            if (book::edit_key_from(k, ek)) eks.push_back(ek);
+        }
+        lw.type(in.text, in.backspace, eks, in.enter);
+    };
     if (city_plan_.active() && !book_open) {
+        // LEGEND-BOOK: a press on a legend window is the window's; while it is held the plan's
+        // pointer is off the map.
+        const bool on_list = !input_lock_ && !window_hit && in.clicked &&
+                             city_plan_.legends.click(in.click_x, in.click_y, kWndScale);
+        if (on_list) {
+            in.clicked = false;
+            plan_list_press_ = true;
+        }
+        if (!input_lock_) legend_update(city_plan_.legends);
         // 0x4EC770's label press is past its L151 lock; the armed-footprint
         // press (0x4EB9C0) runs before that gate, so it stays live at 8X / 10X.
         if (in.clicked && !window_hit && world_.grid() &&
@@ -1314,7 +1339,8 @@ void StreetScreen::view_input(FrameContext& fc, const ActionFrame& act,
         }
         if (city_plan_.active() && world_.grid())
             city_plan_.tick(*world_.grid(), dt, in.mouse_x, in.mouse_y,
-                            in.rmb_down, fb.w, fb.h, kWndScale, in.lmb_down);
+                            in.rmb_down, fb.w, fb.h, kWndScale, in.lmb_down && !plan_list_press_);
+        if (!in.lmb_down) plan_list_press_ = false;
         in.clicked = false;
         in.right_clicked = false;
         in.pan_x = 0.0f;
@@ -1332,19 +1358,7 @@ void StreetScreen::view_input(FrameContext& fc, const ActionFrame& act,
             } else if (rooftop_.click(in.click_x, in.click_y, kWndScale, wx, wy))
                 hooks_.close_rooftop(wx, wy);
         }
-        if (!input_lock_) {
-            // The kind windows' held ids / thumb drag (0x6FF460) and the focused edit
-            // box's keys (0x5FAAF0 -> message 9 -> the typed search 0x544350).
-            rooftop_.legends.tick(in.lmb_down, in.mouse_x, in.mouse_y, kWndScale);
-            if (rooftop_.legends.has_keyboard()) {
-                std::vector<book::EditKey> eks;
-                for (const platform::Key k : in.keys) {
-                    book::EditKey ek{};
-                    if (book::edit_key_from(k, ek)) eks.push_back(ek);
-                }
-                rooftop_.legends.type(in.text, in.backspace, eks, in.enter);
-            }
-        }
+        if (!input_lock_) legend_update(rooftop_.legends);
         if (rooftop_.active() && world_.grid())
             rooftop_.tick(*world_.grid(), dt, in.mouse_x, in.mouse_y,
                           in.rmb_down, fb.w, fb.h, kWndScale);

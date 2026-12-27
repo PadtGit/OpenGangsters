@@ -45,9 +45,9 @@ like. Normal games, scenarios and tutorials stay as they were.
 
 ## Five to eight gangs
 
-The extra gangs are purple, teal, pink and yellow. The management book has four gang tabs, as in the original. The
-small button with four dots turns them to the other four. In the message window each gang button has two halves, one
-for each of two gangs.
+The extra gangs are purple, teal, charcoal black and yellow. On the Diplomacy page, use the arrow below the
+unassigned gangsters tab to see gangs 5 to 8. Click the left arrow to return to gangs 1 to 4. The clipboard and
+gang reports use the same arrows. In the message window each gang button has two halves, one for each of two gangs.
 
 ## Mod files
 

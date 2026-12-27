@@ -110,14 +110,16 @@ int SimCommands::route_order(std::size_t gang, std::size_t unit,
     }
     if (w_.planning()) return w_.plan_assign(gang, unit, o, trimmed);
     w_.book_team_bomb(gang, unit, o);   // 0x5B9C00 @0x5BA03E
-    core::Order probe = o;
+    core::Order kept = o;
+    w_.reduce_booked_area(kept);   // 0x48F860's copy, as in planning
+    core::Order probe = kept;
     const int r = w_.booking_refusal(gang, unit, probe);
     if (r != core::kRefusalNone) {
         if (trimmed && r == core::kRefusalOnlyThisMuch) *trimmed = probe;
         return r;
     }
     w_.orders().clear(unit);
-    w_.orders().assign(unit, o);
+    w_.orders().assign(unit, kept);
     w_.accountant_post(gang, unit, o.kind);
     return core::kRefusalNone;
 }

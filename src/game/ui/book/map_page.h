@@ -16,6 +16,7 @@
 #include "game/ui/book/book_page.h"
 #include "game/ui/book_layout.h"
 #include "game/ui/book_map.h"
+#include "game/ui/legend_windows.h"
 
 namespace goc::core {
 class CityGrid;
@@ -64,7 +65,7 @@ inline constexpr int kMapClientId = 0x2200;
 class MapPage {
 public:
     MapPage(const BookContext& bx, Session& session)
-        : bx_(bx), session_(session) {}
+        : legends(bx.app.assets), bx_(bx), session_(session) {}
 
     // Is the map up (the right page or the City Maps spread)?
     bool up() const {
@@ -94,7 +95,21 @@ public:
     // 0x754E30) for a press that began on the client through the plain path.
     void plain_hold(const PageSpace& ps, float mx, float my, bool lmb_down, bool active);
 
+    // LEGEND-BOOK: the filter strip's Controlled Businesses / Business Types lists. 0x5E5C40 cases
+    // 5 / 9 call the map child's own toggle (0x4025D6 -> 0x754960; the plan child 0x4EBF00), which
+    // opens the legend window the two full-screen views have, and the child's draw reads its pick.
+    // Per frame, ahead of the draw: open / close with the layer word, and redraw the plan when a
+    // pick moved. CHOICE (named): (400,70) is taken on the page's canvas, which is the screen at
+    // 640x480 and 800x600.
+    void legend_sync(const PageSpace& ps, int fb_h, int S) const;
+    void legend_draw(present::Framebuffer& fb, int S) const;
+    // One input frame: the press (0x544700 / 0x5FAAF0 / 0x6FF460), the held ids. True from a press
+    // on a window until the button is up: the page under it sees none of it.
+    bool legend_input(const platform::InputFrame& in, int S);
+    mutable LegendWindows legends;
+
 private:
+    bool legend_press_ = false;
     // (mx, my) = the draw-time pointer (window px): the Set Up hover
     // rect on the Rooftop level (setup_hover, 0x756790).
     void rebuild(const PageSpace& ps, float mx, float my) const;

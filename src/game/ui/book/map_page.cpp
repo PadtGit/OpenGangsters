@@ -516,6 +516,8 @@ void MapPage::rebuild(const PageSpace& ps, float mx, float my) const {
             f.mobiles = !world.planning();   // B: city+0x16E8 (0x756FE0 L828 / L1137)
             f.gang_rows = gang_rows(world);   // map+0x214
             f.econ = playing_economics(world, as);
+            f.kind_pick = legends.kind_pick();         // LEGEND-BOOK: v199 / v198
+            f.control_mode = legends.control_mode();
             if (!clip.roster.empty() && (clip.map_layers & 8u))
                 f.lt_blocks = world.lieutenant_area(
                     static_cast<std::uint32_t>(clip.roster[static_cast<std::size_t>(
@@ -565,6 +567,8 @@ void MapPage::rebuild(const PageSpace& ps, float mx, float my) const {
             f.local_gang = human_g;
             f.gang_rows = gang_rows(world);   // map+0x214
             f.econ = playing_economics(world, as);
+            f.kind_pick = legends.kind_pick();         // LEGEND-BOOK: v199 / v198
+            f.control_mode = legends.control_mode();
             f.entities = &world.entities().all();
             if (!clip.roster.empty() && (clip.map_layers & 8u))
                 f.lt_blocks = world.lieutenant_area(
@@ -630,6 +634,43 @@ void MapPage::post_tips(const PageSpace& ps, float mx, float my) const {
         if (post(ui::kBMapZoomStrip, i, kMapZoomId0 + i, ui::kMapZoomTipRow0 + i)) return;
     for (int i = 0; i < 10; ++i)
         if (post(ui::kBMapFilterStrip, i, kMapFilterId0 + i, ui::kMapFilterTipRow0 + i)) return;
+}
+
+void MapPage::legend_sync(const PageSpace& ps, int fb_h, int S) const {
+    BookState& c = bx_.st;
+    const bool shown = c.open && !c.news && !c.saveload && up();
+    const int s = std::max(1, S);
+    legends.set_origin((ps.ox + static_cast<int>(400.0f * ps.s)) / s,
+                       (ps.oy + static_cast<int>(70.0f * ps.s)) / s);
+    const int pick = legends.kind_pick(), mode = legends.control_mode();
+    legends.sync(shown ? static_cast<unsigned>(c.map_layers) & 0x120u : 0u, bx_.app.world, bx_.wq,
+                 human_gang_idx(bx_.app.world), fb_h, s);
+    if (legends.kind_pick() != pick || legends.control_mode() != mode) c.map_dirty = true;
+}
+
+void MapPage::legend_draw(present::Framebuffer& fb, int S) const { legends.draw(fb, S); }
+
+bool MapPage::legend_input(const platform::InputFrame& in, int S) {
+    BookState& c = bx_.st;
+    if (!c.open || c.news || c.saveload || bx_.confirm.active || !up() ||
+        !(legends.control_open() || legends.types_open())) {
+        legend_press_ = false;
+        return false;
+    }
+    const int pick = legends.kind_pick();
+    if (in.clicked) {
+        if (legends.click(in.click_x, in.click_y, S))
+            legend_press_ = true;
+        else if (!legends.over(in.click_x, in.click_y))
+            legends.drop_focus();   // CHOICE (named): the organiser's own boxes and keys get the keyboard
+        else
+            legend_press_ = true;   // the window's plate
+    }
+    legends.tick(in.lmb_down, in.mouse_x, in.mouse_y, S);
+    if (legends.kind_pick() != pick) c.map_dirty = true;
+    const bool held = legend_press_;
+    if (!in.lmb_down) legend_press_ = false;
+    return held;
 }
 
 void MapPage::draw(const BookPaint& p, float mx, float my) const {
@@ -909,23 +950,30 @@ bool MapPage::band_step(const PageSpace& ps, float press_x, float press_y,
                c < static_cast<int>(world.grid()->fine_width()) &&
                r < static_cast<int>(world.grid()->fine_height());
     };
-    if (latched) {
+    // Keep the actual press cell. The first held sample can already be
+    // several blocks away, and the last movement can arrive with mouse-up.
+    if (latched || (released && (clip.area_click_pending || clip.area_band))) {
         int c0 = 0, r0 = 0, c1 = 0, r1 = 0;
         if (!clip.area_band) {
-            if (!cell_at(press_x, press_y, c0, r0)) return false;
-            if (!cell_at(mx, my, c1, r1)) return false;
-            if (c0 == c1 && r0 == r1) return false;   // still a click
-            clip.area_band = true;
-            clip.area_click_pending = false;
-            clip.band_plan = clip.map_zoom < ui::kBookMapRoofLevel;
-            clip.band_c0 = c0;
-            clip.band_r0 = r0;
+            if (clip.area_click_pending) {
+                c0 = clip.band_c0;
+                r0 = clip.band_r0;
+            } else if (!cell_at(press_x, press_y, c0, r0)) {
+                return false;
+            }
+            if (cell_at(mx, my, c1, r1) && (c0 != c1 || r0 != r1)) {
+                clip.area_band = true;
+                clip.area_click_pending = false;
+                clip.band_plan = clip.map_zoom < ui::kBookMapRoofLevel;
+                clip.band_c0 = c0;
+                clip.band_r0 = r0;
+            }
         }
-        if (cell_at(mx, my, c1, r1)) {
+        if (clip.area_band && cell_at(mx, my, c1, r1)) {
             clip.band_c1 = c1;
             clip.band_r1 = r1;
         }
-        return false;
+        if (latched) return false;
     }
     // 0x755FF0 applies at the release, a 1-tile click included: the press
     // edge only noted the pick (armed_click / lt_area_click). The layer's

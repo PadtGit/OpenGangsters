@@ -3,13 +3,15 @@
 //   0x618CD0 (vt+8 of 0x685CC0's sale): the car leaves the world with its Pos kept; a
 //            trip on it is frozen (never ticked: 0x6D7AD0's list walk), not aborted to 0xFFFF.
 //   0x460300: the weekly person reset deletes the order and the car goal in
-//            any phase and touches no car; a riding trip goes on riderless.
+//            any phase and touches no car; the gang weekly then frees every listed car's route
+//            (0x6CFB30, 0x48E140).
 //   0x6E01B0: an eliminated gang's listed cars are removed from the world.
 //   0x614E10 / 0x6161E0 / 0x60C0D0: the spiral's miss parks at the last position,
 //            one rand(0x2F3) per placement, the boarding target's door fix-up.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -134,6 +136,9 @@ struct L58Trip {
 
 void l58_tick(World& w) { w.advance(w.scheduler().tick_seconds()); }
 
+// The week ends with the next tick. One end: a length of 1 would play one for every tick already gone.
+void l58_end_week_now(World& w) { w.set_ticks_per_week(static_cast<std::uint32_t>(w.week_progress_ticks()) + 1); }
+
 bool l58_trip_setup(L58Trip& t) {
     goc::core::CityGenParams p;
     p.seed = 4244;
@@ -253,9 +258,12 @@ GOC_TEST(w51l58_team_in_a_sold_car_stays_aboard_until_the_reset) {
     EXPECT(w.driving().journeys_reset >= 1);   // the frozen trip ended at the reset
 }
 
-// The weekly reset deletes the car goal in the Drive phase and leaves the car alone. It
-// drives on alone and parks (0x6121F0 case 2). The man is set at the HQ, not aboard.
-GOC_TEST(w51l58_reset_sets_the_rider_at_the_hq_and_the_car_drives_on) {
+// The weekly person reset (0x460300) deletes the car goal in the Drive phase and touches
+// no car; the man is set at the HQ, not aboard. The gang weekly then walks every listed car
+// (0x6CFB30 the garage, 0x48E140 a lieutenant's): 0x615B90 frees its route and
+// sets it down at its target, so the car stands with nobody in it. Taken in the middle of a turn: a
+// node left there threw the car back to that corner and sent it home empty (the 1.5 jam reports).
+GOC_TEST(w51l58_reset_sets_the_rider_at_the_hq_and_frees_the_cars_route) {
     auto t = std::make_unique<L58Trip>();
     if (!l58_fixture().ok) { std::printf("  (skipped: no install)\n"); return; }
     EXPECT(l58_trip_setup(*t));
@@ -265,10 +273,19 @@ GOC_TEST(w51l58_reset_sets_the_rider_at_the_hq_and_the_car_drives_on) {
     EXPECT(l58_run_until_aboard(*t, 6000));
     if (!w.entities().all()[t->t1 - 1].aboard) return;
     const std::uint32_t week0 = w.week();
-    const int completed0 = w.driving().journeys_completed;
+    const auto& ts = w.traffic();
+    std::size_t k = 0;
+    while (k < ts.vehicle_count() && ts.car_entity(k) != t->car) ++k;
+    EXPECT(k < ts.vehicle_count());
+    if (k >= ts.vehicle_count()) return;
     int guard = 0;
+    while ((ts.car_mover(k).flags54 & 2u) == 0 && w.week() == week0 && ++guard < 6000) l58_tick(w);
+    EXPECT((ts.car_mover(k).flags54 & 2u) != 0);   // in a turn
+    l58_end_week_now(w);
+    guard = 0;
     while (w.week() == week0 && ++guard < 20000) l58_tick(w);
     EXPECT(w.week() != week0);
+    w.set_ticks_per_week(30000);
     const Entity& r = w.entities().all()[t->t1 - 1];
     EXPECT(!r.aboard);
     EXPECT_EQ(r.vehicle_index1, 0u);
@@ -277,20 +294,90 @@ GOC_TEST(w51l58_reset_sets_the_rider_at_the_hq_and_the_car_drives_on) {
     const Entity c_at_reset = w.entities().all()[t->car];
     EXPECT(c_at_reset.kind == EntityKind::Vehicle);
     EXPECT_EQ(c_at_reset.driver_index1, 0u);
-    // Follow this car's code 6, the same signal used by DrivingSystem::car_called.
-    // Other gangs may start trips while the riderless sedan is driving.
-    // Allow a full journey before another weekly HQ parking pass.
-    w.set_ticks_per_week(30000);
-    bool parked = false;
-    for (guard = 0; guard < 20000 && !parked; ++guard) {
+    k = 0;
+    while (k < ts.vehicle_count() && ts.car_entity(k) != t->car) ++k;
+    EXPECT(k < ts.vehicle_count());
+    if (k >= ts.vehicle_count()) return;
+    EXPECT(ts.car_mover(k).nodes.empty());
+    EXPECT_EQ(ts.car_mover(k).flags54 & 2u, 0u);
+    EXPECT_EQ(static_cast<int>(ts.car_mover(k).target.col), static_cast<int>(c_at_reset.fine_col));
+    EXPECT_EQ(static_cast<int>(ts.car_mover(k).target.row), static_cast<int>(c_at_reset.fine_row));
+    for (guard = 0; guard < 600 && w.entities().all()[t->car].driver_index1 == 0; ++guard) {
         l58_tick(w);
-        const auto& calls = w.traffic().rider_calls();
-        parked = std::find(calls.begin(), calls.end(), t->car) != calls.end();
+        const Entity& c = w.entities().all()[t->car];
+        EXPECT(std::abs(c.fine_col - c_at_reset.fine_col) <= 1 &&
+               std::abs(c.fine_row - c_at_reset.fine_row) <= 1);
     }
-    EXPECT(parked);
-    EXPECT(w.driving().journeys_completed > completed0);
-    EXPECT_EQ(w.entities().all()[t->car].driver_index1, 0u);
     EXPECT_EQ(w.driving().driverless_moves, 0LL);
+}
+
+// The same week's end after a save: the game is saved with the car in the middle of a turn, loaded
+// into a fresh city, and both play over the rollover and on. They must stay the same city, as two
+// PCs of a match must, and the car is free of its route in both.
+GOC_TEST(reports16_a_car_saved_in_a_turn_crosses_the_weeks_end_alike) {
+    auto t = std::make_unique<L58Trip>();
+    if (!l58_fixture().ok) { std::printf("  (skipped: no install)\n"); return; }
+    EXPECT(l58_trip_setup(*t));
+    if (!t->ok) return;
+    World& w = t->w;
+    EXPECT(l58_run_until_aboard(*t, 6000));
+    if (!w.entities().all()[t->t1 - 1].aboard) return;
+    const auto mover = [&](const World& x) {
+        const auto& ts = x.traffic();
+        for (std::size_t k = 0; k < ts.vehicle_count(); ++k)
+            if (ts.car_entity(k) == t->car) return &ts.car_mover(k);
+        return static_cast<decltype(&ts.car_mover(0))>(nullptr);
+    };
+    const std::uint32_t week0 = w.week();
+    int guard = 0;
+    while (mover(w) && (mover(w)->flags54 & 2u) == 0 && w.week() == week0 && ++guard < 6000) l58_tick(w);
+    EXPECT(mover(w) && (mover(w)->flags54 & 2u) != 0 && !mover(w)->nodes.empty());
+
+    const std::string file = goctest::temp_fixture("goc_reports16_turn");
+    EXPECT(goc::core::save_world_state(w, "New City #4244", file));
+    auto other = std::make_unique<World>();
+    World& b = *other;
+    goc::core::CityGenParams p;
+    p.seed = 4244;
+    EXPECT(l58_install(b, p));
+    b.set_ticks_per_week(w.ticks_per_week());   // a load converts the week's progress to another length
+    const bool loaded = goc::core::load_world_state(b, "New City #4244", file);
+    EXPECT(loaded);
+    std::error_code ec;
+    fs::remove(file, ec);
+    if (!loaded) return;
+    b.scheduler().set_speed_level(0);
+    EXPECT(mover(b) && (mover(b)->flags54 & 2u) != 0 && mover(b)->nodes.size() == mover(w)->nodes.size());
+
+    const auto parted = [&] {
+        const auto x = goc::core::debug_save_section_hashes(w), y = goc::core::debug_save_section_hashes(b);
+        std::string parts = x.size() == y.size() ? "" : " (sections)";
+        for (std::size_t i = 0; i < x.size() && i < y.size(); ++i)
+            if (x[i] != y[i] && x[i].first != "hdr_meta") parts += " " + x[i].first;
+        return parts;
+    };
+    EXPECT_EQ(w.week_progress_ticks(), b.week_progress_ticks());   // a match's week ends on one tick for all
+    for (World* x : {&w, &b}) l58_end_week_now(*x);
+    EXPECT(parted().empty());
+    for (guard = 0; w.week() == week0 && guard < 20000; ++guard) l58_tick(w), l58_tick(b);
+    EXPECT(w.week() != week0);
+    EXPECT_EQ(w.week(), b.week());
+    for (World* x : {&w, &b}) {
+        x->set_ticks_per_week(30000);
+        EXPECT(mover(*x) && mover(*x)->nodes.empty() && (mover(*x)->flags54 & 2u) == 0);
+    }
+    for (int k = 0; k <= 600; ++k) {
+        if (k % 20 == 0) {
+            const std::string parts = parted();
+            EXPECT(parts.empty());
+            if (!parts.empty()) {
+                std::printf("  %d ticks into the new week the two differ in%s\n", k, parts.c_str());
+                break;
+            }
+        }
+        l58_tick(w);
+        l58_tick(b);
+    }
 }
 
 // A man still walking to the car (or boarding) at the reset: the trip is erased, the
@@ -304,7 +391,7 @@ GOC_TEST(w51l58_reset_drops_a_fetch_and_leaves_the_car) {
     const auto g = static_cast<std::size_t>(t->hg);
     // End this week before the walk to the sedan can finish.
     EXPECT(w.driving().fetching(t->t1 - 1));
-    w.set_ticks_per_week(1);
+    l58_end_week_now(w);
     const Entity car0 = w.entities().all()[t->car];
     // The person reset must leave the car in place. The subsequent gang-wide
     // HQ garage pass is allowed to choose a different parking space.

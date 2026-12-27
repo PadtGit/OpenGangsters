@@ -275,6 +275,8 @@ void SessionTick::sound_feed(const present::Camera& cam,
     lis.paused = world.scheduler().paused();
     // The week-complete latch (+0x16E8) holds the street's sound (0x709380).
     lis.hold = week_end_.active;
+    // It is up until "Begin the Working Week": the paper and the planning book are silent, too.
+    lis.planning = world.planning();
     // The Rooftop / City Plan frame's listener (0x754E30, 0x4EC770
     // -> 0x6A6D60, whose a4 zoom flag is 0).
     if (map_listener_) {

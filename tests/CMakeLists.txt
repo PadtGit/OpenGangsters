@@ -464,6 +464,7 @@ add_executable(goc_tests
     test_online_list.cpp
     test_online_room.cpp
     test_same_everywhere.cpp
+    test_lane_reports16.cpp
     test_web_openssl.cpp
     test_bug_fix_list.cpp
     test_custom_game.cpp

@@ -233,6 +233,11 @@ int size_class(const core::CityGrid& grid, const data::EconState& econ, int x, i
 // cells, else clears them. With `econ == nullptr` a type-7 cell fills nothing.
 void footprint_paint(const core::CityGrid& grid, const data::EconState* econ, int x, int y,
                      bool on, std::vector<std::uint8_t>& plane);
+// 0x688BA0 (thunk 0x4083D2): vt+0x70 on every set cell of a plane, so a booked order's main cells
+// become whole buildings again (the card's Edit 0x5B3440, "Only this much" 0x5B9C00, a report's
+// map 0x6C8EA0, the Employ Police planes 0x5BB630).
+void footprint_paint_all(const core::CityGrid& grid, const data::EconState* econ,
+                         std::vector<std::uint8_t>& plane);
 
 // (lane police2): 0x5BB630 (T:0x407969; from the lawyer page's refresh
 // 0x600940 and 0x5B5340), the Employ Police card's eleven crime-type planes panel+12184 + 16t and

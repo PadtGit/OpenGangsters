@@ -216,15 +216,41 @@ GOC_TEST(sweep15_weekly_reset_clears_without_notices) {
     m.slot = {9, 8, 0, 0};
     m.count = 2;
     m.gang_bits = 0x5;
+    m.gang_high = 3;
     m.pending1 = 9;
     ws.weekly_reset();
     EXPECT_EQ(static_cast<int>(ws.keeper(5).count), 0);
     EXPECT_EQ(static_cast<int>(ws.keeper(5).gang_bits), 0);
+    EXPECT_EQ(static_cast<int>(ws.keeper(5).gang_high), 0);
     EXPECT_EQ(ws.keeper(5).pending1, 0u);
     EXPECT_EQ(ws.keeper(5).slot[0], 9u);   // the dwords stay (count = 0)
 }
 
 // ---- 0x462820 territory byte + the +0x524 move ------------------
+GOC_TEST(cg16_witness_reused_slot_tracks_the_current_racket_owner) {
+    EntityStore es;
+    es.add(gangster(100, 1, 20, 20));
+    std::vector<GangDef> gangs(8);
+    Cell home;
+    home.type = 3;
+    home.racket_gang = 2;
+    WitnessSystem ws;
+    MarkerWitness m;
+    // Four sightings by gang 7 have wrapped the count back to slot zero.
+    m.gang_bits = 0xff;
+    m.gang_high = 0xf;
+    std::vector<WitnessPost> posts;
+    for (unsigned tick = 0; !m.count && tick < 16; ++tick)
+        ws.on_gangster_seen(m, 77, home, 1, es, gangs, tick, 2, posts);
+    EXPECT_EQ(static_cast<int>(m.count), 1);
+    EXPECT_EQ(m.slot_gang(0), 2);
+    EXPECT_EQ(m.slot_gang(1), 7);
+    EXPECT_EQ(gangs[2].witness_count, 1);
+    ws.prune(m, 100, 100, es, gangs);
+    EXPECT_EQ(gangs[2].witness_count, 0);
+    EXPECT_EQ(gangs[7].witness_count, 0);
+}
+
 GOC_TEST(sweep15_territory_update_moves_the_on_turf_count) {
     if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
     auto w = world_of("Scene1");

@@ -25,6 +25,7 @@
 #include "game/ui/book/gang_page.h"
 #include "game/ui/book/gang_tabs.h"
 #include "game/ui/book_layout.h"
+#include "present/camera/camera.h"
 #include "present/views/gang_art.h"
 #include "present/views/gang_text.h"
 #include "present/views/poi_icons.h"
@@ -520,6 +521,8 @@ GOC_TEST(cg16_gangs_have_colours_and_pictures) {
     }
     EXPECT_EQ(texts.size(), 8u);
     EXPECT_EQ(maps.size(), 8u);
+    for (const auto c : {goc::present::gang_text_colour_row(6), goc::present::gang_map_colour_row(6)})
+        EXPECT(std::max({c.r, c.g, c.b}) < 64);
     goc::platform::Vfs vfs{GOC_GAME_ROOT};
     goc::game::AppAssets assets;
     if (!assets.load(vfs)) { std::puts(kNoGame); return; }
@@ -614,6 +617,99 @@ GOC_TEST(cg16_gangs_a_snitch_answers_for_all) {
     for (std::size_t at = 0; (at = r.st.dip_text.find("'s hoods", at)) != std::string::npos; ++at) ++hoods;
     EXPECT_EQ(hoods, 3u);
     EXPECT(shown(194, false) && shown(237, true));
+}
+
+GOC_TEST(cg16_gangs_diplomacy_bookmark) {
+    rev3::BookRig r("gangs_bookmark");
+    if (!r.load()) { std::puts(kNoGame); return; }
+    book::DiplomacyPage page(r.bx());
+    rev3::WidgetList wl;
+    page.layout(goc::game::ui::page_space(640, 480), wl);
+    EXPECT(!rev3::find_widget(wl, book::kGangSwitchId));
+
+    for (int gangs : {5, 8}) {
+        EXPECT(many_gangs(r, gangs));
+        r.st.left_mode = decltype(r.st.left_mode)::Diplomacy;
+        r.st.right_mode = decltype(r.st.right_mode)::Diplomacy;
+        r.st.second_gangs = false;
+        for (int width : {640, 800, 1024, 1600}) {
+            goc::present::Framebuffer fb;
+            fb.w = width;
+            fb.h = width * 3 / 4;
+            fb.px.resize(static_cast<std::size_t>(width) * fb.h);
+            goc::present::Camera cam;
+            goc::game::Selection sel;
+            goc::game::FrameContext frame{fb, cam, 1, sel};
+            const auto ps = goc::game::ui::page_space(fb.w, fb.h);
+            std::set<std::array<int, 3>> colours;
+            for (int side = 0; side < 2; ++side) {
+                wl.clear();
+                page.layout(ps, wl);
+                const auto* arrow = rev3::find_widget(wl, book::kGangSwitchId);
+                const auto* free = rev3::find_widget(wl, book::kDiploTabId0 + 4);
+                const auto* snitch = rev3::find_widget(wl, book::kDiploSnitchTabId0);
+                EXPECT(arrow && free && snitch);
+                if (!arrow || !free || !snitch) return;
+                const auto a = arrow->rect;
+                EXPECT(a.x == free->rect.x && a.w == free->rect.w);
+                EXPECT_EQ(free->rect.y + free->rect.h, a.y);
+                EXPECT_EQ(a.y + a.h, snitch->rect.y);
+                EXPECT(wl.at(a.x + a.w / 2, a.y - 1) == free);
+                EXPECT(wl.at(a.x + a.w / 2, a.y + a.h) == snitch);
+                r.screen->draw(frame);
+                for (int i = 0; i < 4; ++i) {
+                    const int row = 4 * side + i;
+                    const auto* tab = rev3::find_widget(wl, book::kDiploTabId0 + i);
+                    EXPECT((tab != nullptr) == (row < gangs));
+                    if (!tab) continue;
+                    const int mid = tab->rect.y + tab->rect.h / 2;
+                    const auto& c = fb.px[static_cast<std::size_t>(mid) * width + ps.X(19)];
+                    EXPECT(colours.insert({c.r, c.g, c.b}).second);
+                    const float x = static_cast<float>(tab->rect.x + tab->rect.w / 2);
+                    const float y = static_cast<float>(tab->rect.y + tab->rect.h / 2);
+                    EXPECT(r.screen->click(frame, x, y));
+                    EXPECT_EQ(r.st.dip_gang, r.world.gang_of_colour_row(row));
+                }
+                const int selected = r.st.dip_gang;
+                EXPECT(r.screen->click(frame, static_cast<float>(a.x + a.w / 2), static_cast<float>(a.y + a.h / 2)));
+                EXPECT_EQ(r.st.second_gangs, side == 0);
+                EXPECT_EQ(r.st.dip_gang, selected);
+            }
+            EXPECT_EQ(static_cast<int>(colours.size()), gangs);
+        }
+    }
+
+    // The same arrow pages the questions while keeping the selected informant.
+    book::snitch_fill_tabs(r.st, r.world);
+    r.st.dip_toggle.fill(false);
+    const auto ps = goc::game::ui::page_space(800, 600);
+    const auto press = [&](int id) {
+        wl.clear();
+        page.layout(ps, wl);
+        const auto* item = rev3::find_widget(wl, id);
+        if (!item || !item->on_click) return false;
+        item->on_click();
+        return true;
+    };
+    EXPECT(press(book::kDiploSnitchTabId0));
+    EXPECT_EQ(r.st.dip_snitch, 0);
+    int slot = 0;
+    while (slot < 4 && (r.world.gang_of_colour_row(slot) == static_cast<int>(r.human()) ||
+                        r.world.gang_of_colour_row(slot + 4) == static_cast<int>(r.human()))) ++slot;
+    EXPECT(slot < 4);
+    if (slot == 4) return;
+    const auto first = book::BookState::dip_toggle_of(slot);
+    const auto second = book::BookState::dip_toggle_of(slot + 4);
+    EXPECT(press(book::kDiploStanceId0 + slot));
+    EXPECT(r.st.dip_toggle[first] && !r.st.dip_toggle[second]);
+    EXPECT(press(book::kGangSwitchId));
+    EXPECT_EQ(r.st.dip_snitch, 0);
+    EXPECT(press(book::kDiploStanceId0 + slot));
+    EXPECT(r.st.dip_toggle[first] && r.st.dip_toggle[second]);
+    EXPECT(press(book::kGangSwitchId));
+    EXPECT_EQ(r.st.dip_snitch, 0);
+    EXPECT(press(book::kDiploStanceId0 + slot));
+    EXPECT(!r.st.dip_toggle[first] && r.st.dip_toggle[second]);
 }
 
 GOC_TEST(cg16_gangs_book_tabs_turn_to_the_others) {

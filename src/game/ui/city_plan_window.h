@@ -36,6 +36,7 @@
 #include "core/map/city_grid.h"
 #include "core/sim/gang.h"
 #include "game/app_assets.h"
+#include "game/ui/legend_windows.h"
 #include "game/ui/map_drag.h"
 #include "present/views/city_plan_view.h"
 #include "present/views/iso_view.h"
@@ -57,7 +58,7 @@ public:
     std::function<void(int x, int y)> warp_cursor;
     bool drag_active() const { return drag_.active; }
 
-    explicit CityPlanWindow(const AppAssets& assets) : assets_(assets) {}
+    explicit CityPlanWindow(const AppAssets& assets) : legends(assets), assets_(assets) {}
 
     bool active() const { return active_; }
     std::uint32_t layers = 0;   // +456 (the 108-117 filter word)
@@ -66,6 +67,12 @@ public:
     // rule read (the caller points them at the session's world each frame).
     const std::vector<core::Entity>* entities = nullptr;
     const std::vector<core::GangDef>* gangs = nullptr;
+    // LEGEND-BOOK: 0x4EBF00 opens the same three legend windows as the Rooftop's 0x754960 (types 3 /
+    // 23 / 12 at (400,70), the slots this[83] / this[84] / this[85]); 0x4EE5B0 reads their picks for
+    // the bits 8 / 0x20 / 0x100. `econ` = the playing game's business table (null: the player's).
+    LegendWindows legends;
+    const std::vector<std::uint8_t>* lt_blocks = nullptr;
+    const data::EconomicsTable* econ = nullptr;
 
     // The sound listener's world point (0x4EC770): fixed at the city's
     // centre, 480 * ((32 * W) >> 1) / 32 by 480 * ((32 * H) >> 1) / 32 with W / H the block grid
@@ -86,6 +93,7 @@ public:
         fp_armed_ = false;
         fp_x0_ = -1;
         label_.clear();
+        legends.close_all();
     }
 
     // 0x4EB620: 103 (rooftop = true) / 104 toggle the footprint tool.

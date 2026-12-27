@@ -854,6 +854,8 @@ GOC_TEST(cg16_mp_the_page_starts_from_the_lobbys_choices) {
     m.opponents = 2;
     m.gametype = 1;
     m.sg_territory = 230;
+    m.sg_wealth = 250000;
+    m.sg_power = 60;
     pass(lan, all, 1);
     EXPECT(click(lan, host, all, id::kIdMultiplayer) && click(lan, host, all, id::kIdMpHost));
     EXPECT(until(lan, all, [&] { return host.page() == MenuPage::Lobby; }));
@@ -900,6 +902,10 @@ GOC_TEST(cg16_mp_the_page_starts_from_the_lobbys_choices) {
     const mp::MatchRules& r = host.lobby().rules;
     EXPECT(!r.custom() && r.economy == 1 && r.ai == 1 && r.money == 6000 && r.hoods == 6 && r.businesses == 1);
     EXPECT(r.gametype == 0 && !r.fix_original_bugs);
+    EXPECT(r.sg_territory == 100 && r.sg_wealth == 100000 && r.sg_power == 20);
+    open_page();
+    EXPECT(!host.menu.setup().rules.changed());
+    leave_by(id::kIdPageCancel);
 }
 
 // Settings made while the lobby has a ready-made city say nothing about its money, men and rivals. When the host

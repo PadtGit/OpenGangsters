@@ -657,7 +657,7 @@ GOC_TEST(mp15_06_two_hire_the_same_man) {
     EXPECT(same_city(host, guest) && host.trace == guest.trace && host.trace.size() == 2);
 }
 
-// Extort is priced per shop for every person in the match, not only for the player at this PC, and all
+// Extort costs every person in the match the same (one cell per shop, 0x49C890), and all
 // PCs agree on the answer, on the dial and on the week.
 GOC_TEST(mp15_06_everybody_extorts_at_the_same_price) {
     NEED_GAME();

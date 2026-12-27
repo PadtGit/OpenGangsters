@@ -36,8 +36,8 @@ constexpr goc::assets::Rgba kGangTextRowRgba[kMaxGangs] = {
     {0, 206, 0, 255},      // pal 8
     {107, 156, 211, 255},  // pal 227
     {242, 144, 25, 255},   // pal 209
-    // Not the original's: purple, teal, pink and a yellow dark enough to read on paper.
-    {160, 66, 206, 255}, {0, 150, 143, 255}, {232, 84, 172, 255}, {176, 144, 0, 255},
+    // Purple, teal, charcoal black and a yellow dark enough to read on paper.
+    {160, 66, 206, 255}, {0, 150, 143, 255}, {32, 35, 41, 255}, {176, 144, 0, 255},
 };
 
 // Colour row (GangDef::colour_index) -> retail text colour.
@@ -55,7 +55,7 @@ inline goc::assets::Rgba ink_colour(const goc::assets::Palette& pal, std::uint8_
 // The same four colours on the maps, a little stronger.
 constexpr goc::assets::Rgba gang_map_colour_row(int row) {
     constexpr goc::assets::Rgba kMore[kMaxGangs - kGangs] = {
-        {168, 72, 214, 255}, {0, 168, 160, 255}, {244, 112, 190, 255}, {236, 212, 40, 255}};
+        {168, 72, 214, 255}, {0, 168, 160, 255}, {36, 40, 47, 255}, {236, 212, 40, 255}};
     return row < kGangs ? gang_text_colour_row(row) : kMore[static_cast<std::size_t>(row & 3)];
 }
 

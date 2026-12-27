@@ -191,7 +191,9 @@ GOC_TEST(regrade12_riders_open_doors_and_rollover_closes) {
                      std::vector<goc::core::VehicleAuxTable::Off>(16, {-10, -10})};
     }
     w->set_vehicle_aux_table(std::move(t));
-    w->set_ticks_per_week(1500);
+    // Long enough for his trip to end in its own week: the week's end drops every trip (0x460300), and
+    // since the gang weekly frees the car too (0x6CFB30), no empty car drives on to count as parked.
+    w->set_ticks_per_week(4000);
     w->scheduler().set_speed_level(4);
     int opened = 0;
     const auto open_count = [&] {

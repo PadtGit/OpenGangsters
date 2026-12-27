@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "data/gangs.h"
@@ -130,9 +131,8 @@ public:
 
     // The inbox insert 0x481C20 -> 0x481E20, against the reader's
     // LIVE per-category lists (not a same-week key): only types 0 (an
-    // identical record text), 2 (any fight report) and 7 (any seen-rival —
-    // the compared fourth text line is EMPTY in every 0x481000 record, whose
-    // format ends in "\n") dedupe; a match closer than 1000 px drops the NEW
+    // identical record text), 2 (any fight report) and 7 (a seen-rival of the
+    // same person) dedupe; a match closer than 1000 px drops the NEW
     // record, a farther one is deleted (its serial passes to the new record)
     // and the scan goes on; every insert first evicts the category's oldest
     // record once it holds 10. Types 1, 3-6 and 8-11 never dedupe. Returns
@@ -151,6 +151,7 @@ public:
                 if (match && t.type == 0)
                     match = old.from == t.from && old.location == t.location &&
                             old.message == t.message;
+                if (match && t.type == 7) match = seen_line(old) == seen_line(t);
                 if (!match) {
                     ++i;
                     continue;
@@ -204,6 +205,17 @@ public:
     std::uint32_t purges() const { return purges_; }
 
 private:
+    // 0x481E20 @0x481E75-@0x481EC1: a type-7 record's fourth text line. The body is
+    // "From: ..\nLocation: ..\nMessage: I've just seen \n\x02<ink><name>\n\x02\x01 moving round here!\n"
+    // (0x481000, asc_79B970), so that line is the seen person's name in his gang's ink; it is empty
+    // for a person without a gang, whose name stands inside the third line.
+    static std::string_view seen_line(const Telegram& t) {
+        const std::string_view m = t.message;
+        const std::size_t at = m.find('\n');
+        if (at == std::string_view::npos) return {};
+        return m.substr(at + 1, m.find('\n', at + 1) - at - 1);
+    }
+
     // Undrained (headless) runs stay bounded, like composed().
     void retire(std::uint32_t id) {
         if (retired_.size() >= kComposedCap) retired_.erase(retired_.begin());

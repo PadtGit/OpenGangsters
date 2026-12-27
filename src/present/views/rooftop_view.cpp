@@ -129,14 +129,16 @@ void sprite(Framebuffer& fb, const Clip& c, const goc::assets::SpriteBank& b,
     }
 }
 
-// The mobile passes' centring: dest = pos - (hot + (dim+1)/2).
+// The mobile passes' centring: the frame's middle on the position. The callers pass
+// pos - (hot + (dim+1)/2) (0x4A9F60, 0x756FE0 likewise) to 0x40658C =
+// 0x6A0820, which adds the frame's hotspot back (+4 / +6) before the blit. ROOF-CAR-ALIGN: it was
+// left out here, so every vehicle sat a whole hotspot (half its frame) up and left of its road.
 void sprite_centred(Framebuffer& fb, const Clip& c,
                     const goc::assets::SpriteBank& b, int frame, int x,
                     int y) {
     if (frame < 0 || static_cast<std::size_t>(frame) >= b.size()) return;
     const goc::assets::Sprite& s = b[static_cast<std::size_t>(frame)];
-    sprite(fb, c, b, frame, x - (s.hotspot_x + ((s.w + 1) >> 1)),
-           y - (s.hotspot_y + ((s.h + 1) >> 1)));
+    sprite(fb, c, b, frame, x - ((s.w + 1) >> 1), y - ((s.h + 1) >> 1));
 }
 
 void outline(Framebuffer& fb, const Clip& c, int x0, int y0, int x1, int y1,

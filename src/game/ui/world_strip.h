@@ -211,10 +211,10 @@ public:
     // a layer slot (108..117; -1 = not a layer slot). 117 Clear passes 0.
     static int layer_mask(int id);
     // 0x754960 + the 0x407531 flag op on the view word (+0x200): a set
-    // bit clears (op 0x800000), a clear bit sets (op 1); mask 0 clears
-    // 0xFF8 (every layer bit 8..0x800).
+    // bit clears (op 0x800000), a clear bit sets (op 1) and switches its rivals
+    // off (LAYER-RADIO); mask 0 clears 0xFF8 (every layer bit 8..0x800).
     static unsigned toggle_layers(unsigned word, unsigned mask);
-    // (0x754960): the Rooftop's bit 8 (109, Lieutenant's Area) turns ON only when the local
+    // (0x754960; the City Plan's 0x4EBF00 likewise): the Rooftop's bit 8 (109, Lieutenant's Area) turns ON only when the local
     // gang's +0x108 (its lieutenant count) is non-zero: with none, nothing happens (no window, no op, the
     // bit stays clear); turning it OFF is always allowed.
     static unsigned toggle_layers_rooftop(unsigned word, unsigned mask, bool no_lieutenants) {

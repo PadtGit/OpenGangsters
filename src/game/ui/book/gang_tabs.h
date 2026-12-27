@@ -20,10 +20,11 @@ bool more_gangs(const BookContext& bx);              // more than the original's
 int gang_tab_row(const BookContext& bx, int tab);    // the colour row that tab 0 to 3 stands for now
 void show_gang_row(const BookContext& bx, int row);  // turns the tabs to the four that `row` is one of
 
-// The switch at `at`: a plate with the other gangs' colours. Nothing in a game with four gangs. `turned` runs after it.
+// The switch at `at`: a plate with a page arrow. Nothing in a game with four gangs. `turned` runs after it.
 void gang_switch_layout(const BookContext& bx, const PageSpace& ps, WidgetList& wl, const B& at,
                         std::function<void()> turned = {});
 void gang_switch_draw(const BookContext& bx, const BookPaint& p, const B& at, float mx, float my);
+void gang_switch_arrow(const BookContext& bx, const BookPaint& p, WidgetRect r, float mx, float my);
 
 // Where picture `fr` lands when it is drawn at window position (x, y) with its hot spot.
 WidgetRect picture_rect(const BookPaint& p, const std::optional<assets::SpriteBank>& bank, std::size_t fr, int x, int y);

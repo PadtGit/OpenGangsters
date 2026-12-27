@@ -174,6 +174,9 @@ bool MenuScreen::mp_set_custom(std::optional<core::CustomGame> game, const std::
             r.hoods = plain.hoods;
             r.businesses = plain.businesses;
             r.gametype = plain.gametype;
+            r.sg_territory = plain.sg_territory;
+            r.sg_wealth = plain.sg_wealth;
+            r.sg_power = plain.sg_power;
             r.fix_original_bugs = plain.fix_original_bugs;
         }
         r.set_custom(game, mod_name);

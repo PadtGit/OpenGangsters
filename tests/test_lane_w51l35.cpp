@@ -358,6 +358,89 @@ GOC_TEST(w51_550_paused_street_is_stopall_no_bed_clock_freeze) {
     EXPECT_EQ(count_beds(svc, w, lis, 0.05), std::size_t{1});
 }
 
+// The latch +0x16E8 is up through the whole planning (sampled from the "Week N has ended" box to
+// "Begin the Working Week"), so no street sound is heard over the organiser (a player's report on 1.5).
+GOC_TEST(reports16_the_street_is_silent_while_the_week_is_planned) {
+    const auto img = synth_dat(2, 1000,
+                               {{{0 | (10 << 16), 100, 1500, 22050, 22050, -10000, 10000, 0, 0, 0,
+                                  0, 0, 0, 300, 200}}});
+    auto dat = goc::assets::SoundDat::parse(img);
+    EXPECT(dat.has_value());
+    if (!dat) return;
+    SoundEventService svc;
+    svc.set_pan_curve(PanCurve::synthetic());
+    svc.set_sound_dat(&*dat);
+    goc::core::World w;
+    SoundListener lis;
+    lis.planning = true;   // the first week of a new city
+    std::size_t heard = 0;
+    const auto frames = [&](int n) {
+        for (int t = 0; t < n; ++t) {
+            heard += svc.update(w, lis, 0.05).size();
+            heard += svc.loops().size();
+        }
+    };
+    frames(200);
+    lis.hold = true;       // the box "Week N has ended"
+    frames(200);
+    lis.hold = false;
+    frames(200);
+    EXPECT_EQ(heard, std::size_t{0});
+    lis.planning = false;
+    EXPECT_EQ(count_beds(svc, w, lis, 0.05), std::size_t{1});
+}
+
+// The same in a real city: the voices that run with the week stop when its planning begins, and nothing
+// that changed meanwhile is told when the next week starts.
+GOC_TEST(reports16_a_city_is_silent_while_the_week_is_planned) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::path(GOC_GAME_ROOT) / "Scenarios", ec)) {
+        std::printf("  (skipped: no install)\n");
+        return;
+    }
+    std::ifstream f(fs::path(GOC_GAME_ROOT) / "Scenarios" / "Scene1.dat", std::ios::binary);
+    if (!f) return;
+    const goc::data::Bytes raw{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    std::vector<goc::data::Section> secs;
+    goc::data::parse_sections(goc::data::decompress(raw), secs);
+    goc::core::World w;
+    EXPECT(w.load(secs) && w.grid() != nullptr);
+    if (!w.grid()) return;
+    w.set_planning_enabled(false);
+    w.scheduler().set_speed_level(0);
+    SoundEventService svc;
+    svc.set_pan_curve(PanCurve::synthetic());
+    SoundListener lis;
+    const double ts = w.scheduler().tick_seconds();
+    // Stand by a car of the city until its engine is heard.
+    std::size_t street = 0;
+    for (int t = 0; t < 1200 && street == 0; ++t) {
+        w.advance(ts);
+        const auto& all = w.entities().all();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].kind == goc::core::EntityKind::Vehicle && all[i].on_map()) {
+                int ex = 0, ey = 0;
+                SoundEventService::entity_iso_pos(all[i], ex, ey);
+                lis.x = static_cast<float>(ex);
+                lis.y = static_cast<float>(ey);
+                break;
+            }
+        (void)svc.update(w, lis, ts);
+        street = svc.loops().size();
+    }
+    EXPECT(street > 0);
+    w.set_planning_enabled(true);
+    w.enter_planning();
+    EXPECT(w.planning());
+    lis.planning = w.planning();
+    std::size_t heard = 0;
+    for (int t = 0; t < 300; ++t) {
+        w.advance(ts);
+        heard += svc.update(w, lis, ts).size() + svc.loops().size();
+    }
+    EXPECT_EQ(heard, std::size_t{0});
+}
+
 GOC_TEST(w51_550_bed_skips_while_its_hum_plays) {
     // Base 100 ms, mod 1; the clip is 1.0 s (44100 bytes at 22050 Hz s16): 0x6A89D0
     // refuses a bed whose hum still plays, so it fires about once a second, not every 100 ms.

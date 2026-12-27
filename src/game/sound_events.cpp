@@ -783,8 +783,12 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
         }
     }
     // Prime pass: first frame (or a scene swap, detected by the cell-count
-    // change) adopts the world state without back-barking history.
-    const bool prime = !primed_ || prev_racket_.size() != n_cells;
+    // change) adopts the world state without back-barking history. So does every frame of the planning:
+    // the orders the week's end took away and what the player books make no sound, neither now nor in
+    // the first frame of the new week (retail speaks at the executors' own calls only).
+    if (lis.planning && !planning_) stop_all();
+    planning_ = lis.planning;
+    const bool prime = !primed_ || prev_racket_.size() != n_cells || planning_;
 
     // ---- the book voice: not SoundMgr, so it passes every gate, prime frames too.
     for (std::string& rel : book_voices_) {
@@ -801,7 +805,7 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
     // (they stay queued until the next run frame), no speech pump, no bed fire.
     // The Rooftop / City Plan frame calls the stop-all 0x40474B (-> 0x6ABA70) under
     // either flag (0x754E30, 0x4EC770).
-    if (lis.paused || lis.hold) {
+    if (!planning_ && (lis.paused || lis.hold)) {
         bed_clock_s_ += dt;
         if (lis.paused || lis.map_view) stop_all();
         return out;
@@ -1335,6 +1339,13 @@ std::vector<AudioEvent> SoundEventService::update(core::World& world,
             }
             prev_racket_[c] = g;
         }
+    }
+
+    // The week latch, planning: no master update (0x709380), so no speech, loop or bed.
+    if (planning_) {
+        bed_clock_s_ += dt;
+        primed_ = true;
+        return out;
     }
 
     // ---- speech pump (SoundMgr_UpdateSpeech 0x6AC400) -------------

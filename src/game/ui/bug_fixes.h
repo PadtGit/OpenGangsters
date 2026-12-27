@@ -21,6 +21,9 @@ struct BugGroup {
 
 std::span<const BugGroup> bug_groups();
 int bug_fix_count();
+inline std::string bug_fixes_button_label() {
+    return "View " + std::to_string(bug_fix_count()) + " Fixes";
+}
 // whole.
 std::string bug_fixes_markdown();
 

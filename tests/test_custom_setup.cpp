@@ -384,6 +384,29 @@ struct PageRig : goctest::menu::PaintRig {
 
 }  // namespace
 
+GOC_TEST(cg16_page_scroll_and_click_use_the_visible_row) {
+    PageRig r("custom_scroll_click");
+    if (!r.ok) { std::puts("  (skipped: no install)"); return; }
+    EXPECT(r.open(kIdNewCustomGame));
+    EXPECT(r.press(kIdSetupTab0 + static_cast<int>(RulePage::Law)));
+    goc::platform::InputFrame in;
+    in.zoom_mul = 1.2f;
+    r.step(in);
+    EXPECT_EQ(r.menu->state.scroll, 0);
+    const MenuWidget* arrow = r.item(kIdSetupPrev0);
+    EXPECT(arrow && arrow->enabled);
+    if (!arrow) return;
+    in.clicked = true;
+    in.mouse_x = in.click_x = static_cast<float>(arrow->rect.x + arrow->rect.w / 2);
+    in.mouse_y = in.click_y = static_cast<float>(arrow->rect.y + arrow->rect.h / 2);
+    in.keys.push_back(goc::platform::Key::End);
+    r.step(in);
+    const auto& police = goc::core::rule_def(Rule::Police);
+    EXPECT_EQ(r.menu->setup().rules.get(Rule::Police), police.stock - police.step);
+    EXPECT_EQ(r.menu->setup().rules.changed_count(), 1u);
+    EXPECT_EQ(r.menu->state.scroll, 0);
+}
+
 GOC_TEST(cg16_page_starts_the_game_it_shows) {
     PageRig r("custom_page");
     if (!r.ok) { std::puts("  (skipped: no install)"); return; }
@@ -704,6 +727,7 @@ GOC_TEST(cg16_page_texts_fit) {
     fits("Set by this city", 102);
     fits("Set by the mod", 102);
     fits("In Use", 56);
+    fits(goc::game::ui::bug_fixes_button_label(), 92);
     fits("Open Folder", 100);
     fits("Not used", 102);
     for (const auto& p : goc::game::ui::built_in_presets()) {
@@ -716,8 +740,15 @@ GOC_TEST(cg16_page_texts_fit) {
 GOC_TEST(cg16_bug_list_opens_from_both_places) {
     PageRig r("bug_page");
     if (!r.ok) { std::puts("  (skipped: no install)"); return; }
+    const auto check_button = [&] {
+        const auto* button = r.item(kIdBugFixes);
+        EXPECT(button && button->enabled && button->label == "View 52 Fixes");
+    };
+    r.menu->state.opt_fix_bugs = false;
     EXPECT(r.open(kIdNewCustomGame));
     EXPECT(r.press(kIdSetupTab0 + static_cast<int>(RulePage::Goals)));
+    check_button();
+    EXPECT_EQ(r.menu->setup().rules.get(Rule::FixOriginalBugs), 0);
     EXPECT(r.open(kIdBugFixes));
     EXPECT(r.menu->state.page == MenuPage::BugFixes);
     // The wheel goes to the end and stops there; so does the End key; Home goes back.
@@ -738,6 +769,7 @@ GOC_TEST(cg16_bug_list_opens_from_both_places) {
     EXPECT_EQ(r.menu->state.scroll, end);
     EXPECT(r.open(kIdPagePrimary));
     EXPECT(r.menu->state.page == MenuPage::CustomGame);
+    EXPECT_EQ(r.menu->setup().rules.get(Rule::FixOriginalBugs), 0);
     EXPECT(r.open(kIdPageCancel));
     // Game Options, Advanced Options, and back there.
     EXPECT(r.open(kIdNewGame));
@@ -745,9 +777,12 @@ GOC_TEST(cg16_bug_list_opens_from_both_places) {
     EXPECT(r.menu->state.page == MenuPage::GameOptions);
     EXPECT(r.open(kIdGameOptions));   // the same id is this page's Advanced Options
     EXPECT(r.menu->state.page == MenuPage::AdvancedOptions);
+    if (!r.menu->state.opt_fix_bugs) EXPECT(r.press(kIdFixOriginalBugs));
+    check_button();
     EXPECT(r.open(kIdBugFixes));
     EXPECT(r.menu->state.page == MenuPage::BugFixes);
     EXPECT_EQ(r.menu->state.scroll, 0);
     EXPECT(r.open(kIdPagePrimary));
     EXPECT(r.menu->state.page == MenuPage::AdvancedOptions);
+    EXPECT(r.menu->state.opt_fix_bugs);
 }

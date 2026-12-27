@@ -12946,6 +12946,10 @@ bool load_world_state(World& w, const std::string& scene, const std::string& pat
                 c.master_row == 0xFFFF && c.runner_gang >= 0 && c.runner_gang <= 3)
                 reveal_block_centre_to_host(g, c, c.runner_gang);
     }
+    // A plan saved by 1.5 or older kept every cell of a picked building: bring it to the form
+    // 0x49C890 leaves (it changes nothing in a plan booked since).
+    for (auto& plan : w.week_plans_)
+        for (CapturedOrder& c : plan.entries) w.reduce_booked_area(c.order);
     return true;
 }
 

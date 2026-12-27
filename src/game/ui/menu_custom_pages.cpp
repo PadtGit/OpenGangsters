@@ -148,7 +148,7 @@ void MenuScreen::layout_custom() {
             wd.s_pos = std::clamp(r.at, 0, r.steps);
         }
         if (r.kind == SetupRow::Kind::Rule && r.rule == core::Rule::FixOriginalBugs)
-            mp_add(kIdBugFixes, kValueX, y - 1, 100, 18, "What It Fixes", true);
+            mp_add(kIdBugFixes, kValueX, y - 1, 100, 18, bug_fixes_button_label(), true);
     }
     if (n > visible) add_scroll_bar(608, kRowY + 4, 14, kRowPitch * visible - 10, n - visible, visible);
     if (setup_tab_ == CustomSetup::kMods) {
@@ -272,11 +272,13 @@ const std::vector<MenuScreen::BugLine>& MenuScreen::bug_lines() {
     const auto wrap = [&](const std::string& t) {
         return wrap_static_lines([&](const std::string& s) { return font.text_width(s, 1); }, t, kListW);
     };
+    int number = 0;
     for (const BugGroup& g : bug_groups()) {
         if (!bug_lines_.empty()) bug_lines_.push_back({});
         bug_lines_.push_back({g.title, BugLine::Kind::title});
         for (const BugFix& f : g.fixes) {
-            for (const std::string& l : wrap(f.was)) bug_lines_.push_back({l, BugLine::Kind::was});
+            for (const std::string& l : wrap(std::to_string(++number) + ". " + f.was))
+                bug_lines_.push_back({l, BugLine::Kind::was});
             for (const std::string& l : wrap("Fixed: " + std::string(f.now))) bug_lines_.push_back({l, BugLine::Kind::now});
             bug_lines_.push_back({});
         }
@@ -323,18 +325,25 @@ void MenuScreen::add_scroll_bar(int x, int y, int w, int h, int last_top, int vi
 void MenuScreen::custom_input(const platform::InputFrame& in) {
     setup_mouse_x_ = in.mouse_x;
     setup_mouse_y_ = in.mouse_y;
-    const int page = state.page == MenuPage::BugFixes ? kListRows - 1 : setup_visible() - 1;
+    // The hit boxes still belong to this frame's layout. A simultaneous wheel
+    // or End key must not move the row underneath an arrow or slider press.
+    if (in.clicked) return;
+    const bool list = state.page == MenuPage::BugFixes;
+    const int visible = list ? kListRows : setup_visible();
+    const int rows = static_cast<int>(list ? bug_lines().size() : setup_rows_.size());
+    const int last = std::max(0, rows - visible);
+    const int page = visible - 1;
     if (in.zoom_mul != 1.0f) state.scroll += in.zoom_mul > 1.0f ? -3 : 3;
     if (state.focus_id == kIdEditPresetName && in.enter) save_preset();
-    if (state.focus_id != 0) return;
-    for (const platform::Key k : in.keys) {
+    if (state.focus_id == 0) for (const platform::Key k : in.keys) {
         if (k == platform::Key::Up) --state.scroll;
         if (k == platform::Key::Down) ++state.scroll;
         if (k == platform::Key::PageUp) state.scroll -= page;
         if (k == platform::Key::PageDown) state.scroll += page;
         if (k == platform::Key::Home) state.scroll = 0;
-        if (k == platform::Key::End) state.scroll = 1 << 20;
+        if (k == platform::Key::End) state.scroll = last;
     }
+    state.scroll = std::clamp(state.scroll, 0, last);
 }
 
 bool MenuScreen::activate_custom(const MenuWidget& w) {

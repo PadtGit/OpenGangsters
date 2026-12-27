@@ -35,6 +35,7 @@ void BookScreen::draw(FrameContext& fc) {
     }
     const PageSpace ps = page_space(out.w, out.h);
     bx_.st.face_hi = ps.hi;
+    map.legend_sync(ps, out.h, fc.wnd_scale);   // LEGEND-BOOK
     // The hi rung composes on the authored desk surround (the
     // retail 1024 model); the 640 rung keeps the plain letterbox.
     if (ps.hi)
@@ -177,6 +178,7 @@ void BookScreen::draw(FrameContext& fc) {
     diplomacy.draw_right(paint);
     // Hover hint on the curls (game/ui/book/spread_chrome).
     chrome.draw_curl_hint(paint, mx, my);
+    map.legend_draw(out, fc.wnd_scale);   // LEGEND-BOOK: a window of its own, above the book
     // PRE-WEEK PLANNING: the booked-order count rides the gang page
     // (game/ui/book/gang_page).
     draw_book_confirm();   // the 2-button confirm dialog (above)
@@ -205,6 +207,7 @@ bool BookScreen::live(const PageSpace& cps, float mx, float my) const {
         return page_live(
             chrome.confirm(), cps, mx, my);
     if (clip.setup.front.open) return page_live(gang, cps, mx, my);
+    if (map.legends.over(mx, my)) return true;   // LEGEND-BOOK
     // help: an open popup dismisses anywhere (all live);
     // the "?" pad is always live on the book spreads.
     if (chrome.help_live(cps, mx, my)) return true;

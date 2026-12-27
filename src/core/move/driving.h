@@ -255,11 +255,16 @@ public:
     // the car goal in any phase, is deleted; the CAR is untouched (none of the reset's
     // callees is a vehicle function). Walking to the car / boarding: the journey is erased
     // and the car stays parked and free. Riding: the journey turns RIDERLESS (person1 0): the
-    // car keeps its target and route and drives on alone to park (0x6121F0 case 2). Alight:
+    // car keeps its target and route and drives on alone to park (0x6121F0 case 2), unless the
+    // gang weekly frees both on its own walk (end_car_week below: every listed car). Alight:
     // the car half runs, no person half. A car in limbo has its frozen trip erased
     // in every stage. The man's own state (aboard, vehicle_index1) is cleared; the caller
     // then sets him at the HQ. Returns true when a journey was ended.
     bool reset_trip(EntityStore& entities, std::size_t person_index, MovementSystem& movement);
+    // The gang weekly on a listed car (World::weekly_gang_cars) frees its rider bank +0x28 after
+    // 0x615B90 has freed its route: every trip on it ends, a riderless one included. Each rider's
+    // own order goes in his own reset.
+    void end_car_week(EntityStore& entities, std::size_t car_index, MovementSystem& movement);
     // The car is in limbo (0x618CD0 ran): kind Unknown on no list, Pos kept.
     static bool car_in_limbo(const Entity& car) {
         return car.kind == EntityKind::Unknown && car.car_holder1 == Entity::kCarNoList;

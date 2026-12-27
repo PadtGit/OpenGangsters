@@ -76,7 +76,9 @@ GOC_TEST(regrade41_collect_area_tour) {
     EXPECT_EQ(order_time_cost(c, 100, 80, true, env), 3 * 400 + 120 * 2 + 120 * 3);
 }
 
-GOC_TEST(extort_time_counts_each_selected_shop_once_and_keeps_its_doors) {
+// 0x5679E0 case 18 (0x567EFB-0x567F41): every set cell of a visited block costs its visit. The order
+// a team lists holds one cell per building (0x49C890: reports16_a_listed_area_holds_one_cell_per_building).
+GOC_TEST(extort_time_charges_every_cell_of_the_area) {
     std::vector<Cell> cells(4);
     for (int i = 0; i < 4; ++i) {
         Cell& c = cells[static_cast<std::size_t>(i)];
@@ -94,14 +96,12 @@ GOC_TEST(extort_time_counts_each_selected_shop_once_and_keeps_its_doors) {
     Order o = make(OrderKind::ExtortBusiness, 1, 1);
     o.area.resize(200, 160);
     for (int x : {1, 2, 3, 6}) o.area.set(x, 1);
-    // No crime table here. The original AI price is still per cell.
+    // No crime table here.
     EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 4 * 260 + 2 * 200 + 240);
-    env.extort_by_business = true;
-    EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 2 * 260 + 2 * 200 + 240);
-    EXPECT_EQ(order_time_cost(o, 0, 0, true, env), 2 * 260 + 2 * 200 + 120);
+    EXPECT_EQ(order_time_cost(o, 0, 0, true, env), 4 * 260 + 2 * 200 + 120);
     EXPECT_EQ(o.area.count(), 4);
-    o.area.clear_bit(1, 1);   // two parts selected without their master
-    EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 2 * 260 + 2 * 200 + 240);
+    o.area.clear_bit(1, 1);
+    EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 3 * 260 + 2 * 200 + 240);
     o.kind = OrderKind::Recruit;
     EXPECT_EQ(order_time_cost(o, 0, 0, false, env), 3 * 240 + 2 * 200 + 240);
     o.kind = OrderKind::IntimidatePerson;
@@ -244,6 +244,83 @@ GOC_TEST(regrade41_only_this_much_trims_collect) {
     Order r = make(OrderKind::Raid, 199, 159);
     auto t2 = team_of({&r});
     EXPECT_EQ(only_this_much(t2, &r, env), -1);
+}
+
+// 0x493D40 / 0x494270: an area order of several men is cut into routes, each within the week and
+// each priced from the team's start; the men are shared out, the first routes taking the rest. A
+// route with no man refuses the list.
+GOC_TEST(reports16_an_area_order_is_cut_into_one_route_per_man) {
+    const OrderTimeEnv env;
+    Order c = make(OrderKind::CollectProtection, 0xFFFF, 0xFFFF, 4);
+    c.area.resize(40, 32);
+    for (int x = 0; x < 40; ++x) c.area.set(x, 16);   // 40 blocks, one row
+    auto t = team_of({&c});
+    t.from_col = 0;
+    t.from_row = 80;   // block (0, 16)
+    // From the start, n blocks from column k cost 240 k + 400 n + 240 (n - 1): 19 blocks, then 12
+    // (12000 exactly, still in the week), 7 and the last 2.
+    const TeamList l = team_list(t, env);
+    EXPECT_EQ(l.orders.size(), std::size_t{4});
+    EXPECT_EQ(l.routes_from, std::size_t{0});
+    const int want[4] = {19, 12, 7, 2};
+    int from = 0;
+    for (std::size_t i = 0; i < l.orders.size() && i < 4; ++i) {
+        const Order& r = *l.orders[i];
+        EXPECT_EQ(static_cast<int>(r.crew), 1);
+        EXPECT_EQ(r.area.count(), want[i]);
+        for (int x = from; x < from + want[i]; ++x) EXPECT(r.area.test(x, 16));
+        EXPECT(order_time_cost(r, 0, 80, false, env) <= kGroupTimeBudget);
+        EXPECT_EQ(l.source[i], std::size_t{0});
+        from += want[i];
+    }
+    EXPECT(group_time_check(t, env) > 0);
+    // Six men: 6 / 4 each, the first two routes one more.
+    c.crew = 6;
+    {
+        const TeamList six = team_list(t, env);
+        EXPECT_EQ(six.orders.size(), std::size_t{4});
+        const int men[4] = {2, 2, 1, 1};
+        for (std::size_t i = 0; i < six.orders.size() && i < 4; ++i)
+            EXPECT_EQ(static_cast<int>(six.orders[i]->crew), men[i]);
+    }
+    // Three men: a route is left without one. "Only this much" keeps what three can carry.
+    c.crew = 3;
+    EXPECT_EQ(group_time_check(t, env), kRefusalNotEnoughPeople);
+    EXPECT_EQ(only_this_much(t, &c, env), kRefusalOnlyThisMuch);
+    EXPECT_EQ(c.area.count(), 19 + 12 + 7);
+    EXPECT(group_time_check(t, env) > 0);
+    // One man, or a kind that does not walk an area, is left whole; so is a Recruit or an
+    // Intimidate with a person named (+0x1C).
+    const auto pieces = [&](OrderKind k, int crew, std::uint32_t target) {
+        Order o = make(k, 0xFFFF, 0xFFFF, crew);
+        o.target_index1 = target;
+        o.area.resize(200, 160);
+        for (int x = 1; x < 200; x += 5) o.area.set(x, 81);
+        auto one = team_of({&o});
+        one.from_col = 0;
+        one.from_row = 80;
+        return team_list(one, env).orders.size();
+    };
+    EXPECT_EQ(pieces(OrderKind::ExtortBusiness, 1, 0), std::size_t{1});
+    EXPECT(pieces(OrderKind::ExtortBusiness, 8, 0) > 1);
+    EXPECT(pieces(OrderKind::Explore, 8, 0) > 1);
+    EXPECT(pieces(OrderKind::Recruit, 8, 0) > 1);
+    EXPECT(pieces(OrderKind::IntimidatePerson, 8, 0) > 1);
+    EXPECT_EQ(pieces(OrderKind::Recruit, 8, 5), std::size_t{1});
+    EXPECT_EQ(pieces(OrderKind::IntimidatePerson, 8, 5), std::size_t{1});
+    EXPECT_EQ(pieces(OrderKind::Patrol, 8, 0), std::size_t{1});
+    // The routes follow the orders left whole, whatever was booked last.
+    Order a = make(OrderKind::Raid, 0, 80), b = make(OrderKind::Raid, 0, 80);
+    c = make(OrderKind::CollectProtection, 0xFFFF, 0xFFFF, 4);
+    c.area.resize(40, 32);
+    for (int x = 0; x < 40; ++x) c.area.set(x, 16);
+    auto mixed = team_of({&a, &c, &b});
+    mixed.from_col = 0;
+    mixed.from_row = 80;
+    const TeamList m = team_list(mixed, env);
+    EXPECT_EQ(m.routes_from, std::size_t{2});
+    EXPECT(m.walk() == (std::vector<std::size_t>{1, 0, 2, 3, 4, 5}));
+    EXPECT(m.source == (std::vector<std::size_t>{0, 2, 1, 1, 1, 1}));
 }
 
 namespace {

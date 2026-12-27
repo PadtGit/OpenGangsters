@@ -545,6 +545,27 @@ bool DrivingSystem::reset_trip(EntityStore& entities, std::size_t person_index,
     return ended;
 }
 
+void DrivingSystem::end_car_week(EntityStore& entities, std::size_t car_index,
+                                 MovementSystem& movement) {
+    auto& all = entities.all_mutable();
+    if (car_index >= all.size()) return;
+    const auto c1 = static_cast<std::uint32_t>(car_index) + 1;
+    for (std::size_t k = journeys_.size(); k-- > 0;) {
+        const Journey& j = journeys_[k];
+        if (j.car1 != c1) continue;
+        if (j.person1 != 0 && j.person1 <= all.size()) {
+            Entity& p = all[j.person1 - 1];
+            p.vehicle_index1 = 0;
+            p.aboard = false;
+            movement.cancel_goto(j.person1 - 1);
+        }
+        ++journeys_reset;
+        ++journeys_recalled;   // r17b: a dropped trip is counted
+        journeys_.erase(journeys_.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+    all[car_index].driver_index1 = 0;
+}
+
 bool DrivingSystem::cancel_stale_fetch(std::size_t person_index,
                                        std::uint16_t dest_col,
                                        std::uint16_t dest_row,

@@ -43,6 +43,7 @@
 //     equal and lesser nodes prepended; greater ++ equal ++ lesser) under
 //     0x493D10: order +0x68 descending, +0x68 = the global booking counter
 //     dword_79BE28++ (0x48F860 / 0x493D40) - the newest booking first.
+//     0x493D40 then cuts an area order of several men into routes (TeamList).
 //   * Each binned order (not kind 5, no assignee, time < 12000) goes to one
 //     of four lists by order +0x0C (@0x491B41): bit 2 & !bit 8 (var_BC),
 //     bit 2 & bit 8 (var_DC), !bit 2 & !bit 8 (var_FC), !bit 2 & bit 8
@@ -76,6 +77,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -169,9 +171,6 @@ struct OrderTimeEnv {
     std::function<bool(int, int)> walkable;
     // Resolve compound parts before counting visits to a block (0x568080).
     std::function<bool(int, int)> is_anchor;
-    // The player's Extort card selects whole shop footprints. Rival planning
-    // retains the original per-cell price used by its fill and priority calculations.
-    bool extort_by_business = false;
     // The team's week: kGroupTimeBudget, or a custom game's own length.
     int week() const { return crimes ? crimes->week() : kGroupTimeBudget; }
 };
@@ -227,6 +226,35 @@ struct TeamStart {
 TeamStart team_start(const GroupTimeTeam& team, const std::vector<const Order*>& recs,
                      const OrderTimeEnv& env);
 
+// 0x4917D0 and 0x48FF60, the list both walk: the team list sorted by +0x68
+// (0x493D10, the shared LCG), the start 0x499820 gives over it (team +0x250), then 0x493D40.
+//
+// 0x493D40 (thunk 0x404674) turns an area order of several men into one route per man, each
+// within the week. It takes a Collect Protection (7), Explore (0xC) or Extort (0x12), and a
+// Recruit (0xF) or Intimidate (0x13) with no target (+0x1C == 0), whose area has a cell and whose
+// crew (+0x11) is not 1. A route is a copy of the order (its own id +6 and counter +0x68, the
+// same +0x58 assignee) that 0x494270 fills: from the team's start the nearest cell of what is
+// left, then the nearest to that one, until the next would price the route (0x5679E0, always from
+// the start) over the week. A first cell already over it stays, alone. The routes share the
+// order's men: crew / n each and one more for the first crew % n, so an area that takes more
+// routes than men leaves one with no man, which 0x4917D0 refuses (-2). The copies follow the
+// orders left whole, in the order they were made.
+struct TeamList {
+    std::vector<const Order*> orders;    // by +0x68, the oldest first
+    std::vector<std::size_t> source;     // the team.orders index each comes from
+    std::size_t routes_from = 0;         // orders from here on are 0x493D40's copies
+    TeamStart start;
+    std::deque<Order> routes;            // what those point to
+    TeamList() = default;
+    TeamList(TeamList&&) = default;
+    TeamList& operator=(TeamList&&) = default;
+    TeamList(const TeamList&) = delete;
+    TeamList& operator=(const TeamList&) = delete;
+    // Positions in `orders` as the list holds them: the newest whole order first, then the copies.
+    std::vector<std::size_t> walk() const;
+};
+TeamList team_list(const GroupTimeTeam& team, const OrderTimeEnv& env);
+
 // 0x5679E0: one order's time cost from (from_col, from_row); -1 when a GoTo
 // cannot reach its destination inside the budget.
 int order_time_cost(const Order& o, int from_col, int from_row, bool car,
@@ -238,17 +266,17 @@ int order_time_cost(const Order& o, int from_col, int from_row, bool car,
 // is in booking order (the +0x68 counter).
 int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env);
 
-// One order's place on 0x4917D0's bin grid: the first person row and the
-// first slot it fills; -1 / -1 for an order not on the grid (a whole-week
+// One record's place on 0x4917D0's bin grid: the first person row and the
+// first slot it fills; -1 / -1 for a record not on the grid (a whole-week
 // order, kind 5).
 struct GroupTimePlacement {
     int row = -1;
     int slot = -1;
 };
 
-// As above; when the list fits, `placed` (if given) gets each team.orders
-// entry's place on the grid, in team.orders order.
-int group_time_check(const GroupTimeTeam& team, const OrderTimeEnv& env,
+// As above over a list already made; when it fits, `placed` (if given) gets the place of each
+// of list.orders.
+int group_time_check(const GroupTimeTeam& team, const TeamList& list, const OrderTimeEnv& env,
                      std::vector<GroupTimePlacement>* placed);
 
 // 0x60ACF0 from (col, row) sub 48/48 to the order's 0x5674D0 location (the

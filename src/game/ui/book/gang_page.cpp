@@ -423,6 +423,21 @@ std::string booked_card_target_line(const WorldQueries& wq, const core::Order& o
 // (0x417FB0). 0x473A70 (ClipB fr244 + fr254 + strip fr229) is Set Up Business's
 // type picker, not a report plate, and rows at (102,291) were its rows.
 namespace {
+
+// A booked order's area back as a selection. The order holds one cell per building
+// (World::reduce_booked_area), so 0x688BA0 (thunk 0x4083D2) paints the whole buildings again: the
+// Edit 0x5B3440 (cases 0xF / 0x12 / 0x13), "Only this much" 0x5B9C00 and a report's map 0x6C8EA0.
+std::vector<std::uint8_t> selection_of_order(const core::World& w, int kind,
+                                             const core::OrderArea& area) {
+    const core::CityGrid* g = w.grid();
+    if (!g) return {};
+    std::vector<std::uint8_t> sel =
+        ui::selection_from_area(kind, area, static_cast<int>(g->fine_width()),
+                                static_cast<int>(g->fine_height()));
+    if (!sel.empty() && ui::area_pick_mode(kind) == 3 && kind != 0x26)
+        game::footprint_paint_all(*g, w.economy() ? &w.economy()->state() : nullptr, sel);
+    return sel;
+}
 constexpr ui::B kRepPlate{36, 255, 43, 322};
 constexpr ui::B kRepPrev{258, 320, 312, 392};      // 223, LawyerLeft 26/27/44
 constexpr ui::B kRepNext{258, 358, 312, 451};      // 224, 24/25/43
@@ -795,7 +810,7 @@ void report_map_sync(const BookContext& bx) {
     const core::OrderResult& r = w.orders().result_log()[rc.result];
     const int fw = static_cast<int>(g->fine_width());
     const int fh = static_cast<int>(g->fine_height());
-    st.rep_hl = ui::selection_from_area(static_cast<int>(r.kind), r.area, fw, fh);
+    st.rep_hl = selection_of_order(w, static_cast<int>(r.kind), r.area);
     if (st.rep_hl.empty() && r.dest_col != 0xFFFF && r.dest_col < fw && r.dest_row < fh) {
         st.rep_hl.assign(static_cast<std::size_t>(fw) * fh, 0);
         st.rep_hl[static_cast<std::size_t>(r.dest_row) * fw + r.dest_col] = 1;
@@ -1765,12 +1780,8 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                                // (0x5B3440) before Edit's 0x5BA550 -> 0x5BA630 (L63) ran: erase,
                                // the 0x4917D0 re-run, the Bomb hand-back, the plane put-back with
                                // that selection, the MALE refusal voice (1e).
-                               std::vector<std::uint8_t> back_sel;
-                               if (const core::CityGrid* g = ew.grid())
-                                   back_sel = ui::selection_from_area(
-                                       static_cast<int>(bo.kind), bo.area,
-                                       static_cast<int>(g->fine_width()),
-                                       static_cast<int>(g->fine_height()));
+                               std::vector<std::uint8_t> back_sel =
+                                   selection_of_order(ew, static_cast<int>(bo.kind), bo.area);
                                // GAPUI: a booked Set Up's selection is its footprint round the
                                // order's mean cell (the row's size from a scratch picker).
                                if (bo.kind == core::OrderKind::SetUpBusiness && ew.grid() &&
@@ -1883,13 +1894,9 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                                // territory (0x5B8DC0's bitmap), as it does
                                // with its place and options: an edit that
                                // changes nothing re-books the same order.
-                               clip.area_sel.clear();
                                clip.area_sel_kind = clip.order_pending;
-                               if (const core::CityGrid* g = bx_.app.world.grid())
-                                   clip.area_sel = ui::selection_from_area(
-                                       clip.order_pending, bo.area,
-                                       static_cast<int>(g->fine_width()),
-                                       static_cast<int>(g->fine_height()));
+                               clip.area_sel = selection_of_order(bx_.app.world,
+                                                                  clip.order_pending, bo.area);
                                clip.order_status = "Editing the booked order.";
                                bx_.cues.play(UiCue::Click);
                            });
@@ -2157,9 +2164,7 @@ void GangPage::layout(const PageSpace& ps, WidgetList& wl) const {
                                 }
                             }
                             const int fw = static_cast<int>(g->fine_width());
-                            const int fh = static_cast<int>(g->fine_height());
-                            std::vector<std::uint8_t> sel =
-                                ui::selection_from_area(v->kind, ra, fw, fh);
+                            std::vector<std::uint8_t> sel = selection_of_order(w, v->kind, ra);
                             if (!sel.empty()) {
                                 int fc0 = -1, fr0 = -1;
                                 (void)ui::sel_first_0x411f90(sel, fw, fc0, fr0);
@@ -2364,9 +2369,7 @@ void GangPage::card_refused(const core::Order& o, const CmdResult& booked) const
         bx_.refusal_voice(booked.refusal);
     const int k = static_cast<int>(o.kind);
     if (booked.refusal == core::kRefusalOnlyThisMuch && !booked.area.empty() && world.grid()) {
-        clip.area_sel = ui::selection_from_area(
-            k, booked.area, static_cast<int>(world.grid()->fine_width()),
-            static_cast<int>(world.grid()->fine_height()));
+        clip.area_sel = selection_of_order(world, k, booked.area);
         clip.area_sel_kind = k;
         clip.map_dirty = true;
     }

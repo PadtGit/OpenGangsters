@@ -254,6 +254,13 @@ GOC_TEST(world_strip_overlay_layers_0x754960) {
     EXPECT_EQ(WorldStripWindow::toggle_layers(0u, 0x10u), 0x10u);
     EXPECT_EQ(WorldStripWindow::toggle_layers(0x810u, 0x10u), 0x800u);
     EXPECT_EQ(WorldStripWindow::toggle_layers(0x10u, 0x800u), 0x810u);
+    // LAYER-RADIO (0x759DA0 @ 0x4F03E0): the four shaded layers switch each other
+    // off, and so do Controlled Businesses and Business Types; the others stand beside them.
+    for (const unsigned a : {0x10u, 0x80u, 0x200u, 0x400u})
+        for (const unsigned b : {0x10u, 0x80u, 0x200u, 0x400u})
+            if (a != b) EXPECT_EQ(WorldStripWindow::toggle_layers(a | 0x848u, b), b | 0x848u);
+    EXPECT_EQ(WorldStripWindow::toggle_layers(0x20u, 0x100u), 0x100u);
+    EXPECT_EQ(WorldStripWindow::toggle_layers(0x110u, 0x20u), 0x30u);
     // Clear = {0x800000, 4088}: bits 8..0x800 go, the low view bits stay.
     EXPECT_EQ(WorldStripWindow::toggle_layers(0xFFFu, 0u), 7u);
     // The draw's 8-step tint table (0x756FF9-0x757041), index LV >> 5.

@@ -19,8 +19,10 @@
 #include "game/target_gate.h"
 #include "game/ui/book_layout.h"
 #include "game/ui/book_map.h"
+#include "game/ui/hud_style.h"
 #include "game/ui/scaled_blit.h"
 #include "game/world_queries.h"
+#include "present/views/gang_text.h"
 
 namespace goc::game::ui::book {
 
@@ -62,7 +64,6 @@ constexpr B kBName[3] = {{120, 63, 146, 78}, {120, 78, 146, 96}, {120, 93, 146, 
 constexpr B kBBanner{62, 46, 95, 50};         // +120
 constexpr B kBList{46, 287, 55, 348};         // +944 Diplomacy1 fr3
 constexpr B kBRow0{60, 304, 74, 351};         // +950 + 20i
-constexpr B kBSwitch{263, 126, 336, 158};     // the switch to the other gangs, under the column's button
 constexpr int kRows = 7, kRowPitch6 = 13, kRowPitch8 = 16, kRowW6 = 194, kRowW8 = 237;
 // The snitch's money clip on the right page (+1090 ...).
 constexpr B kBClip{425, 344, 535, 430};       // LL fr97
@@ -81,6 +82,27 @@ WidgetRect tab_rect(const PageSpace& ps, const B& base, int i) {
 }
 WidgetRect btn_rect(const PageSpace& ps, const B& b, int w6, int h6) {
     return {ps.BX(b), ps.BY(b), ps.W(w6), ps.W(h6)};
+}
+
+// Four gang colours, Unattached, the page arrow, then three informants.
+// Round shared edges once so there are no dead strips between hit targets.
+constexpr int kPageTab = 5;
+WidgetRect compact_tab(const PageSpace& ps, int slot) {
+    const int top = ps.BY(kBGangTabs), bottom = ps.BY({0, 457, 0, 584});
+    const auto edge = [&](int i) { return top + (bottom - top) * i / 9; };
+    return {ps.X(12), edge(slot), ps.X(44) - ps.X(12), edge(slot + 1) - edge(slot)};
+}
+
+// A strip of the same colour as the map marker stays visible even when
+// the portrait is dark or selected. Leave the red selection outline clear.
+void draw_gang_band(const BookPaint& p, int tab, int row) {
+    const PageSpace& ps = p.ps;
+    const auto r = compact_tab(ps, tab);
+    const int x = ps.X(17), y = r.y + r.h / 4;
+    const int rim = std::max(1, ps.W(1)), w = std::max(2, ps.W(4)), h = r.h / 2;
+    fill_rect_alpha(p.out, x - rim, y - rim, w + 2 * rim, h + 2 * rim, {57, 39, 26, 255}, 255);
+    fill_rect_alpha(p.out, x, y, w, h, present::gang_map_colour_row(row), 255);
+    fill_rect_alpha(p.out, x, y, rim, h, {255, 255, 255, 255}, 80);
 }
 [[maybe_unused]] B row_b(int i) {
     return {kBRow0.x6, static_cast<short>(kBRow0.y6 + kRowPitch6 * i), kBRow0.x8,
@@ -181,13 +203,18 @@ void DiplomacyPage::layout(const PageSpace& ps, WidgetList& wl) const {
     BookState& st = bx_.st;
     const core::World& world = bx_.app.world;
     const std::size_t human = human_gang_slot(world);
+    const bool compact = more_gangs(bx_);
+    const auto gang_rect = [&](int i) { return compact ? compact_tab(ps, i) : tab_rect(ps, kBGangTabs, i); };
+    const auto snitch_rect = [&](int i) {
+        return compact ? compact_tab(ps, kPageTab + 1 + i) : tab_rect(ps, kBSnitchTabs, i);
+    };
     // 709-713: the gang tabs (Red, Green, Blue, Orange; 713 Unattached has no
     // recode list). 0x5ECBA0: picks the gang, leaves the snitch (book+17756 = -1) and
     // shows the card again (book+17080 = 1).
     for (int i = 0; i < 4; ++i) {
         const int g = gang_of_tab(world, gang_tab_row(bx_, i));
         if (g < 0) continue;
-        wl.add(kDiploTabId0 + i, tab_rect(ps, kBGangTabs, i), [this, g] {
+        wl.add(kDiploTabId0 + i, gang_rect(i), [this, g] {
             bx_.st.dip_gang = g;
             bx_.st.dip_unattached = false;
             bx_.st.dip_snitch = -1;
@@ -195,11 +222,15 @@ void DiplomacyPage::layout(const PageSpace& ps, WidgetList& wl) const {
             bx_.cues.play(UiCue::Click);
         });
     }
-    gang_switch_layout(bx_, ps, wl, kBSwitch);
+    if (more_gangs(bx_))
+        wl.add(kGangSwitchId, compact_tab(ps, kPageTab), [this] {
+            bx_.st.second_gangs = !bx_.st.second_gangs;
+            bx_.cues.play(UiCue::Click);
+        });
     // 713 Unattached (0x5ECBA0; +17108 = 2 on the buildings tray, 0x5ECBA0):
     // the people tray's list 17 (0x751140: cat 3, sub 6), no card.
     if (st.dip_tray == 0)
-        wl.add(kDiploTabId0 + 4, tab_rect(ps, kBGangTabs, 4), [this] {
+        wl.add(kDiploTabId0 + 4, gang_rect(4), [this] {
             bx_.st.dip_unattached = true;
             bx_.st.dip_snitch = -1;
             bx_.cues.play(UiCue::Click);
@@ -210,10 +241,10 @@ void DiplomacyPage::layout(const PageSpace& ps, WidgetList& wl) const {
     // snitch chosen, his offer text (0x751370), the left clipboard list off.
     for (int k = 0; k < 3; ++k) {
         if (st.dip_tab_state[static_cast<std::size_t>(k)] == 2) {
-            wl.add(kDiploSnitchTabId0 + k, tab_rect(ps, kBSnitchTabs, k));
+            wl.add(kDiploSnitchTabId0 + k, snitch_rect(k));
             continue;
         }
-        wl.add(kDiploSnitchTabId0 + k, tab_rect(ps, kBSnitchTabs, k), [this, k] {
+        wl.add(kDiploSnitchTabId0 + k, snitch_rect(k), [this, k] {
             BookState& s = bx_.st;
             if (s.dip_snitch == k) return;
             bx_.cues.play(UiCue::Click);
@@ -482,14 +513,12 @@ void DiplomacyPage::draw_cards(const BookPaint& p, float mx, float my) const {
     p.put_hotB(a.mg_lr, 67 + static_cast<std::size_t>(st.dip_sort), card_sort_item(st.dip_sort));
 }
 
-void DiplomacyPage::draw(const BookPaint& p, float mx_, float my_) const {
-    const core::World& world = bx_.app.world;
-    BookState& st = bx_.st;
-    present::Framebuffer& out = p.out;
+namespace {
+void draw_tab_strips(const BookContext& bx_, const BookPaint& p) {
+    const auto& world = bx_.app.world;
+    const auto& a = bx_.app.assets;
+    const auto& st = bx_.st;
     const PageSpace& ps = p.ps;
-    const AppAssets& a = bx_.app.assets;
-    const std::size_t human = human_gang_slot(world);
-    const Rgba ink = bx_.inks.ink;
     // ---- the tab strips (0x4785D0 L53, L121): a cover on an empty slot ----
     p.put_hotB(a.mg_dp, 0, kBGangTabs);
     const auto item = [&](const B& base, int i, std::size_t fr) {
@@ -526,12 +555,74 @@ void DiplomacyPage::draw(const BookPaint& p, float mx_, float my_) const {
     }
     // 0x4785D0 fL57-L63 / 0x629B10: the strip states are the tab bytes (+17704..), the selected
     // snitch forced to 1: frame 39 + k lit, 42 + k covered (state 2), nothing for state 0.
-    p.put_hotB(a.mg_dp, 35, kBSnitchTabs);
+    B snitches = kBSnitchTabs;
+    if (more_gangs(bx_)) {
+        // Reuse the first empty snitch tab for the arrow. Keep just this
+        // tab from the three-tab strip before drawing the real strip below.
+        p.put_hotB(a.mg_dp, 35, kBSnitchTabs);
+        // Frame 42 has its own hotspot. Align its top with the portrait
+        // at native row 5 (640) or 7 (800), before the strip is scaled.
+        B cover = kBSnitchTabs;
+        --cover.y6;
+        cover.y8 -= 2;
+        item(cover, 0, 42);
+        snitches.y6 += 52;
+        snitches.y8 += 65;
+        std::fill(p.out.px.begin() + ps.BY(snitches) * p.out.w, p.out.px.end(), Rgba{0, 0, 0, 0});
+    }
+    p.put_hotB(a.mg_dp, 35, snitches);
     for (int i = 0; i < 3; ++i) {
         const int state = st.dip_snitch == i ? 1 : st.dip_tab_state[static_cast<std::size_t>(i)];
-        if (state == 1) item(kBSnitchTabs, i, 39 + static_cast<std::size_t>(i));
-        else if (state == 2) item(kBSnitchTabs, i, 42 + static_cast<std::size_t>(i));
+        if (state == 1) item(snitches, i, 39 + static_cast<std::size_t>(i));
+        else if (state == 2) item(snitches, i, 42 + static_cast<std::size_t>(i));
     }
+}
+
+// Compose the nine tabs at the sprite bank's native resolution, including
+// highlights and covers. Only this narrow strip is shortened to fit the book.
+void draw_diplomacy_tabs(const BookContext& bx, const BookPaint& p, float mx, float my) {
+    if (!more_gangs(bx)) {
+        draw_tab_strips(bx, p);
+        return;
+    }
+    const PageSpace& ps = p.ps;
+    PageSpace native;
+    native.hi = ps.hi;
+    native.ox = -native.BX(kBGangTabs);
+    native.oy = -native.BY(kBGangTabs);
+    present::Framebuffer strip;
+    strip.w = ps.hi ? 46 : 34;
+    strip.h = ps.hi ? 534 + 65 : 416 + 52;
+    strip.px.assign(static_cast<std::size_t>(strip.w * strip.h), Rgba{0, 0, 0, 0});
+    draw_tab_strips(bx, BookPaint{strip, native, p.assets});
+    assets::Tile art;
+    art.w = strip.w;
+    art.h = strip.h;
+    art.pixels = std::move(strip.px);
+    const auto first = compact_tab(ps, 0), last = compact_tab(ps, 8);
+    draw_tile_scaled(p.out, art, ps.BX(kBGangTabs), first.y, static_cast<int>(art.w * ps.s),
+                     last.y + last.h - first.y);
+    for (int i = 0; i < kGangs; ++i) {
+        const int row = gang_tab_row(bx, i);
+        if (gang_of_tab(bx.app.world, row) >= 0) draw_gang_band(p, i, row);
+    }
+    // The raised left rim sits outside the tab's recessed face.
+    auto face = compact_tab(ps, kPageTab);
+    face.x += ps.W(4);
+    face.w -= ps.W(4);
+    gang_switch_arrow(bx, p, face, mx, my);
+}
+}  // namespace
+
+void DiplomacyPage::draw(const BookPaint& p, float mx_, float my_) const {
+    const core::World& world = bx_.app.world;
+    BookState& st = bx_.st;
+    present::Framebuffer& out = p.out;
+    const PageSpace& ps = p.ps;
+    const AppAssets& a = bx_.app.assets;
+    const std::size_t human = human_gang_slot(world);
+    const Rgba ink = bx_.inks.ink;
+    draw_diplomacy_tabs(bx_, p, mx_, my_);
     p.put_hotB(a.mg_dp, 32, kBColumn);
     if (st.dip_list) {
         const int x = ps.hi ? kBColumnItem0.x8 : kBColumnItem0.x6;
@@ -539,7 +630,6 @@ void DiplomacyPage::draw(const BookPaint& p, float mx_, float my_) const {
         p.put_at(a.mg_dp, 33, ps.ox + static_cast<int>(static_cast<float>(x) * ps.s),
                  ps.oy + static_cast<int>(static_cast<float>(y) * ps.s), true);
     }
-    gang_switch_draw(bx_, p, kBSwitch, mx_, my_);
     p.put_hotB(a.mg_ll1, 29, ui::kBCardPlate);
     // ---- the gang: the boss's card, the five settings, both sides' marks ----
     if (!st.dip_unattached && st.dip_gang >= 0 && st.dip_card_shown &&
