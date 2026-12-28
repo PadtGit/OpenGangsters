@@ -3,8 +3,6 @@
 [![Platform: Windows, Linux and macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)](#download)
 [![Latest release](https://img.shields.io/github/v/release/daleeb/OpenGangsters?label=latest%20release&color=brightgreen)](../../releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/daleeb/OpenGangsters/total?label=downloads&color=brightgreen)](../../releases)
-[![Linux build](https://img.shields.io/github/actions/workflow/status/daleeb/OpenGangsters/linux.yml?branch=main&label=linux%20build)](../../actions/workflows/linux.yml)
-[![macOS build](https://img.shields.io/github/actions/workflow/status/daleeb/OpenGangsters/macos.yml?branch=main&label=macos%20build)](../../actions/workflows/macos.yml)
 [![Issues](https://img.shields.io/github/issues/daleeb/OpenGangsters?label=issues)](../../issues)
 [![Stars](https://img.shields.io/github/stars/daleeb/OpenGangsters?style=flat&label=stars&color=yellow)](../../stargazers)
 
