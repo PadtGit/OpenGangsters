@@ -75,9 +75,11 @@ enum class CmdId : std::uint16_t {
     SellVehicle = 34,        // cmd34 0x685BC0 -> 0x685CC0
     SetManagerWage = 35,     // cmd35 pay entity 0x686220 (Order_SetManagerWage, widget 410)
     SetTrading = 36,         // Commence / Cease Trading: 0x407112(x, y, on) -> 0x686300
+    SetRepair = 37,          // Repair Business: 0x4084B3(x, y, on) -> 0x6864F0
     BookShutdown = 38,       // 0x686610 (flags &~0x100 | 0xC0)
     BookSale = 39,           // 0x686740 ((flags & 0xFCBF) | 0x240)
     SackManager = 40,        // 0x686870 (building-panel sack, confirm mode 5)
+    ReturnManager = 41,      // 0x686960 (building-panel Return to Base)
     SetStance = 45,          // cmd45_emit_set_gang_stance 0x686A90
     HireAllToPool = 47,      // personnel widget 233 0x6818F0 -> 0x681980
     LieutenantArea = 48,     // (8): 0x755FF0's +0x200 & 8 arm (no net cmd)
@@ -449,6 +451,8 @@ public:
     // ---- the building panel ----------------------------------------------------
     // Widget 100, Commence / Cease Trading (0x686300) on the panel's MASTER cell (fc, fr).
     CmdResult set_trading(const CellToggleCmd& c);
+    // Widget 101, Repair Business (0x6864F0) on the panel's MASTER cell: pay for its works or not.
+    CmdResult set_repair(const CellToggleCmd& c);
     // The confirm-page verbs take the SELECTED cell and resolve its master
     // (WorldQueries::biz_cell) like the panel; refusals carry the shared
     // biz_action_gates deny line (the one-classifier contract).
@@ -457,6 +461,7 @@ public:
     CmdResult book_sale(const CellGangCmd& c);
     // entity = the sacked manager.
     CmdResult sack_manager(const CellGangCmd& c);
+    CmdResult return_manager(const CellGangCmd& c);
 
     // ---- resources -----------------------------------------------------------
     // The eight Resources commands. A refused buy

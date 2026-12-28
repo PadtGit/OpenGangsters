@@ -668,7 +668,13 @@ const core::Cell* WorldQueries::biz_cell(int fc, int fr) const {
 bool WorldQueries::biz_ours(const core::Cell* cc) const {
     const int human = viewer();
     if (!cc || human < 0) return false;
-    if (cc->racket_gang == human || cc->runner_gang == human) return true;
+    return cc->racket_gang == human || biz_run(cc);
+}
+
+bool WorldQueries::biz_run(const core::Cell* cc) const {
+    const int human = viewer();
+    if (!cc || human < 0) return false;
+    if (cc->runner_gang == human) return true;
     if (cc->premises && cc->premises->owner_gang == human) return true;
     if (cc->runner_entity != 0) {
         const auto& all = w_.entities().all();

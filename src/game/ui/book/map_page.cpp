@@ -80,11 +80,21 @@ bool building_stage_ok(const BookState& st, const core::CityGrid& g, int c, int 
     if (k == core::OrderKind::RunBusiness) return st.strip_cover.sites.run.test(c, r);
     if (k == core::OrderKind::GuardLocation) return st.strip_cover.sites.guard.test(c, r);
     // Smash Up / Torch / Bomb (pages 18 / 20 / 21) hand
-    // the +0xEC plane to 0x5AB150 (0x5B1D70 cases 0x12 / 0x14 / 0x15).
+    // the +0xEC plane to 0x5AB150 (0x5B1D70 cases 0x12 / 0x14 / 0x15). R16-RAID: Raid (page 16)
+    // +0x2FC and Export (page 6) +0x35C. Both fell through to stage_cell_ok, which took any known
+    // building: City Hall, the player's own office (player report on 1.5).
     if (const game::SiteMask* tp =
             game::target_page_plane(st.strip_cover.sites, static_cast<int>(k)))
         return tp->test(c, r);
     return game::stage_cell_ok(g, c, r, human, k);
+}
+
+// R16-RAID: the Rooftop's edge forgiveness is for a miss beside a building. A press on a building
+// the order does not take picks nothing (0x7564E0 acts on a lit cell only); it used to take a
+// neighbour within two cells, so a press on the player's own office could raid the shop next door.
+int snap_radius(const core::CityGrid& g, int c, int r, int level) {
+    const core::Cell* cell = g.at(static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(r));
+    return cell && cell->type >= 1 && cell->type <= 10 ? 0 : ui::book_snap_radius(level);
 }
 
 // A Ground area page's own plane - Adjust
@@ -354,8 +364,10 @@ void MapPage::rebuild(const PageSpace& ps, float mx, float my) const {
     const bool law_lit = clip.left_mode == BookLeft::Lawyer &&
                          clip.law_report == kLawRepLegal && !clip.law_hl.empty();
     // Last Week's Orders' selection plane (0x6C8710 -> 0x6C8EA0 / 0x5B0FA0).
-    const bool rep_lit = clip.left_mode == BookLeft::Gang && clip.report_tab == 1 &&
-                         !clip.book_open && !clip.rep_hl.empty();
+    // BOOK-02: This Week's too.
+    const bool rep_lit = clip.left_mode == BookLeft::Gang &&
+                         (clip.report_tab == 0 || clip.report_tab == 1) && !clip.book_open &&
+                         !clip.rep_hl.empty();
     if ((clip.order_pending >= 0 || cb_lit || law_lit || rep_lit) && grid) {
         const int fw = static_cast<int>(grid->fine_width());
         const int fh = static_cast<int>(grid->fine_height());
@@ -822,8 +834,7 @@ bool MapPage::armed_live(const PageSpace& cps, float mx, float my) const {
             // snap keeps the cursor honest along
             // business edges (book_snap_radius = 0
             // below Rooftop — misses navigate there).
-            const int rad =
-                ui::book_snap_radius(clip.map_zoom);
+            const int rad = snap_radius(sg, hfc, hfr, clip.map_zoom);
             for (int dr2 = -rad;
                  dr2 <= rad && !cell_ok && !snap_ok;
                  ++dr2)
@@ -843,7 +854,7 @@ bool MapPage::armed_live(const PageSpace& cps, float mx, float my) const {
                     snap_ok = building_stage_ok(clip,
                         sg, c2, r2, human, pk);
                 }
-            if (!cell_ok && pk != core::OrderKind::ExtortBusiness)
+            if (!cell_ok && game::stage_reads_knownness(pk))
                 intel = game::stage_deny_is_intel(
                     sg, hfc, hfr, human);
         } else if (tgc == game::StageTargetClass::Person) {
@@ -1538,8 +1549,7 @@ void MapPage::armed_click(const PageSpace& cps, float click_x,
             // where a miss navigates instead).
             if (!staged && world.grid()) {
                 const core::CityGrid& sg = *world.grid();
-                const int rad =
-                    ui::book_snap_radius(clip.map_zoom);
+                const int rad = snap_radius(sg, fc, fr, clip.map_zoom);
                 int bd = INT_MAX, bc = -1, brr = -1;
                 for (int dr2 = -rad; dr2 <= rad; ++dr2)
                     for (int dc2 = -rad; dc2 <= rad;
@@ -1653,7 +1663,7 @@ void MapPage::armed_click(const PageSpace& cps, float click_x,
         const bool intel_deny =
             on_map &&
             tgc == game::StageTargetClass::KnownBuilding &&
-            clip.order_pending != static_cast<int>(core::OrderKind::ExtortBusiness) &&
+            game::stage_reads_knownness(static_cast<core::OrderKind>(clip.order_pending)) &&
             world.grid() &&
             game::stage_deny_is_intel(*world.grid(), fc,
                                       fr, human);

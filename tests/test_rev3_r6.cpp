@@ -376,11 +376,17 @@ GOC_TEST(rev3_r6_a_new_verb_opens_a_new_card) {
     EXPECT(pick_team_row(r, ps, t.hood, r.st.order_pref));
     EXPECT(press(r.screen->gang, ps, book::kVerbSlotId0 + 1));
     EXPECT_EQ(r.st.order_pref, SIZE_MAX);
-    // A hood whose row is picked when the verb is (no card up: 0x417AF0)
-    // takes the card, and the pick goes down with the open.
+    // With no card up a row shows the hood's sheet and puts the Orders column away (0x417AF0(1):
+    // record +49 and +5206 := 0); the Orders button brings the column and the list back.
     EXPECT(press(r.screen->gang, ps, book::kTrayCancelId));
     EXPECT_EQ(r.st.order_pending, -1);
     EXPECT(pick_team_row(r, ps, t.hood, r.st.team_sel));
+    EXPECT(!r.st.book_open);
+    EXPECT(press(r.screen->gang, ps, book::kTogOrdersId));
+    EXPECT(r.st.book_open);
+    EXPECT_EQ(r.st.team_sel, SIZE_MAX);
+    // A row flag that is still up when the card opens gives its hood the card, and goes down.
+    r.st.team_sel = t.hood;
     EXPECT(press(r.screen->gang, ps, book::kVerbSlotId0));
     EXPECT_EQ(r.st.order_pref, t.hood);
     EXPECT_EQ(r.st.team_sel, SIZE_MAX);

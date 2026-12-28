@@ -208,6 +208,13 @@ int main(int argc, char** argv) {
         const HANDLE guard = CreateMutexA(nullptr, FALSE, mname);
         if (guard != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
             cfg.second_instance = true;
+            // MP-04: the lowest number nobody else has (a match has eight seats).
+            for (cfg.instance = 2; cfg.instance < 9; ++cfg.instance) {
+                std::snprintf(mname, sizeof(mname), "Local\\goc_recode_%016llx_%d", h, cfg.instance);
+                const HANDLE mine = CreateMutexA(nullptr, FALSE, mname);
+                if (mine == nullptr || GetLastError() != ERROR_ALREADY_EXISTS) break;
+                CloseHandle(mine);
+            }
             std::printf(
                 "[app] WARNING: another instance is running from this "
                 "folder - the save slots and settings.ini are "

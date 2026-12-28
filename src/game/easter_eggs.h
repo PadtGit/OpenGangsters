@@ -55,6 +55,7 @@ struct Discoveries {
 
     static Discoveries read(const Settings& s);
     void write(Settings& s) const;       // nothing, when the file has it already
+    void keep(Settings& s) const;        // write, with what another copy of the game has found meanwhile
 
     bool has(Secret s) const { return (found >> static_cast<int>(s) & 1u) != 0; }
     bool met(std::size_t record) const { return (hoods >> record & 1u) != 0; }

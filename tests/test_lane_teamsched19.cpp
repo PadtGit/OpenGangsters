@@ -275,8 +275,10 @@ GOC_TEST(teamsched19_commit_aborts_on_a_bomb_past_the_allowance) {
 }
 
 // 0x6D6860 @0x6D6A18 runs 0x48FF60 on every team: with an empty book the copies walk is skipped
-// (L605 -> LABEL_101) and 0x496310 gives every row group with no record the Return-to-Base
-// (fL406). An orderless lieutenant's men away from the HQ are sent home at the commit.
+// (L605 -> LABEL_101) and the row men are set down on the team's start (fL1203), the HQ where
+// the gang has no Office. 0x496310 has a Return-to-Base for the row groups with no record, but
+// leaves out who stands on the HQ (gang +0x2D0), so an orderless lieutenant's men are home at the
+// commit with no order.
 GOC_TEST(teamsched19_orderless_human_team_sends_its_men_home) {
     World w;
     if (!ts19_load(w)) {
@@ -300,10 +302,13 @@ GOC_TEST(teamsched19_orderless_human_team_sends_its_men_home) {
     }
     std::vector<CapturedOrder> none;
     w.dispatch_team_orders(0, none);
-    int rtb = 0;
+    int home = 0, rtb = 0;
     for (const std::uint32_t m1 : men) {
+        const Entity& m = w.entities().all()[m1 - 1];
+        if (m.fine_col == hq.hq_col && m.fine_row == hq.hq_row) ++home;
         const auto* q = w.orders().queue(m1 - 1);
         if (q && q->has_current() && q->current()->kind == OrderKind::ReturnToBase) ++rtb;
     }
-    EXPECT(rtb >= 1);
+    EXPECT_EQ(home, 3);
+    EXPECT_EQ(rtb, 0);
 }

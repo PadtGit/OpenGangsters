@@ -780,7 +780,7 @@ public:
         fc.gangs = &gangs_;
         fc.telemetry = &telemetry_;
         fire_.weekly_pre_works(fc, *rng_);
-        if (grid_) weekly_works_pass(*grid_, gangs_, nullptr);
+        if (grid_) weekly_works_pass(*grid_, gangs_, nullptr, &entities_);
         fire_.weekly_ruins_mark(fc);   // 0x527640's state-3 arm, then the raze
         fire_.weekly_ruins_raze(fc);
         fire_.weekly_post_works(fc, *rng_);
@@ -1735,6 +1735,9 @@ public:
     // `flags & 0xFEFF | 0x40` (vt+0x88 / vt+0x8C only: no occupier or racket write). The
     // cell is the panel's (its master). False = no cell there.
     bool set_trading(std::uint32_t fc, std::uint32_t fr, bool on);
+    // REPAIR-01: widget 101, Repair Business (case 'e' -> 0x4084B3(x, y, on) = 0x6864F0 -> 0x529420):
+    // the cell's +0x40 bit 1, works_funded. False = no cell there.
+    bool set_repair(std::uint32_t fc, std::uint32_t fr, bool on);
     // R8 / the Change Details colour onto the human gang's slot and
     // the colours left onto the rivals in slot order (0x46B7C0's single-player fill of
     // city+0x214). A colour outside 0..3 picks nothing: every slot takes the next in turn.
@@ -2581,6 +2584,11 @@ public:
     // profile). Returns false when the cell holds no live manager of `gang`
     // or the manager is the boss (the card-sack boss guard).
     bool sack_manager(std::uint32_t fc, std::uint32_t fr, int gang);
+    // BIZ-01: "Return to Base" (widget 409 -> 0x686960, message 41): the cell's vt+0xAC on the
+    // gang's command (0x525710). The man at the post stays in the gang on his wage, his posted
+    // bit cleared and his home the HQ; the gang runs the business itself. False when no live man
+    // of `gang` runs the cell, or it is the boss.
+    bool return_manager(std::uint32_t fc, std::uint32_t fr, int gang);
 
     // ---- retail-save runtime overlay (filed appliers) ---------
     // Apply the captured retail-save session state a save-dialect load()

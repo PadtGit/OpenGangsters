@@ -2521,6 +2521,9 @@ void r11_put(World& w, std::uint32_t i1, int col, int row) {
 
 R11Squad r11_squad(World& w, std::size_t n) {
     R11Squad q;
+    // OFFICE-01 (1.6): the week's first tick runs every team's commit, which sets the row men down on the
+    // team's start (0x48FF60). The staging comes after it, as a street order does in the game.
+    w.advance(w.scheduler().tick_seconds());
     q.men = ts_team_men(w, q.head1, n);
     if (q.men.size() != n || q.head1 == 0 || !r11_line(w, q.c, q.r)) {
         q.men.clear();
@@ -3284,4 +3287,74 @@ GOC_TEST(r7_detail_pursuit_in_world) {
     const auto& saved = restored.justice().fbi().details;
     EXPECT(!saved.empty() && saved.back().bodies == detail.bodies);
     fs::remove(p);
+}
+
+// OFFICE-01 (GitHub #6 / #10): 0x48FF60 puts the men it picks on the start its timing used (0x499820: the HQ or
+// an Office of the gang, setPos @0x491024 / @0x49113F / @0x4912D9 / @0x4914C2) before it hands their orders.
+GOC_TEST(teamsched_the_week_starts_from_the_nearer_office) {
+    const auto secs = ts_sections("Scene1");
+    if (!secs) {
+        std::printf("  (no install - skip)\n");
+        return;
+    }
+    using namespace goc::core;
+    World w;
+    EXPECT(w.load(*secs));
+    w.reanchor_systems();
+    std::size_t g = 0;
+    const auto men = ts_ai_men(w, g, 4);
+    EXPECT_EQ(men.size(), 4u);
+    if (men.size() != 4) return;
+    GroupTimeTeam t;
+    w.debug_fill_team_start(g, t);
+    EXPECT(!t.offices.empty());
+    if (t.offices.empty()) return;
+    const auto [oc, orow] = t.offices.front();
+    // Staging: the HQ point is another gang's, far off; the jobs are beside the Office.
+    std::size_t far = SIZE_MAX;
+    int best = 0;
+    for (std::size_t k = 0; k < w.gangs().size(); ++k) {
+        const int d = std::abs(static_cast<int>(w.gangs()[k].hq_col) - oc) +
+                      std::abs(static_cast<int>(w.gangs()[k].hq_row) - orow);
+        if (d > best) {
+            best = d;
+            far = k;
+        }
+    }
+    EXPECT(best > 20);
+    if (far == SIZE_MAX) return;
+    auto& gd = const_cast<std::vector<GangDef>&>(w.gangs())[g];
+    gd.hq_col = w.gangs()[far].hq_col;
+    gd.hq_row = w.gangs()[far].hq_row;
+    auto& mall = const_cast<EntityStore&>(w.entities()).all_mutable();
+    for (const std::size_t i : men) {
+        mall[i].fine_col = static_cast<std::uint16_t>(gd.hq_col);
+        mall[i].fine_row = static_cast<std::uint16_t>(gd.hq_row);
+    }
+    const auto mk = [&](OrderKind k, int dc) {
+        CapturedOrder c;
+        c.order.kind = k;
+        c.order.crew = 1;
+        c.order.dest_col = static_cast<std::uint16_t>(oc + dc);
+        c.order.dest_row = static_cast<std::uint16_t>(orow);
+        return c;
+    };
+    w.team_schedules_mutable().clear();
+    w.debug_muster_ai_team(g, men, {mk(OrderKind::Raid, 3), mk(OrderKind::DeliverMoney, 4)});
+    const TeamSchedule* ts = nullptr;
+    for (const TeamSchedule& s : w.team_schedules())
+        if (s.head1 == static_cast<std::uint32_t>(men[0]) + 1) ts = &s;
+    EXPECT(ts != nullptr);
+    if (!ts) return;
+    int out = 0;
+    for (const auto& row : ts->rows) {
+        if (row.man1 == 0) continue;
+        const Entity& e = w.entities().all()[row.man1 - 1];
+        std::printf("  #%u at (%u,%u), office (%d,%d), HQ (%u,%u)\n", row.man1 - 1, e.fine_col, e.fine_row, oc,
+                    orow, gd.hq_col, gd.hq_row);
+        EXPECT_EQ(static_cast<int>(e.fine_col), oc);
+        EXPECT_EQ(static_cast<int>(e.fine_row), orow);
+        ++out;
+    }
+    EXPECT(out > 0);
 }

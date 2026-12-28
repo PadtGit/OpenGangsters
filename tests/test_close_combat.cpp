@@ -10,6 +10,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/combat/bout.h"
@@ -121,6 +122,22 @@ void issue_assault(World& w, std::size_t att, std::size_t tgt) {
 
 void one_tick(World& w) { w.advance(w.scheduler().tick_seconds()); }
 
+// One of gang 0 is sent to beat one of gang 1, side by side. Placed once the week's lists are
+// handed out (0x48FF60 sets every man it picks down on the start of his team), and the target
+// alone: before a man with his team the attacker gives up (0x4E02E0).
+std::pair<std::size_t, std::size_t> stage_assault(World& w) {
+    one_tick(w);
+    const std::size_t a = find_hood(w, 0), t = find_hood(w, 1);
+    for (const std::size_t i : {a, t}) {
+        w.orders().clear(i);
+        w.movement().cancel_goto(i);
+    }
+    mutable_all(w)[t].head_index1 = 0;
+    stage_adjacent(w, a, t);
+    issue_assault(w, a, t);
+    return {a, t};
+}
+
 struct Run {
     int start = -1, end = -1;       // ticks the attacker's goal began / left
     int order_done = -1;
@@ -212,9 +229,7 @@ GOC_TEST(close_combat_opponent_dies_mid_fight) {
     auto w = fight_world(true);
     EXPECT(w.has_value());
     if (!w) return;
-    const std::size_t a = find_hood(*w, 0), t = find_hood(*w, 1);
-    stage_adjacent(*w, a, t);
-    issue_assault(*w, a, t);
+    const auto [a, t] = stage_assault(*w);
     for (int i = 0; i < 400 && !w->orders().in_close_combat(a); ++i) one_tick(*w);
     EXPECT(w->orders().in_close_combat(a));
     mutable_all(*w)[t].alive = false;
@@ -230,9 +245,7 @@ GOC_TEST(close_combat_fighter_arrested_or_vanished_mid_fight) {
         auto w = fight_world(true);
         EXPECT(w.has_value());
         if (!w) return;
-        const std::size_t a = find_hood(*w, 0), t = find_hood(*w, 1);
-        stage_adjacent(*w, a, t);
-        issue_assault(*w, a, t);
+        const auto [a, t] = stage_assault(*w);
         for (int i = 0; i < 400 && !w->orders().in_close_combat(a); ++i) one_tick(*w);
         EXPECT(w->orders().in_close_combat(a));
         if (mode == 0) mutable_all(*w)[a].arrested = true;
@@ -250,9 +263,7 @@ GOC_TEST(close_combat_survives_a_save_mid_fight) {
     auto w = fight_world(true);
     EXPECT(w.has_value());
     if (!w) return;
-    const std::size_t a = find_hood(*w, 0), t = find_hood(*w, 1);
-    stage_adjacent(*w, a, t);
-    issue_assault(*w, a, t);
+    const auto [a, t] = stage_assault(*w);
     for (int i = 0; i < 400 && !w->orders().in_close_combat(a); ++i) one_tick(*w);
     for (int i = 0; i < 12; ++i) one_tick(*w);
     EXPECT(!w->orders().bouts().empty());
@@ -662,9 +673,7 @@ GOC_TEST(close_combat_load_pins_and_checks_the_records) {
     auto w = fight_world(true);
     EXPECT(w.has_value());
     if (!w) return;
-    const std::size_t a = find_hood(*w, 0), t = find_hood(*w, 1);
-    stage_adjacent(*w, a, t);
-    issue_assault(*w, a, t);
+    const std::size_t a = stage_assault(*w).first;
     for (int i = 0; i < 400 && !w->orders().in_close_combat(a); ++i) one_tick(*w);
     for (int i = 0; i < 12; ++i) one_tick(*w);
     const auto recs = w->orders().bouts();
@@ -845,11 +854,18 @@ GOC_TEST(fightgroup_goal12_bout_sidestep_stop_faces_the_opponent_466240) {
             ++rounds;
         }
         std::vector<Entity> before;
-        for (const std::size_t m : {a, t}) before.push_back(w->entities().all()[m]);
+        std::vector<int> count0;   // his Stop's count before the tick
+        for (const std::size_t m : {a, t}) {
+            before.push_back(w->entities().all()[m]);
+            count0.push_back(-1000);
+            for (const auto& x : w->orders().bouts())
+                if (x.self == m && x.stop12) count0.back() = x.stop12_count;
+        }
         one_tick(*w);
         (void)w->orders().take_combat_cues();
         int k = 0;
         for (const std::size_t m : {a, t}) {
+            const int c0 = count0[static_cast<std::size_t>(k)];
             const Entity& b = before[static_cast<std::size_t>(k++)];
             const goc::core::BoutRecord* r = nullptr;
             for (const auto& x : w->orders().bouts())
@@ -862,9 +878,13 @@ GOC_TEST(fightgroup_goal12_bout_sidestep_stop_faces_the_opponent_466240) {
                 if (r->stop12_target1 == 0 || r->stop12_target1 - 1 == m) ++bad;
                 // The loop ran this update (the count stepped to <= 0): the loop start faced
                 // the opponent when the frame was 0.
-                if (r->stop12_count <= 0 && b.frame == 0 && r->step_x == 0 && r->step_y == 0) {
+                if (r->stop12_count <= 0 && r->stop12_count < c0 && b.frame == 0 && r->step_x == 0 &&
+                    r->step_y == 0) {
                     ++loops;
-                    const Entity& o = w->entities().all()[r->stop12_target1 - 1];
+                    // Where the opponent stood at that moment: the one with the higher index moves later.
+                    const std::size_t oi = r->stop12_target1 - 1;
+                    const Entity& o = oi > m && (oi == a || oi == t) ? before[oi == a ? 0 : 1]
+                                                                     : w->entities().all()[oi];
                     const Entity& n = w->entities().all()[m];
                     const int dx = (static_cast<int>(o.fine_col) - b.fine_col) * 96 + o.sub_x - b.sub_x;
                     const int dy = (static_cast<int>(o.fine_row) - b.fine_row) * 96 + o.sub_y - b.sub_y;

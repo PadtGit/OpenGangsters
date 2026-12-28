@@ -117,9 +117,10 @@ const char* secret_story(Secret s) {
 
 // ---- what was found --------------------------------------------------------------------------------------
 
-Discoveries Discoveries::read(const Settings& s) {
+namespace {
+Discoveries parse(const std::string& text) {
     Discoveries d;
-    std::istringstream in(s.get_str(kKey, {}));
+    std::istringstream in(text);
     int version = 0;
     if (!(in >> version >> d.found >> d.told >> d.hoods >> d.fires >> d.fire_game >> d.fire_tick) || version != 1) return {};
     d.found &= kAllSecrets;
@@ -129,10 +130,33 @@ Discoveries Discoveries::read(const Settings& s) {
     return d;
 }
 
-void Discoveries::write(Settings& s) const {
+std::string text_of(const Discoveries& d) {
     std::ostringstream out;
-    out << 1 << ' ' << found << ' ' << told << ' ' << hoods << ' ' << fires << ' ' << fire_game << ' ' << fire_tick;
-    if (s.get_str(kKey, {}) != out.str()) s.set_str(kKey, out.str());
+    out << 1 << ' ' << d.found << ' ' << d.told << ' ' << d.hoods << ' ' << d.fires << ' ' << d.fire_game << ' '
+        << d.fire_tick;
+    return out.str();
+}
+}  // namespace
+
+Discoveries Discoveries::read(const Settings& s) { return parse(s.get_str(kKey, {})); }
+
+void Discoveries::write(Settings& s) const {
+    if (s.get_str(kKey, {}) != text_of(*this)) s.set_str(kKey, text_of(*this));
+}
+
+void Discoveries::keep(Settings& s) const {
+    if (s.get_str(kKey, {}) == text_of(*this)) return;
+    Discoveries d = *this;
+    const Discoveries other = parse(s.stored(kKey, {}));
+    d.found |= other.found;
+    d.told |= other.told;
+    d.hoods |= other.hoods;
+    if (other.fires > d.fires) {
+        d.fires = other.fires;
+        d.fire_game = other.fire_game;
+        d.fire_tick = other.fire_tick;
+    }
+    d.write(s);
 }
 
 int Discoveries::hoods_met() const { return std::popcount(hoods); }
@@ -151,7 +175,7 @@ std::optional<Secret> secret_in_the_news(const Settings& s) {
 void secret_was_in_the_news(Settings& s, Secret what) {
     Discoveries d = Discoveries::read(s);
     d.told |= bit(what) & d.found;
-    d.write(s);
+    d.keep(s);
 }
 
 // ---- the game that is played -----------------------------------------------------------------------------
@@ -197,7 +221,7 @@ void EggWatch::look(Settings& s, const core::World& w, const data::HoodsTable* h
         d.fire_tick = w.sim_ticks();
         if (d.fires == kFiresWanted) found(d, Secret::Bones);
     }
-    d.write(s);
+    d.keep(s);
 }
 
 void EggWatch::look_at_week(Settings& s, const core::World& w, bool match) {
@@ -210,7 +234,7 @@ void EggWatch::look_at_week(Settings& s, const core::World& w, bool match) {
     if (end == core::Outcome::WinEliminate && w.gangs().size() >= 4) found(d, Secret::Joker);
     // 0x6DD2A0, the figure the paper's own "$1,000,000" story goes by: cash, goods, cars and businesses.
     if (w.gang_wealth_rating(static_cast<std::size_t>(g)) >= kMillion) found(d, Secret::Diamonds);
-    d.write(s);
+    d.keep(s);
 }
 
 void EggWatch::look_at_hall(Settings& s, const std::vector<HofRecord>& rows) {
@@ -221,13 +245,13 @@ void EggWatch::look_at_hall(Settings& s, const std::vector<HofRecord>& rows) {
         if (i < static_cast<std::size_t>(kHallPlace)) found(d, Secret::Historical);
         if (rows[i].wealth >= kMillion) found(d, Secret::Diamonds);
     }
-    d.write(s);
+    d.keep(s);
 }
 
 void EggWatch::cheat_used(Settings& s) {
     Discoveries d = Discoveries::read(s);
     found(d, Secret::Hanson);
-    d.write(s);
+    d.keep(s);
 }
 
 // ---- who they are ----------------------------------------------------------------------------------------

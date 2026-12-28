@@ -1031,3 +1031,94 @@ GOC_TEST(bizops_sack_manager) {
         biz->runner_entity = 0;
     }
 }
+
+// BIZ-01 (GitHub #8): Return to Base (panel widget 409, 0x686960): the manager leaves the post and keeps his
+// place in the gang and his pay; the gang keeps the business.
+GOC_TEST(bizops_return_manager_to_base) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    auto w = scene1();
+    EXPECT(w.has_value());
+    if (!w) return;
+    auto& all = const_cast<goc::core::EntityStore&>(w->entities()).all_mutable();
+    const int g = human_of(*w);
+    goc::core::Cell* biz = pick_civilian_master(*w);
+    const std::size_t thug = find_gangster(*w);
+    EXPECT(g >= 0 && biz != nullptr && thug != SIZE_MAX);
+    if (g < 0 || !biz || thug == SIZE_MAX) return;
+    EXPECT(!w->return_manager(biz->fine_col, biz->fine_row, g));   // nobody there
+    all[thug].gang = g;
+    all[thug].wage = 44;
+    biz->runner_gang = static_cast<std::int8_t>(g);
+    biz->runner_entity = static_cast<std::uint32_t>(thug) + 1;
+    all[thug].home_col = static_cast<std::uint8_t>(biz->fine_col);
+    all[thug].home_row = static_cast<std::uint8_t>(biz->fine_row);
+    EXPECT(!w->return_manager(biz->fine_col, biz->fine_row, g + 1));   // not that gang's man
+    EXPECT(w->return_manager(biz->fine_col, biz->fine_row, g));
+    EXPECT_EQ(all[thug].gang, g);
+    EXPECT_EQ(static_cast<int>(all[thug].wage), 44);
+    EXPECT_EQ(biz->runner_entity, 0u);
+    EXPECT_EQ(static_cast<int>(biz->runner_gang), g);
+    const auto& gd = w->gangs()[static_cast<std::size_t>(g)];
+    EXPECT_EQ(static_cast<int>(all[thug].home_col), static_cast<int>(gd.hq_col));
+    EXPECT_EQ(static_cast<int>(all[thug].home_row), static_cast<int>(gd.hq_row));
+    EXPECT(!w->return_manager(biz->fine_col, biz->fine_row, g));   // once
+}
+
+// REPAIR-01 (GitHub #2, BIZ-03): Repair Business (widget 101, 0x6864F0): a gang's damaged place stands still
+// until its repair is paid for (0x6272B0); then the instalments go out and the weeks run down.
+GOC_TEST(bizops_a_repair_runs_only_while_it_is_paid_for) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    auto w = scene1();
+    EXPECT(w.has_value());
+    if (!w) return;
+    const int g = human_of(*w);
+    goc::core::Cell* biz = pick_civilian_master(*w);
+    const std::size_t thug = find_gangster(*w);
+    EXPECT(g >= 0 && biz != nullptr && thug != SIZE_MAX);
+    if (g < 0 || !biz || thug == SIZE_MAX) return;
+    auto& all = const_cast<goc::core::EntityStore&>(w->entities()).all_mutable();
+    std::vector<goc::core::GangDef> gangs = w->gangs();
+    auto& cash = gangs[static_cast<std::size_t>(g)].cash;
+    cash = 10000;
+    all[thug].gang = g;
+    all[thug].raw_tag = 30;
+    biz->runner_gang = static_cast<std::int8_t>(g);
+    biz->runner_entity = static_cast<std::uint32_t>(thug) + 1;
+    const auto damage = [&] {
+        biz->works_state = 2;
+        biz->works_weeks = 3;
+        biz->works_pool = 900;
+        biz->works_funded = false;
+    };
+    const auto week = [&] { goc::core::works_tick_cell(*biz, gangs, nullptr, &w->entities()); };
+    damage();
+    week();
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_weeks), 3);
+    EXPECT_EQ(cash, 10000);
+    EXPECT(w->set_repair(biz->fine_col, biz->fine_row, true));
+    EXPECT(biz->works_funded);
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_weeks), 2);
+    EXPECT_EQ(cash, 9700);
+    EXPECT(w->set_repair(biz->fine_col, biz->fine_row, false));   // stopped again
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_weeks), 2);
+    EXPECT_EQ(cash, 9700);
+    EXPECT(w->set_repair(biz->fine_col, biz->fine_row, true));
+    week();
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_state), 0);
+    EXPECT_EQ(cash, 9100);
+    // A class-31 lieutenant's place and a civilian's run the plain weekly 0x527640: down without pay.
+    damage();
+    all[thug].raw_tag = 31;
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_weeks), 2);
+    damage();
+    biz->runner_gang = -1;
+    biz->runner_entity = 0;
+    biz->racket_gang = -1;
+    week();
+    EXPECT_EQ(static_cast<int>(biz->works_weeks), 2);
+}

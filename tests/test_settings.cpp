@@ -213,3 +213,29 @@ GOC_TEST(settings_registry_import_skips_multiplayer_keys_ui11) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
+
+// EGG-03 (1.6): two copies of the game on one file. Each writes what it has set itself and leaves the
+// rest as it stands in the file.
+GOC_TEST(settings_two_copies_of_the_game_keep_each_others_changes) {
+    const auto path = temp_ini("goc_settings_two.ini");
+    goc::game::Settings first(path);
+    first.set_int("MIXER_SFX_VOLUME", 60);
+    goc::game::Settings second(path);
+    first.set_str("FOUND", "1 3 18");
+    second.set_int("MIXER_SFX_VOLUME", 127);
+    EXPECT_EQ(goc::game::Settings(path).get_str("FOUND", ""), "1 3 18");
+    EXPECT_EQ(goc::game::Settings(path).get_int("MIXER_SFX_VOLUME", 0), 127);
+    EXPECT_EQ(second.stored("FOUND", ""), "1 3 18");
+    EXPECT_EQ(second.get_str("FOUND", "none"), "none");   // what it read at its start stands
+    first.set_int("DEFAULT_ECONOMY", 2);
+    EXPECT_EQ(goc::game::Settings(path).get_int("DEFAULT_ECONOMY", 0), 2);
+    EXPECT_EQ(goc::game::Settings(path).get_int("MIXER_SFX_VOLUME", 0), 127);   // the first had set it too
+    // Both have written one key: the later value stays when the other changes something else.
+    second.set_str("FOUND", "2 3 18");
+    first.set_str("FOUND", "3 3 19");
+    second.set_int("MIXER_SFX_VOLUME", 100);
+    EXPECT_EQ(goc::game::Settings(path).get_str("FOUND", ""), "3 3 19");
+    EXPECT(!std::filesystem::exists(path.string() + ".tmp"));
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}

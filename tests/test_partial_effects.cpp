@@ -244,14 +244,23 @@ GOC_TEST(partial_sabotage_class_breach_fails) {
     const std::size_t thug = find_gangster(*w);
     EXPECT(thug != SIZE_MAX);
     if (thug == SIZE_MAX) return;
-    // A road cell can never be raided: the class gate fires at dispatch.
-    const goc::core::Entity& e = w->entities().all()[thug];
+    // A road cell can never be raided: the class gate fires at dispatch. ORDER-05 (1.6): the first road
+    // cell of the city; the thug's own cell, used here before, is in a building, and the original's
+    // execs take any building.
+    const goc::core::Cell* road = nullptr;
+    for (const goc::core::Cell& c : w->grid()->cells())
+        if (c.type == 0 && c.master_col == 0xFFFF) {
+            road = &c;
+            break;
+        }
+    EXPECT(road != nullptr);
+    if (!road) return;
     for (const auto kind : {goc::core::OrderKind::Raid,
                             goc::core::OrderKind::SmashUpBusiness}) {
         goc::core::Order o;
         o.kind = kind;
-        o.dest_col = e.fine_col;   // the thug's own street cell
-        o.dest_row = e.fine_row;
+        o.dest_col = road->fine_col;
+        o.dest_row = road->fine_row;
         const FeedbackWatch fw = run_order_watched(*w, thug, o, 100);
         EXPECT(fw.plain_fail);
     }

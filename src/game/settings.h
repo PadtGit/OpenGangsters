@@ -13,6 +13,7 @@
 #pragma once
 
 #include <filesystem>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,6 +36,9 @@ public:
     // group when RegQueryValueEx fails — e.g. 0x63A950 / 0x63A550).
     bool has(const std::string& key) const { return find(key) != nullptr; }
 
+    // EGG-03 (1.6): the value as the file has it now; another copy of the game may have written it.
+    std::string stored(const std::string& key, const std::string& def) const;
+
     // Write-through: sets the value and saves the file (the original writes
     // the registry on every change — EN_CHANGE / button click).
     void set_int(const std::string& key, int v);
@@ -51,6 +55,9 @@ public:
     // recode reader). Returns true when the value was stored.
     bool import_value(const std::string& name, std::string value);
 
+    // EGG-03: only what has been set since the last save is written over the file's own values, so two
+    // copies of the game on one file do not undo each other's changes. The new file is moved into its
+    // place whole.
     bool save() const;
 
     // The retail DEFAULT_SCREENRES stored the mode WIDTH literally and mapped
@@ -69,13 +76,18 @@ public:
     }
 
 private:
-    const std::string* find(const std::string& key) const;
-    void put(const std::string& key, std::string value);
+    using Values = std::vector<std::pair<std::string, std::string>>;
+    static bool load(const std::filesystem::path& path, Values& out);
+    static const std::string* find(const Values& in, const std::string& key);
+    static void put(Values& in, const std::string& key, std::string value);
+    const std::string* find(const std::string& key) const { return find(kv_, key); }
+    void put(const std::string& key, std::string value) { put(kv_, key, std::move(value)); }
 
     std::filesystem::path path_;
     bool loaded_ = false;
     // Insertion-ordered so the file stays diff-friendly.
-    std::vector<std::pair<std::string, std::string>> kv_;
+    Values kv_;
+    std::set<std::string> unsaved_;        // the keys set since the last save
 };
 
 }  // namespace goc::game

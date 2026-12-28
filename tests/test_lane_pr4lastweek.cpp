@@ -368,16 +368,19 @@ GOC_TEST(pr4lw_distinct_orders_stay_reachable_after_reload_and_a_shorter_list) {
     EXPECT(!log[1].area.test(8, 9));
     // A previous longer list left the cursor beyond the visible last card.
     restored.r.st.report_idx = 7;
+    int keys[3] = {};   // the map's plane: another one for each card
     for (int i = 2; i >= 0; --i) {
         restored.layout();
-        EXPECT_EQ(restored.r.st.rep_map_key, i);
+        keys[i] = restored.r.st.rep_map_key;
+        EXPECT(keys[i] >= 0);
         EXPECT_EQ(log[static_cast<std::size_t>(i)].serial, 51 + i);
         EXPECT_EQ(restored.has(book::kRepNextId), i < 2);
         EXPECT_EQ(restored.press(book::kRepPrevId), i > 0);
     }
     EXPECT(restored.press(book::kRepNextId));
     restored.layout();
-    EXPECT_EQ(restored.r.st.rep_map_key, 1);
+    EXPECT(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2]);
+    EXPECT_EQ(restored.r.st.rep_map_key, keys[1]);
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }

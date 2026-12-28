@@ -69,9 +69,8 @@ std::size_t c4_hood(const World& w, int gang) {
 }
 
 // Attacker and target on open ground one cell apart, both at sub 48 / 48 (96 px).
-bool c4_stage(World& w, std::size_t& a, std::size_t& t, bool settle) {
-    if (settle) w.advance(w.scheduler().tick_seconds());
-
+bool c4_stage(World& w, std::size_t& a, std::size_t& t) {
+    w.advance(w.scheduler().tick_seconds());
     a = c4_hood(w, 0);
     t = c4_hood(w, 1);
     auto& all = c4_all(w);
@@ -113,7 +112,7 @@ GOC_TEST(carry_460d4_4e0620_refuses_at_48_px_not_one_cell) {
     EXPECT(w.has_value());
     if (!w) return;
     std::size_t a = 0, t = 0;
-    if (!c4_stage(*w, a, t, true)) { std::printf("  (skipped: no open ground)\n"); return; }
+    if (!c4_stage(*w, a, t)) { std::printf("  (skipped: no open ground)\n"); return; }
     auto& all = c4_all(*w);
     all[t].head_index1 = 0;
     all[t].raw_tag = 31;   // a class-31 hood answers through 0x4E0620 on himself
@@ -140,7 +139,14 @@ GOC_TEST(carry_460d4_assault_walk_ends_inside_48_px) {
     EXPECT(w.has_value());
     if (!w) return;
     std::size_t a = 0, t = 0;
-    if (!c4_stage(*w, a, t, false)) { std::printf("  (skipped: no open ground)\n"); return; }
+    // Placed once the week's lists are handed out: 0x48FF60 sets every man it picks down on the
+    // start of his team (OFFICE-01), so men placed before the first tick would be moved again.
+    if (!c4_stage(*w, a, t)) { std::printf("  (skipped: no open ground)\n"); return; }
+    for (const std::size_t i : {a, t}) {
+        w->orders().clear(i);
+        w->movement().cancel_goto(i);
+    }
+    c4_all(*w)[t].head_index1 = 0;   // alone: before a man with his team the attacker gives up (0x4E02E0)
     Order o;
     o.kind = OrderKind::AssaultPerson;
     o.target_index1 = static_cast<std::uint32_t>(t) + 1;

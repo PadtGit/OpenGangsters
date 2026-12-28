@@ -53,6 +53,10 @@ constexpr std::size_t kHofRecordSize = 104;
 // Parse Hall Of Fame.dat bytes (>= 11x104). Short buffers yield fewer rows.
 std::vector<HofRecord> hof_parse(const std::vector<std::uint8_t>& raw);
 
+// HOF-02 (1.6): the original's table always has eleven places. A file that was cut short keeps its whole
+// rows and gets empty ones for the rest, so that the next scores find room.
+std::vector<HofRecord> hof_whole(std::vector<HofRecord> rows);
+
 // Serialize exactly 11 records to the 1144-byte file image (missing tail
 // records pad as zeroed non-default rows).
 std::vector<std::uint8_t> hof_serialize(const std::vector<HofRecord>& rows);

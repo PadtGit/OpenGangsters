@@ -6394,6 +6394,64 @@ bool OrderSystem::execute_tail(Slot& s, Entity& e, const Order& o,
 
 // Guard location/position (0x01/0x1E, exec 0x4CBD00): walk to the order's
 // destination and hold it. Guards hold forever.
+// GUARD-01 (GitHub #8): 0x4CBD00 (04C/004CBD00.txt), Guard Location on a building.
+//  - phase 0: vt+0xD0, the walk to the door (0x607530 on the dest, 0x4C5810);
+//  - phase 1: vt+0xD0, then the door test 0x609F40. It passes: with bit 0x100 (the card's Wait)
+//    the bit goes and 0x4DC130 holds him there; else 0x40573B(-1) = 0x4C56E0 walks him and his
+//    men into the building, bark 24 for the local gang, the stimulus 11 and phase 2. It fails:
+//    barks 4 / 5, Msg_OrderFailed and the done bit;
+//  - done (phase 2 spent): on the dest cell he stands (Stop 12000); off it the door test again:
+//    phase 0 when it passes, else the order ends.
+// The recode never sets the done bit itself: on a guard order it is the watch strip's Continue.
+int OrderSystem::guard_building_4CBD00(Slot& s, Entity& e, Order& o, MovementSystem& movement,
+                                       EntityStore& entities, IRng& rng) {
+    if (!world_.grid || !world_.civilians || o.dest_col == 0xFFFF) return -1;
+    const Cell* site = world_.grid->at(o.dest_col, o.dest_row);
+    if (!site || site->type < 1 || site->type > 11) return -1;
+    if (o.phase() == 2) {
+        if (movement.goto_active(s.entity_index)) return 0;   // 0x4C56E0's walk in
+        s.leg_active = false;
+        if (e.fine_col == o.dest_col && e.fine_row == o.dest_row) return 0;   // he stands in there
+        if (waiting(s.wait_ticks)) return 0;
+        const int gang = (e.gang >= 0 && e.gang < kMaxGangs) ? e.gang : 15;
+        if (!world_.civilians->buy_site_gate(o.dest_col, o.dest_row, gang, movement, rng)) {
+            push_feedback(s.entity_index, o.kind, kRefusalNone);
+            return 1;
+        }
+        s.wait_ticks = 166;   // recode guard: no new walk on every tick when the way in is shut
+        o.door_col = 0xFFFF;
+        o.set_phase(0);
+        return 0;
+    }
+    const int leg = business_door_leg(s, e, o, movement, entities, rng, kLegSite);
+    if (leg == -2) return -1;
+    if (leg == 0) return 0;
+    if (leg < 0) {
+        push_feedback(s.entity_index, o.kind, kRefusalNone);
+        return 1;
+    }
+    if ((o.flags & kOrderNoDistract) != 0) {
+        o.flags = static_cast<std::uint32_t>(o.flags & ~kOrderNoDistract);
+        Order hold;
+        hold.kind = OrderKind::GuardPosition;
+        hold.flags = kOrderAutoIssued;
+        hold.dest_col = e.fine_col;
+        hold.dest_row = e.fine_row;
+        if (telegram_order_reportable(o))
+            telegram_event(TelegramKind::OrderWaiting, static_cast<std::uint32_t>(s.entity_index) + 1,
+                           static_cast<std::uint8_t>(o.kind));
+        o.set_phase(1);
+        s.q.preempt(hold);
+        return 0;
+    }
+    reveal_arrival(e, o.dest_col, o.dest_row);
+    push_employ_police_bark(s.entity_index, e, 24, 0);
+    stimulus_11_at_dest(s, o);
+    walk_in_crew_4C56E0(s, o, movement, entities, rng, -1);
+    o.set_phase(2);
+    return 0;
+}
+
 bool OrderSystem::execute_guard(Slot& s, Entity& e, const Order& o,
                                 MovementSystem& movement, IRng& rng) {
     // A hold released by the watch strip's Continue (0x4DC2E0
@@ -7052,9 +7110,13 @@ bool OrderSystem::execute_sabotage(Slot& s, Entity& e, Order& o,
     Cell* c = c0;
     if (c0 && (c0->master_col != 0xFFFF || c0->master_row != 0xFFFF))
         c = world_.grid->at_mutable(c0->master_col, c0->master_row);
-    if (!c0 || !c || !c->is_business()) {
+    // ORDER-05 (1.6): neither exec asks what the building is before the walk. The smash strikes any
+    // building (0x4D3290 ph2 / ph3 have no type test: City Hall is lit on its map and is smashed);
+    // the raid takes only from a type 3 / 9 cell (0x4D2250 case 3) and else ends when he is there.
+    const bool built = c && c->type >= 1 && c->type <= 10;
+    if (!c0 || !c || !(c->is_business() || built)) {
         // The class-breach arm reports (the target stopped being
-        // a business mid-walk — demolition/churn; retail 0x4D2250 raid and
+        // a building mid-walk — demolition/churn; retail 0x4D2250 raid and
         // 0x4D3290 smash both carry the 0x40818E wire).
         push_feedback(s.entity_index, o.kind, kRefusalNone);
         return true;
@@ -7126,6 +7188,7 @@ bool OrderSystem::execute_sabotage(Slot& s, Entity& e, Order& o,
 
     switch (o.kind) {
         case OrderKind::Raid: {
+            if (!c->is_business()) return true;   // ORDER-05: a warehouse: nothing taken, nobody told
             // Lane squads r6: 0x4D2250 case 3: on a struck cell (the dest, not its
             // master) of type 3 / 9 the raider's vt+0x88(3, 2, 0xA, 1) goes first, before the
             // loot and the occupier's books.
@@ -14401,6 +14464,14 @@ void OrderSystem::step_slot(std::size_t slot_i, MovementSystem& movement, Entity
             if (o->kind == OrderKind::GuardPosition && o->phase() == 0 &&
                 (o->flags & kOrderDone) == 0)
                 guard_pos_phase0(s, e, *o, entities, movement, rng);
+            if (o->kind == OrderKind::GuardLocation && (o->flags & kOrderDone) == 0) {
+                const int in = guard_building_4CBD00(s, e, *o, movement, entities, rng);
+                if (in > 0) {
+                    s.leg_active = false;
+                    s.q.complete_current();
+                }
+                if (in >= 0) break;
+            }
             if (execute_guard(s, e, *o, movement, rng)) {
                 s.leg_active = false;
                 s.q.complete_current();

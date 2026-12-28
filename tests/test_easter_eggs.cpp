@@ -1027,3 +1027,36 @@ GOC_TEST(review_a_preset_does_not_unlock_the_rivals) {
     }
     fs::remove_all(dir, ec);
 }
+
+// EGG-03 (1.6): what one copy of the game finds is not lost when another one, open since before, finds
+// something too. Starting over still empties the list.
+GOC_TEST(eggs_two_copies_of_the_game_add_up) {
+    const auto path = goctest::temp_fixture_dir("goc_eggs_two.ini");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    goc::game::Settings first(path), second(path);
+    Discoveries a;
+    a.found = 1;
+    a.hoods = 7;
+    a.fires = 18;
+    a.keep(first);
+    Discoveries b = Discoveries::read(second);   // still as at its start: nothing
+    EXPECT_EQ(b.all(), 0);
+    b.hoods = 8;
+    b.fires = 1;
+    b.keep(second);
+    const Discoveries both = Discoveries::read(goc::game::Settings(path));
+    EXPECT_EQ(both.found, 1u);
+    EXPECT_EQ(both.hoods, std::uint64_t{15});
+    EXPECT_EQ(both.fires, 18);
+    // The first finds more, and the second, which has written its list too, only changes a setting.
+    a = Discoveries::read(first);
+    a.found |= 2;
+    a.keep(first);
+    second.set_int("MIXER_SFX_VOLUME", 127);
+    EXPECT_EQ(Discoveries::read(goc::game::Settings(path)).found, 3u);
+    EXPECT_EQ(Discoveries::read(goc::game::Settings(path)).hoods, std::uint64_t{15});
+    Discoveries{}.write(second);
+    EXPECT_EQ(Discoveries::read(goc::game::Settings(path)).all(), 0);
+    std::filesystem::remove(path, ec);
+}

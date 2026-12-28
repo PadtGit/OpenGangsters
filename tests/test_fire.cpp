@@ -951,6 +951,7 @@ GOC_TEST(fire_weekly_rebuild_rerolls_appearance) {
     goc::core::DefaultRng rng(31337);
     w.fire().cell_violence_event(fc, c->fine_col, c->fine_row, 1, 0, rng);
     EXPECT_EQ(static_cast<int>(c->works_state), 3);
+    c->works_funded = true;   // REPAIR-01: nobody pays by himself after a bomb
     const int weeks = c->works_weeks;
     EXPECT(weeks >= 1);
 
@@ -977,7 +978,7 @@ GOC_TEST(fire_weekly_rebuild_rerolls_appearance) {
                 changed ? "" : "NOT ");
 }
 
-GOC_TEST(fire_burning_block_query) {
+GOC_TEST(fire_the_police_look_at_the_weeks_events) {
     if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
     auto ctx = scene1();
     EXPECT(ctx != nullptr);
@@ -990,15 +991,17 @@ GOC_TEST(fire_burning_block_query) {
     c->runner_gang = 0;   // keep it standing (rebuild path) while burning
     goc::core::DefaultRng rng(77);
     w.fire().cell_violence_event(fc, c->fine_col, c->fine_row, 1, 0, rng);
-    const auto& grid = *w.grid();
-    EXPECT(goc::core::FireSystem::block_burning_cells(grid, c->fine_col / 5u,
-                                                      c->fine_row / 5u) > 0);
-    EXPECT(goc::core::FireSystem::any_burning_block_near(grid, c->fine_col,
-                                                         c->fine_row));
-    // Burn out: the query clears with the fire flags.
-    for (int i = 0; i < 12 && c->works_weeks > 0; ++i) w.debug_run_fire_week();
-    EXPECT(!goc::core::FireSystem::any_burning_block_near(grid, c->fine_col,
-                                                          c->fine_row));
+    // 0x666EA0 reads the week's events (+0x76) in the 9 x 9 blocks round it: the week they are wiped it is quiet,
+    // and a building nobody repairs holds no police there.
+    auto& grid = const_cast<goc::core::CityGrid&>(*w.grid());
+    const int fc0 = c->fine_col, fr0 = c->fine_row;
+    EXPECT(grid.any_event_block_near(fc0, fr0));
+    EXPECT(grid.any_event_block_near(fc0 + (fc0 < 100 ? 20 : -20), fr0));
+    EXPECT(!grid.any_event_block_near(fc0 + (fc0 < 100 ? 30 : -30), fr0));
+    w.debug_run_fire_week();
+    EXPECT(c->works_weeks > 0);
+    grid.clear_event_flags();
+    EXPECT(!grid.any_event_block_near(fc0, fr0));
 }
 
 // ---- develop-time appearance synthesis (0x726C40) -----------------------------
@@ -1106,6 +1109,7 @@ GOC_TEST(fire_frames_before_after) {
     goc::core::FireContext fc = fire_ctx(w);
     goc::core::DefaultRng rng(4242);
     w.fire().cell_violence_event(fc, c->fine_col, c->fine_row, /*bomb*/ 1, 0, rng);
+    c->works_funded = true;           // REPAIR-01: the gang pays for the repair
     w.debug_run_fire_week();          // spread: the blazing stack masks out
     dump("fire_burning.png");
     for (int i = 0; i < 12 && c->works_weeks > 0; ++i) w.debug_run_fire_week();

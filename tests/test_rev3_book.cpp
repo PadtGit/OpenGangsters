@@ -882,12 +882,11 @@ GOC_TEST(rev3_g12_biz_popup_shutdown_and_sell_captions_follow_the_gates) {
     sel.fr = fr0;
     sel.info = *info;
     std::vector<std::size_t> roster;
-    int roster_sel = 0;
     ui::BizPopupWindow pop(*r.ctx, *r.wq, r.cues,
                            [](std::uint32_t) {
                                return static_cast<const goc::assets::Sprite*>(nullptr);
                            },
-                           roster, roster_sel);
+                           roster);
     goc::game::FrameContext fc{fb, cam, 1, sel};
     pop.draw(fc);
     const ui::BizLayout L = pop.layout_for(sel, r.wq->biz_cell(fc0, fr0));

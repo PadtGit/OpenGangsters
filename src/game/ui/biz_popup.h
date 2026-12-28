@@ -8,7 +8,7 @@
 // original geometry (§8.3/§8.7): title = entity name; icon strip style 7
 // (WindowIcons fr 6, four 24px action slots 'd'/'e'/'f'/'g' = widgets
 // 100-103) across the client top; photo 64x64 at the content origin below
-// it; the 26x25 BuildingWindow button triplet (408 sack / 409 raid / 410
+// it; the 26x25 BuildingWindow button triplet (408 sack / 409 Return to Base / 410
 // rate) at client (70,49)/(96,49)/(122,49); text rows under the photo; one
 // dedicated status-line slot at the panel foot. The client height follows
 // the content like the original's measure-and-resize commit (0x6B57C0) —
@@ -65,6 +65,7 @@ struct BizPopup {
     // it. Block protection tiers stay on the management-book side).
     int mode = 1;          // 1 normal / 2 shut / 3 sell / 5 sack / 4 wage
     int wage = 24;         // staged wage $ (BizPanel+0x1C8, clamp 1..999)
+    bool wage_changed = false;   // BIZ-02: +0x1C4, set by the arrows, cleared by the save
     double spin_hold = 0.0;   // held-arrow repeat clock (300 ms gate)
     int spin_dir = 0;         // -1/+1 while an arrow is held
     std::string confirm_text;   // modes 2/3/5 question (built at click)
@@ -96,12 +97,10 @@ public:
     // cache — the popup's occupier plate shows the same head).
     using PortraitFn = std::function<const assets::Sprite*(std::uint32_t)>;
 
-    // `roster` / `roster_sel` = the book's roster rows + selection (the
-    // order recipient and the sack-confirm name slot read them live).
+    // `roster` = the book's roster rows (the sack-confirm name slot reads them live).
     BizPopupWindow(const AppContext& app, const WorldQueries& wq,
                    UiCues& cues, PortraitFn portrait,
-                   const std::vector<std::size_t>& roster,
-                   const int& roster_sel);
+                   const std::vector<std::size_t>& roster);
 
     BizPopup state;
     BizHover hover;   // the strip/triplet caption arm
@@ -129,11 +128,12 @@ public:
     // The caption arm: same widget -> its clock runs, another -> restart.
     void arm_hover(int widget, double dt);
 
-    // Issue a cell-target order at the selected MASTER cell.
-    void issue(int kind, const Selection& s, const char* verb);
     // Commit the staged manager wage onto the occupier person — the retail
     // widget-410 commit (SimCommands::set_manager_wage).
+    // Only an amount the arrows changed is saved (+0x1C4).
     void commit_wage(const Selection& s);
+    // BIZ-02: the window goes to another place or away: 0x6B0700 saves the pay being edited.
+    void save_wage_page(const Selection& s);
     // The header line 0x6B4BC0 (the occupier's name, or the two fixed lines) and its
     // palette ink (176 / 21 / 0).
     std::string header_text(const Selection& s, int& ink_index) const;
@@ -166,7 +166,6 @@ private:
     UiCues& cues_;
     PortraitFn portrait_;
     const std::vector<std::size_t>& roster_;
-    const int& roster_sel_;
     int row_h_ = 16;
     mutable BizSnap snap_;
     mutable int stars_ = -2;   // +0x1A8 half-stars at the populate (-2: not taken yet)

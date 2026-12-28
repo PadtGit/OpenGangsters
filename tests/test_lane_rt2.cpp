@@ -556,14 +556,18 @@ GOC_TEST(sim4_police_allocator_targets) {
     for (Cell& q : g->cells_mutable()) q.fire_flags = 0;
     w->police_details_step();
     EXPECT_EQ(w->police_detail_target(1, c->fine_col, c->fine_row), mn);
+    // A building that still burns or lies in ruins brings nobody (0x666EA0 reads the blocks' +0x76)...
     c->fire_flags = 1;
     c->works_state = 3;
+    w->police_details_step();
+    EXPECT_EQ(w->police_detail_target(1, c->fine_col, c->fine_row), mn);
+    // ... an event of this week does.
+    g->or_event_flags(*c, 1);
     w->police_details_step();
     EXPECT_EQ(w->police_detail_target(1, c->fine_col, c->fine_row), std::min(mn + 2, mx));
     w->police_details_step();
     EXPECT_EQ(w->police_detail_target(1, c->fine_col, c->fine_row), std::min(mn + 4, mx));
-    c->fire_flags = 0;
-    c->works_state = 0;
+    g->clear_event_flags();   // 0x602E80, at the start of the next week
     for (int i = 0; i < 7; ++i) {
         w->police_details_step();
         EXPECT(w->police_detail_target(1, c->fine_col, c->fine_row) > mn);

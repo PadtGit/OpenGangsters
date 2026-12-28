@@ -157,7 +157,10 @@ inline bool legend_strip_press(LegendStrip& s, int i) {
 // the first character); empty -> -1 (no change); else the binary search by strncmp(text, name, len)
 // (case-sensitive; lo 0, hi count - 1, mid = lo + ((hi - lo) >> 1)) and the walk back that stops at
 // index 1 (entry 0 is never compared). -1 when absent (an empty list reads entry -1 in retail).
-int legend_prefix_search(std::string text, const std::vector<std::string>& names);
+// BOOK-03: the list is sorted by _strcmpi (0x543010) and searched by strncmp, so the original misses a
+// name that stands where only the case-blind order puts it (Upholsterers before US Post) and any
+// lower-case text. `any_case` (Fix original bugs) compares as the sort does and tests entry 0 too.
+int legend_prefix_search(std::string text, const std::vector<std::string>& names, bool any_case = false);
 
 // One kind window (the class 0x542E30 instance of type 0xC / 0x17): the drop-down, the strip states
 // (style 8 only), the typed-search edit box and the counts.
@@ -172,6 +175,7 @@ struct KindWin {
     std::size_t caret = 0;
     bool focus = false;               // the box holds the keyboard (+272 / dword_7B3B80)
     bool rebuild_req = false;         // a strip press: recount at the next update
+    bool any_case = false;            // BOOK-03: World::fix_original_bugs()
     int y0 = 0;                       // the client origin (the box); the drop-down sits 0x14 below
 
     static constexpr std::size_t kBoxCap = 26;

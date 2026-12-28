@@ -2149,3 +2149,54 @@ GOC_TEST(rev2_d7_a_deferred_ring_scan_is_not_a_failed_plan) {
     std::printf("  pocket man arrived %d after %d ticks\n", mv.goto_arrived(man) ? 1 : 0, t);
     EXPECT(mv.goto_arrived(man));
 }
+
+// GUARD-01 (GitHub #6 / #10): the Guard exec 0x4CBD00 ends in 0x4C56E0's walk in: a guard on a building stands
+// inside it, not on the street before it, and stays there on his order.
+GOC_TEST(rev2_d6_guard_on_a_building_goes_inside) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    auto w = world_of("Scene1");
+    EXPECT(w.has_value());
+    if (!w || !w->grid()) return;
+    const int hg = human_gang(*w);
+    const auto& gd = w->gangs()[static_cast<std::size_t>(hg)];
+    int inside = 0, tried = 0;
+    const auto& cells = w->grid()->cells();
+    std::vector<std::pair<int, int>> sites;
+    for (const auto& c : cells) {
+        if (!c.is_business() || c.master_col != 0xFFFF || c.master_row != 0xFFFF) continue;
+        const int d = cheb(c.fine_col, c.fine_row, gd.hq_col, gd.hq_row);
+        if (d >= 5 && d <= 16) sites.emplace_back(c.fine_col, c.fine_row);
+        if (sites.size() == 4) break;
+    }
+    for (const auto& [sc, sr] : sites) {
+        const std::size_t g = spawn(*w, hg, 29, gd.hq_col, gd.hq_row, false);
+        EXPECT(g != SIZE_MAX);
+        if (g == SIZE_MAX) return;
+        w->debug_run_ticks(1);
+        Order o;
+        o.kind = OrderKind::GuardLocation;
+        o.dest_col = static_cast<std::uint16_t>(sc);
+        o.dest_row = static_cast<std::uint16_t>(sr);
+        w->orders().assign(g, o);
+        const auto there = [&] {
+            const auto& p = w->entities().all()[g];
+            const auto* c = w->grid()->at(p.fine_col, p.fine_row);
+            return c && ((c->fine_col == sc && c->fine_row == sr) || (c->master_col == sc && c->master_row == sr));
+        };
+        for (int k = 0; k < 12 && !there(); ++k) w->debug_run_ticks(500);
+        w->debug_run_ticks(800);   // and he stays
+        const auto& e = w->entities().all()[g];
+        const auto* at = w->grid()->at(e.fine_col, e.fine_row);
+        const bool in = at && ((at->fine_col == sc && at->fine_row == sr) ||
+                               (at->master_col == sc && at->master_row == sr));
+        const OrderQueue* q = w->orders().queue(g);
+        const bool held = q && q->has_current() && q->current()->kind == OrderKind::GuardLocation;
+        std::printf("  site (%d,%d): he stands at (%u,%u) %s, order %s\n", sc, sr, e.fine_col, e.fine_row,
+                    in ? "inside" : "outside", held ? "held" : "over");
+        ++tried;
+        if (in && held) ++inside;
+        store_of(*w).all_mutable()[g].alive = false;
+    }
+    EXPECT(tried > 0);
+    EXPECT_EQ(inside, tried);
+}

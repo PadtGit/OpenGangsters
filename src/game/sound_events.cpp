@@ -168,7 +168,7 @@ namespace {
 const OrderBarks kOrderBarkTable[] = {
     // kind              issue      complete   fail
     {0x00 /*GoTo*/, {0, 0}, {0, 0}, {0, 0}},
-    {0x01 /*GuardLocation*/, {0, 0}, {24, 1}, {0, 0}},   // GuardBusiness (0x4CBD00)
+    {0x01 /*GuardLocation*/, {0, 0}, {0, 0}, {0, 0}},    // 24 once at the way in: the core push (0x4CBD00, GUARD-01)
     {0x02 /*RunBusiness*/, {0, 0}, {0, 0}, {0, 0}},      // 22 once at the arrival: the core push (0x4CC070 L82, ORD7)
     {0x03 /*Shoot*/, {41, 4}, {74, 2}, {0, 0}},          // Kill1..4 / Targetdead (racket goal 0x4D6E40)
     {0x05 /*AdjustProtection*/, {0, 0}, {0, 0}, {0, 0}},

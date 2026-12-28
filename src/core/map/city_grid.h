@@ -195,9 +195,8 @@ struct Cell {
     // Active-fire flag byte (cell+0x08): bit0 = bombed, bit2 = molotov. The
     // damage state shares +0x38&7 (works_state: 1 smoulder / 2 on fire /
     // 3 blazing) and the burn countdown shares +0x35 (works_weeks) — fire IS
-    // a construction-works phase in the original. The per-block burning-cell
-    // count (block+0x76, the police-response input) is derived by scanning
-    // the block's cells for this byte (FireSystem::block_burning_cells).
+    // a construction-works phase in the original. (The police's block+0x76
+    // is the week's event counter, any_event_block_near, not this byte.)
     std::uint8_t fire_flags = 0;     // +0x08 (bit0 bomb, bit2 molotov)
     // The retail cell EVENT byte cell+0x08 itself (vt+0x28 get
     // 0x61F7E0 / vt+0x2C set 0x61F7F0; -Q7). Its setters OR in:
@@ -575,6 +574,17 @@ public:
     // The callers' read-modify-write: vt+0x2C(vt+0x28() | bits).
     void or_event_flags(Cell& c, std::uint8_t bits) {
         set_event_flags(c, static_cast<std::uint8_t>(c.event_flags | bits));
+    }
+    // 0x666EA0: a block with an event of this week (+0x76 != 0) in the 9 x 9 round the cell's own.
+    bool any_event_block_near(int fine_col, int fine_row) const {
+        const int bc = fine_col / 5, br = fine_row / 5;
+        for (int y = br - 4; y <= br + 4; ++y)
+            for (int x = bc - 4; x <= bc + 4; ++x) {
+                if (x < 0 || y < 0 || x >= static_cast<int>(width_) || y >= static_cast<int>(height_)) continue;
+                const std::size_t blk = static_cast<std::size_t>(y) * width_ + static_cast<std::size_t>(x);
+                if (blk < block_events_.size() && block_events_[blk].count != 0) return true;
+            }
+        return false;
     }
     // 0x65FA00: every block +0x74 = 0, max = max(+0x76); when max
     // != 0, +0x74 = 255*(+0x76)/max (i16 maths, truncating).

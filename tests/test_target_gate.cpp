@@ -250,7 +250,7 @@ GOC_TEST(target_gate_buy_settlement_contract) {
     EXPECT(buy_target_class(grid, 1, 6) == BuyTarget::Lot);   // The AI's centre lots
     EXPECT(buy_target_class(grid, 3, 6) == BuyTarget::Inert);   // default arm
     EXPECT(stage_cell_ok(grid, 1, 6, 0));   // generic gate: stages
-    EXPECT(stage_cell_ok(grid, 1, 6, 0, OrderKind::Raid));
+    EXPECT(stage_cell_ok(grid, 1, 6, 0, OrderKind::BombBusiness));
     EXPECT(!stage_cell_ok(grid, 1, 6, 0, OrderKind::BuyPremises));
     EXPECT(!stage_cell_ok(grid, 3, 6, 0, OrderKind::BuyPremises));
     // A church/orphanage COMPOUND (multi-cell type 7): unpurchasable —
@@ -319,7 +319,6 @@ GOC_TEST(target_gate_extort_needs_no_knownness) {
     EXPECT(stage_cell_ok(grid, 2, 2, 0, OrderKind::ExtortBusiness));
     EXPECT(stage_cell_ok(grid, 3, 2, 0, OrderKind::ExtortBusiness));
     EXPECT(!stage_cell_ok(grid, 2, 2, 0, OrderKind::BombBusiness));
-    EXPECT(!stage_cell_ok(grid, 2, 2, 0, OrderKind::Raid));
     // Streets/alleys still misclick-deny under extort.
     EXPECT(!stage_cell_ok(grid, 0, 0, 0, OrderKind::ExtortBusiness));
     // Residential (type 1, even KNOWN) is not extortable — no business.

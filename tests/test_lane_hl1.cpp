@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "core/map/gang_host.h"
 #include "core/orders/orders.h"
 #include "game/setup_cover.h"
 #include "game/ui/area_band.h"
@@ -949,4 +950,148 @@ GOC_TEST(hl1_intimidate_person_or_territory) {
     EXPECT(r.st.target_staged);
     EXPECT(r.st.target_victim == SIZE_MAX);
     EXPECT(!r.st.area_sel.empty());
+}
+
+// R16-RAID (player report on 1.5: "raid was giving targets like municipal buildings and my own
+// office"): the real presses on the Rooftop. City Hall, every other civic building in reach and the
+// human's own office pick nothing for Raid, not even the shop next door; a shop the human never
+// scouted is picked. Export takes the human's stocked warehouse and nothing else.
+GOC_TEST(r16_raid_and_export_take_only_their_own_targets) {
+    BookRig r("r16raid");
+    if (!r.load() || !r.world.grid()) {
+        std::printf(kSkipHl1);
+        return;
+    }
+    r.world.set_planning_enabled(true);
+    r.world.enter_planning();
+    EXPECT(stage_crew(r));
+    auto& g = *const_cast<goc::core::CityGrid*>(r.world.grid());
+    const int h = r.human();
+    const auto& hq = r.world.gangs()[static_cast<std::size_t>(h)];
+    Shot s(640, 480);
+    const PageSpace ps = ui::page_space(640, 480);
+    const auto pick = [&](int fc, int fr) {
+        r.st.target_staged = false;
+        click_cell(r, s, ps, ui::kBookMapRoofLevel, fc, fr);
+        return r.st.target_staged && r.st.target_fc == fc && r.st.target_fr == fr;
+    };
+    int office_c = -1, office_r = -1, civic = 0;
+    for (const goc::core::Cell& c : g.cells())
+        if (c.master_col == 0xFFFF && c.type == 2 && c.premises && c.premises->owner_gang == h) {
+            office_c = c.fine_col;
+            office_r = c.fine_row;
+        }
+    std::printf("  own office %d,%d (HQ %d,%d)\n", office_c, office_r, static_cast<int>(hq.hq_col),
+                static_cast<int>(hq.hq_row));
+    EXPECT(office_c >= 0);
+    if (office_c < 0) return;
+
+    EXPECT(arm_verb(r, ps, OrderKind::Raid));
+    EXPECT(!pick(office_c, office_r));
+    EXPECT(!r.st.target_staged);
+    for (const goc::core::Cell& c : g.cells()) {
+        if (c.type != 8 || c.master_col != 0xFFFF || civic >= 12) continue;
+        ++civic;
+        EXPECT(!pick(c.fine_col, c.fine_row));
+        EXPECT(!r.st.target_staged);
+        EXPECT(r.st.order_status != "Unknown place - scout it first.");
+    }
+    EXPECT(civic > 0);
+    int sc = -1, sr = -1;
+    for (const goc::core::Cell& c : g.cells())
+        if (c.master_col == 0xFFFF && c.type == 3 && !c.known_to(h) && c.runner_gang < 0 &&
+            c.racket_gang < 0 && !c.vacant && c.occupied && c.fine_col > 20 && c.fine_row > 20 &&
+            c.fine_col < static_cast<int>(g.fine_width()) - 20 &&
+            c.fine_row < static_cast<int>(g.fine_height()) - 20) {
+            sc = c.fine_col;
+            sr = c.fine_row;
+            break;
+        }
+    EXPECT(sc >= 0);
+    if (sc < 0) return;
+    EXPECT(pick(sc, sr));
+    press(r.screen->gang, ps, book::kTrayCancelId);
+
+    // Export: one stocked warehouse of the human's.
+    goc::core::Cell* depot = g.at_mutable(static_cast<std::uint32_t>(sc), static_cast<std::uint32_t>(sr));
+    depot->type = 6;
+    depot->kind_code = 6;
+    depot->known_mask |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(h));
+    depot->biz_stock_liquor = 850;
+    r.st.strip_cover.invalidate();
+    r.st.strip_cover.refresh(r.world);
+    EXPECT(!r.st.strip_cover.sites.exp.test(sc, sr));   // stocked, but not his
+    goc::core::set_gang_host(g, *depot, h);
+    r.st.strip_cover.invalidate();
+    r.st.strip_cover.refresh(r.world);
+    EXPECT(arm_verb(r, ps, OrderKind::ExportGoods));
+    EXPECT(!pick(office_c, office_r));
+    EXPECT(!r.st.target_staged);
+    EXPECT(pick(sc, sr));
+
+    // ORDER-09: a booked site leaves the map (0x5B9C00 cases 1 / 6 / 8), so no second crew is sent
+    // there; Edit on the card puts it back (0x5BA630).
+    EXPECT(press(r.screen->gang, ps, book::kTrayIssueId));
+    const auto& plan = r.world.week_plan(static_cast<std::size_t>(h)).entries;
+    EXPECT_EQ(plan.size(), 1u);
+    EXPECT(!r.st.strip_cover.sites.exp.test(sc, sr));
+    EXPECT(press(r.screen->gang, ps, book::kJcEditId));
+    EXPECT(plan.empty());
+    EXPECT(r.st.strip_cover.sites.exp.test(sc, sr));
+}
+
+// ORDER-13 (1.6): Edit on a booked Bribe, Intimidate or Assault whose target is a newspaper or a
+// shopkeeper, and Confirm with nothing changed: the same order. It lost him, and the price with him.
+GOC_TEST(r16_edit_keeps_the_keeper_or_the_newspaper) {
+    BookRig r("r16edit");
+    if (!r.load() || !r.world.grid()) {
+        std::printf(kSkipHl1);
+        return;
+    }
+    r.world.set_planning_enabled(true);
+    r.world.enter_planning();
+    EXPECT(stage_crew(r));
+    const goc::core::CityGrid& g = *r.world.grid();
+    Shot s(640, 480);
+    const PageSpace ps = ui::page_space(640, 480);
+    const auto& plan = r.world.week_plan(static_cast<std::size_t>(r.human())).entries;
+    int edited = 0;
+    for (const OrderKind k : {OrderKind::BribePerson, OrderKind::AssaultPerson, OrderKind::IntimidatePerson}) {
+        EXPECT(arm_verb(r, ps, k));
+        r.st.strip_cover.refresh(r.world);
+        const goc::game::SiteMask* plane =
+            goc::game::target_page_plane(r.st.strip_cover.sites, static_cast<int>(k));
+        const std::size_t before = plan.size();
+        for (int y = 10; plane && y < static_cast<int>(g.fine_height()) - 10 && plan.size() == before; ++y)
+            for (int x = 10; x < static_cast<int>(g.fine_width()) - 10 && plan.size() == before; ++x) {
+                if (!plane->test(x, y)) continue;
+                const goc::game::PageRow row = goc::game::page_row_entry(
+                    r.st.strip_cover.sites, static_cast<int>(k), g, r.world.entities().all(), x, y,
+                    r.world.economy() ? &r.world.economy()->state() : nullptr);
+                if (row.ent != SIZE_MAX || row.place.place == 0) continue;
+                click_cell(r, s, ps, ui::kBookMapRoofLevel, x, y);
+                if (r.st.target_place != 0) EXPECT(press(r.screen->gang, ps, book::kTrayIssueId));
+            }
+        std::printf("  kind 0x%02X: %s\n", static_cast<unsigned>(k),
+                    plan.size() > before ? "booked" : "no keeper or newspaper to book");
+        if (plan.size() == before) {
+            press(r.screen->gang, ps, book::kTrayCancelId);
+            continue;
+        }
+        const goc::core::Order was = plan.back().order;
+        EXPECT(was.target_place != 0);
+        r.st.card_idx = static_cast<int>(plan.size()) - 1;
+        EXPECT(press(r.screen->gang, ps, book::kJcEditId));
+        EXPECT_EQ(plan.size(), before);
+        EXPECT(press(r.screen->gang, ps, book::kTrayIssueId));
+        EXPECT_EQ(plan.size(), before + 1);
+        if (plan.size() != before + 1) continue;
+        const goc::core::Order& now = plan.back().order;
+        EXPECT(now.kind == was.kind && now.dest_col == was.dest_col && now.dest_row == was.dest_row);
+        EXPECT_EQ(static_cast<int>(now.target_place), static_cast<int>(was.target_place));
+        EXPECT_EQ(static_cast<int>(now.target_org), static_cast<int>(was.target_org));
+        EXPECT_EQ(now.money, was.money);
+        ++edited;
+    }
+    EXPECT(edited > 0);
 }

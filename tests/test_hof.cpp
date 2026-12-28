@@ -303,3 +303,25 @@ GOC_TEST(regrade49_outcome_subcode_by_hof_rank) {
     EXPECT_EQ(outcome_menu_subcode(3), 3);    // Hall Of Fame2
     EXPECT_EQ(outcome_menu_subcode(10), 3);
 }
+
+// HOF-02 (1.6): a table that was cut short keeps its rows and has room again.
+GOC_TEST(hof_a_short_table_gets_its_empty_places_back) {
+    using namespace goc::game;
+    HofRecord best;
+    best.score = 100;
+    best.seed = 7;
+    best.first = "Best";
+    auto raw = hof_serialize({best});
+    raw.resize(kHofRecordSize + 40);   // one whole record and a piece of the next
+    std::vector<HofRecord> rows = hof_whole(hof_parse(raw));
+    EXPECT_EQ(rows.size(), kHofRecords);
+    EXPECT_EQ(rows[0].first, "Best");
+    EXPECT(rows[1].first.empty() && rows[1].score == 0 && !rows[1].is_default);
+    HofRecord next;
+    next.score = 90;
+    next.seed = 8;
+    next.first = "Next";
+    EXPECT_EQ(hof_insert(rows, next), 1);
+    EXPECT_EQ(rows.size(), kHofRecords);
+    EXPECT_EQ(hof_whole(rows).size(), kHofRecords);
+}

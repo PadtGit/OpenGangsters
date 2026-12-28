@@ -29,11 +29,15 @@ namespace goc::core {
 // completion — 0x726670 — runs right after this pass in
 // FireSystem::weekly_post_works, fire_system.cpp, over the recorded footprints.)
 // `gang_net` (optional, 4 slots min) tracks treasury deltas for the report.
+// REPAIR-01: a gang's building counts a week down only while its works are paid for (works_funded:
+// the player's Repair Business button, 0x6864F0). `ents` tells a lieutenant's place (class 31),
+// which runs the plain weekly 0x527640 and counts down unpaid; without it every runner is a manager.
 void weekly_works_pass(CityGrid& grid, std::vector<GangDef>& gangs,
-                       std::vector<long>* gang_net);
+                       std::vector<long>* gang_net, const EntityStore* ents = nullptr);
 // One cell's step of that pass: the settle's first tick (0x4CD2E0 case 3
 // vt+0x18 = 0x6272B0, case 7 0x55F270) runs it on the cell it built.
-void works_tick_cell(Cell& c, std::vector<GangDef>& gangs, std::vector<long>* gang_net);
+void works_tick_cell(Cell& c, std::vector<GangDef>& gangs, std::vector<long>* gang_net,
+                     const EntityStore* ents = nullptr);
 
 // Weekly warehouse update (Warehouse_WeeklyUpdate 0x52D330):
 // type-6 warehouse cells run their OWN weekly slot instead of the legal

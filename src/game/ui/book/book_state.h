@@ -176,7 +176,7 @@ struct BookState {
     std::vector<std::uint8_t> law_hl;
     // Last Week's Orders' map part. 0x4ADB50 -> 0x6C8710 puts the node's order
     // copy into the selection plane (0x6C8EA0: the area, order+0x24; a cell order's one cell);
-    // `rep_map_key` is the result-log index the plane was built for (-1: none, -2: no node).
+    // `rep_map_key` tells the card and name the plane was built for (-1: none, -2: no node).
     // UI-only, never saved.
     std::vector<std::uint8_t> rep_hl;
     int rep_map_key = -1;
@@ -319,6 +319,7 @@ struct BookState {
     // Desertion, Other Gangs, Prisoners, Recruit.
     int report_tab = -1;
     int report_idx = 0;          // the Reports card's record (+17976.. pagers)
+    int report_name = 0;         // REPORT-02: the name on Last Week's name plate (+18000)
     // 228 Retry Order is once per result (0x4AF560 clears the order's bit).
     int report_gang = 0;         // Deaths: the colour strip 743-746 (+5332 = 0)
     ClipboardState cb;           // The Clipboard (hotkey C, spine plate 230)

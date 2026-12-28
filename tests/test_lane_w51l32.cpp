@@ -312,18 +312,20 @@ GOC_TEST(w51l32_rival_order_barks_silent) {
         r.w->orders().clear(who);
         r.drain();
         goc::core::Order o;
-        o.kind = goc::core::OrderKind::GuardLocation;
-        o.dest_col = r.all()[who].fine_col;
+        // Buy premises (15 at its end), some cells off, so that he is still on his way. (The guard's
+        // 24 is spoken once as he goes in, 0x4CBD00, and no more when the order ends.)
+        o.kind = goc::core::OrderKind::BuyPremises;
+        o.dest_col = static_cast<std::uint16_t>(r.all()[who].fine_col + 6);
         o.dest_row = r.all()[who].fine_row;
         r.w->orders().assign(who, o);
         (void)r.step();
         r.w->orders().clear(who);
-        bool guard = false;
-        for (const AudioEvent& e : r.step()) guard = guard || e.bark_id == 24;
+        bool done_bark = false;
+        for (const AudioEvent& e : r.step()) done_bark = done_bark || e.bark_id == 15;
         if (who == r.rival)
-            EXPECT(!guard);
+            EXPECT(!done_bark);
         else
-            EXPECT(guard);
+            EXPECT(done_bark);
         r.drain();
     }
 }

@@ -1295,8 +1295,7 @@ void FireSystem::cell_violence_event(const FireContext& ctx, std::uint16_t col,
     }
 
     // Active-fire flags (cell+0x08): bit0 bombed / bit2 molotov; torch burns
-    // delayed (the smoulder state carries it). Block counters derive from
-    // these bytes (block_burning_cells).
+    // delayed (the smoulder state carries it).
     if (fire_kind == 1) struck->fire_flags |= 1;
     if (fire_kind == 2) struck->fire_flags |= 4;
     if (fire_kind != 3 && struck != master) master->fire_flags |= struck->fire_flags;
@@ -1962,34 +1961,6 @@ void FireSystem::weekly_post_works(const FireContext& ctx, IRng& rng) {
         }
     }
     revealed_.clear();
-}
-
-int FireSystem::block_burning_cells(const CityGrid& grid, std::uint32_t bcol,
-                                    std::uint32_t brow) {
-    if (bcol >= grid.width() || brow >= grid.height()) return 0;
-    const std::size_t blk = static_cast<std::size_t>(brow) * grid.width() + bcol;
-    int n = 0;
-    for (int sub = 0; sub < 25; ++sub) {
-        const Cell& c = grid.cells()[blk * 25 + static_cast<std::size_t>(sub)];
-        if (c.fire_flags != 0) ++n;
-    }
-    return n;
-}
-
-bool FireSystem::any_burning_block_near(const CityGrid& grid, int fine_col,
-                                        int fine_row) {
-    const int bc = fine_col / 5, br = fine_row / 5;
-    for (int dy = -4; dy <= 4; ++dy)
-        for (int dx = -4; dx <= 4; ++dx) {
-            const int x = bc + dx, y = br + dy;
-            if (x < 0 || y < 0 || x >= static_cast<int>(grid.width()) ||
-                y >= static_cast<int>(grid.height()))
-                continue;
-            if (block_burning_cells(grid, static_cast<std::uint32_t>(x),
-                                    static_cast<std::uint32_t>(y)) > 0)
-                return true;
-        }
-    return false;
 }
 
 }  // namespace goc::core

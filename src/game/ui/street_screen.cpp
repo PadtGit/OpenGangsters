@@ -1249,6 +1249,7 @@ void StreetScreen::world_click(FrameContext& ctx,
                     dbgm ? dbgm->type : 0,
                     dbgm ? dbgm->known_mask : 0);
             }
+            popup.save_wage_page(sel);   // BIZ-02: the old window goes (0x6B0700)
             sel.active = true;
             sel.fc = fc;
             sel.fr = fr;
@@ -1260,6 +1261,7 @@ void StreetScreen::world_click(FrameContext& ctx,
             biz.mode = 1;
             biz.confirm_text.clear();
         } else {
+            popup.save_wage_page(sel);
             sel.active = false;
         }
         chip.active = false;

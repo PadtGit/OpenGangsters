@@ -423,3 +423,28 @@ GOC_TEST(exporttruck_the_order_drives_the_waiting_truck_and_unloads_it) {
         EXPECT(gd.depot.for_sale == sale1);
     }
 }
+
+// ORDER-10 (1.6): a map without a station and without docks: nothing leaves the warehouse.
+GOC_TEST(exporttruck_with_nowhere_to_go_the_goods_stay) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    auto w = scene("Scene1");
+    EXPECT(w.has_value());
+    if (!w || !w->grid()) return;
+    w->debug_run_ticks(1);
+    auto* grid = const_cast<CityGrid*>(w->grid());
+    Cell* wh = nullptr;
+    for (Cell& c : grid->cells_mutable()) {
+        if (c.type == 6 && !wh) wh = &c;
+        if (c.biz_kind == 124) c.biz_kind = 0;
+        if (c.type == 8 && c.civic_kind == 10) c.civic_kind = 0;
+    }
+    int x = -1, y = -1;
+    EXPECT(!w->debug_export_anchor(false, x, y) && !w->debug_export_anchor(true, x, y));
+    EXPECT(wh != nullptr);
+    if (!wh) return;
+    wh->biz_stock_liquor = 850;
+    const std::size_t n = w->gangs()[0].depot.contracts.size();
+    w->debug_export_week_start(0, wh->fine_col, wh->fine_row);
+    EXPECT_EQ(static_cast<int>(wh->biz_stock_liquor), 850);
+    EXPECT_EQ(w->gangs()[0].depot.contracts.size(), n);
+}

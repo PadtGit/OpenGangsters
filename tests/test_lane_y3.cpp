@@ -371,6 +371,76 @@ GOC_TEST(y3_planes_read_the_nibble) {
     EXPECT(goc::game::target_page_plane(s, 0x13) == &s.intimidate);
     EXPECT(goc::game::target_page_plane(s, 0x1A) == &s.kill);
     EXPECT(goc::game::target_page_plane(s, 0x12) == nullptr);
+    EXPECT(goc::game::target_page_plane(s, 0x15) == &s.raid);
+    EXPECT(goc::game::target_page_plane(s, 0x1F) == &s.exp);
+}
+
+// R16-RAID (player report on 1.5: "raid was giving targets like municipal buildings and my own
+// office"): the Raid page's +0x2FC (0x5AE97E-0x5AEA8C) is a working shop, racket or warehouse
+// (vt+0x40 in {0, 1, 7}) the human neither holds nor protects, known or not. Red before: Raid lit
+// every building the human knew or ran (stage_cell_ok), City Hall and his own office among them.
+GOC_TEST(r16_raid_lights_other_peoples_businesses_only) {
+    if (!y3_install_present()) { std::printf("  (no install - skip)\n"); return; }
+    World w;
+    EXPECT(y3_load(w));
+    if (!w.grid()) return;
+    auto* grid = const_cast<CityGrid*>(w.grid());
+    int human = -1;
+    for (std::size_t g = 0; g < w.gangs().size() && g < 4; ++g)
+        if (w.gangs()[g].human) human = static_cast<int>(g);
+    EXPECT(human >= 0);
+    if (human < 0) return;
+    Cell* shop = nullptr;
+    for (Cell& c : grid->cells_mutable())
+        if (c.kind_code == 3 && y3_free_keeper_shop(w, c) && !c.known_to(human)) { shop = &c; break; }
+    EXPECT(shop != nullptr);
+    if (!shop) return;
+    const auto planes = [&] {
+        return goc::game::build_setup_sites(*grid, w.entities().all(), human, nullptr, nullptr);
+    };
+    const int x = shop->fine_col, y = shop->fine_row;
+    // Everything known: knowing a building is what used to make it a target.
+    for (Cell& c : grid->cells_mutable()) c.known_mask |= static_cast<std::uint8_t>(1u << human);
+    const auto s = planes();
+    int civic = 0, held = 0, homes = 0, lit = 0;
+    for (const Cell& c : grid->cells()) {
+        if (c.master_col != 0xFFFF || c.master_row != 0xFFFF) continue;
+        const bool on = s.raid.test(c.fine_col, c.fine_row);
+        lit += on;
+        if (c.type == 7 || c.type == 8) { ++civic; EXPECT(!on); }
+        if (c.type == 1) { ++homes; EXPECT(!on); }
+        if (goc::game::cell_held_by(*grid, w.entities().all(), c.fine_col, c.fine_row, human)) {
+            ++held;
+            EXPECT(!on);
+        }
+        // Raid is Extort's set and the warehouses.
+        if (c.type >= 1 && c.type <= 10 && c.type != 6)
+            EXPECT_EQ(on, s.extort.test(c.fine_col, c.fine_row));
+    }
+    std::printf("  lit %d, civic %d, own %d, lots %d\n", lit, civic, held, homes);
+    EXPECT(civic > 0);
+    EXPECT(held > 0);
+    EXPECT(lit > 0);
+    // The shop: lit, and lit unscouted too, with its whole footprint.
+    EXPECT(s.raid.test(x, y));
+    shop->known_mask = 0;
+    EXPECT(planes().raid.test(x, y));
+    for (const Cell& p : grid->cells())
+        if (p.master_col == x && p.master_row == y) EXPECT(s.raid.test(p.fine_col, p.fine_row));
+    // Under the human's protection: out. Under a rival's: a target.
+    const auto racket = shop->racket_gang;
+    shop->racket_gang = static_cast<std::int8_t>(human);
+    EXPECT(!planes().raid.test(x, y));
+    shop->racket_gang = static_cast<std::int8_t>(human == 0 ? 1 : 0);
+    EXPECT(planes().raid.test(x, y));
+    shop->racket_gang = racket;
+    // Closed down: out (0x61F870 case 3; a kind-9 cell is 7 either way).
+    shop->vacant = true;
+    EXPECT(!planes().raid.test(x, y));
+    shop->vacant = false;
+    // The human's own front: out.
+    goc::core::set_gang_host(*grid, *shop, human);
+    EXPECT(!planes().raid.test(x, y));
 }
 
 // GOCS v92: the nibbles ride a sparse tail; a pre-v92 save keeps the scene's (all 0).

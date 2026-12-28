@@ -2218,6 +2218,12 @@ GOC_TEST(gang_reports_retry_and_prisoner_buttons) {
     EXPECT(!all[rival].alive);
     EXPECT_EQ(static_cast<int>(r.world.orders().abductions().back().status), 2);
     for (int i = 0; i < 4; ++i) EXPECT(!has(kRepStripId0 + i));
+    // ORDER-12 (1.6): a Recruit has none (0x4AF490 L13).
+    r.world.orders().log_order_result(mine, all[mine], goc::core::OrderKind::Recruit, 52, 53,
+                                      goc::core::kResultFailed);
+    r.st.report_tab = 1;
+    r.st.report_idx = static_cast<int>(r.world.orders().result_log().size()) - 1;
+    EXPECT(!has(kRepRetryId));
 }
 
 // Deaths shows the walk-out (0x4ADD10), Other Gangs the seen rival

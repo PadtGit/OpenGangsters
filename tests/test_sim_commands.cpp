@@ -109,7 +109,7 @@ GOC_TEST(sim_commands_retail_ids) {
         CmdId::HireAsMember, CmdId::HireAsLieutenant, CmdId::IssueOrder,
         CmdId::HireToPool, CmdId::BuyWeapon, CmdId::BuyVehicle,
         CmdId::SetManagerWage, CmdId::SetTrading, CmdId::BookShutdown,
-        CmdId::BookSale, CmdId::SackManager, CmdId::SetStance,
+        CmdId::BookSale, CmdId::SackManager, CmdId::ReturnManager, CmdId::SetRepair, CmdId::SetStance,
         CmdId::HireAllToPool, CmdId::ArmedMove, CmdId::ArmedKill, CmdId::ArmedAssault,
         CmdId::ArmedTail, CmdId::SetSpeed, CmdId::StopUnit,
         CmdId::BeginWeek, CmdId::Pause, CmdId::Unpause, CmdId::PlanRemove,

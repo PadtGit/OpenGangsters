@@ -720,6 +720,12 @@ CmdResult SimCommands::set_trading(const CellToggleCmd& c) {
                 w_.set_trading(c.fc, c.fr, c.on) ? done() : refused());
 }
 
+CmdResult SimCommands::set_repair(const CellToggleCmd& c) {
+    if (diverting()) return divert_(CmdId::SetRepair, c);
+    note(c);
+    return fire(CmdId::SetRepair, w_.set_repair(c.fc, c.fr, c.on) ? done() : refused());
+}
+
 CmdResult SimCommands::book_shutdown(const CellGangCmd& c) {
     if (diverting()) return divert_(CmdId::BookShutdown, c);
     note(c);
@@ -765,6 +771,22 @@ CmdResult SimCommands::sack_manager(const CellGangCmd& c) {
         return fire(CmdId::SackManager, r);
     }
     return fire(CmdId::SackManager, refused("No one of yours to sack here."));
+}
+
+CmdResult SimCommands::return_manager(const CellGangCmd& c) {
+    if (diverting()) return divert_(CmdId::ReturnManager, c);
+    note(c);
+    const WorldQueries q(w_, nullptr, nullptr, c.gang);   // The issuer's gates, never this PC's
+    const int fc = static_cast<int>(c.fc), fr = static_cast<int>(c.fr);
+    const core::Cell* cc = q.biz_cell(fc, fr);
+    const std::size_t mi = q.biz_manager(fc, fr);
+    if (cc && mi != SIZE_MAX &&
+        w_.return_manager(cc->fine_col, cc->fine_row, c.gang)) {
+        CmdResult r = done();
+        r.entity = mi;
+        return fire(CmdId::ReturnManager, r);
+    }
+    return fire(CmdId::ReturnManager, refused("No one of yours to call back here."));
 }
 
 // ---- resources ---------------------------------------------------------------------------

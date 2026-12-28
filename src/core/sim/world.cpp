@@ -3269,7 +3269,7 @@ int World::advance(double real_dt_seconds, const FrameClock* fast) {
             // closed 4 weeks).
             if (grid_) weekly_dead_occupier_teardown(*grid_, entities_);
             drain_body_tiles();
-            if (grid_) weekly_works_pass(*grid_, gangs_, &last_week_.gang_net);
+            if (grid_) weekly_works_pass(*grid_, gangs_, &last_week_.gang_net, &entities_);
             // S36 (b.1): the cell weeklies' 0x527640 racket stanza - an
             // unserved racketed keeper's fear of the owner -5 - reading this week's
             // order flags (retail clears them after, 0x663A00 @L760; the recode at the
@@ -6207,6 +6207,15 @@ bool World::set_trading(std::uint32_t fc, std::uint32_t fr, bool on) {
     return true;
 }
 
+bool World::set_repair(std::uint32_t fc, std::uint32_t fr, bool on) {
+    Cell* mut = grid_ ? grid_->at_mutable(fc, fr) : nullptr;
+    if (mut && (mut->master_col != 0xFFFF || mut->master_row != 0xFFFF))
+        mut = grid_->at_mutable(mut->master_col, mut->master_row);
+    if (!mut) return false;
+    mut->works_funded = on;
+    return true;
+}
+
 // The single-player arm of 0x46B7C0 (thunk 0x407E4B, run by the
 // session build 0x72BA90 case 2 before the new-city build 0x654C50; asm 0x46B9DA-0x46BAB3).
 // The menu blob's colour byte (unk_902944 +0x20 = menu +0xA1C DEFAULT_COLOUR, 0..3 in the
@@ -8309,7 +8318,7 @@ void World::police_details_step() {
                 police_details_.push_back({c.fine_col, c.fine_row, kind, mn, 8});
                 rec = &police_details_.back();
             }
-            if (FireSystem::any_burning_block_near(*grid_, c.fine_col, c.fine_row)) {
+            if (grid_->any_event_block_near(c.fine_col, c.fine_row)) {
                 if ((c.order_flags & 0x20) != 0) {
                     for (PoliceDetailRecord& r : police_details_) {
                         const Cell* rc = grid_->at(r.col, r.row);
@@ -14284,6 +14293,24 @@ bool World::sack_manager(std::uint32_t fc, std::uint32_t fr, int gang) {
     return true;
 }
 
+bool World::return_manager(std::uint32_t fc, std::uint32_t fr, int gang) {
+    Cell* c = disposal_master(grid_ ? &*grid_ : nullptr, fc, fr);
+    if (!c || gang < 0 || c->runner_entity == 0) return false;
+    const std::size_t mi = static_cast<std::size_t>(c->runner_entity - 1);
+    if (mi >= entities_.size()) return false;
+    const Entity& m = entities_.all()[mi];
+    if (m.kind != EntityKind::Person || !m.alive || m.gang != gang || m.raw_tag == 31)
+        return false;
+    // 0x686960 -> vt+0xAC(gang +0x48's command) = 0x525710: the class-28 teardown (
+    // the posted bit, his home bytes := the HQ), then the class-30 install (set_gang_host).
+    unpost_displaced(entities_.all_mutable(), c->runner_entity, 0, &gangs_);
+    c->runner_entity = 0;
+    set_gang_host(*grid_, *c, gang);
+    sim_log("disposal: g%d calls the manager of (%u,%u) back to base (entity %zu)", gang,
+            c->fine_col, c->fine_row, mi);
+    return true;
+}
+
 // The weekly pass 0x6654C0 (rollover L376, after the money walk
 // 0x5511A0, before the block pass 0x557A40): every type 1..10 master steps its flag word
 // (`0x100 ? &= ~0x40 : |= 0x40`; World::cell_weekly_flags runs the same step later) and,
@@ -16656,11 +16683,14 @@ bool World::res_apply(int cmd, std::uint32_t index1, int item,
             return true;
         case 29:   // 0x683800: cash -= price, person +1
             if (price < 0 || gang.cash < price) return false;
+            // SHOP-03: the original never tests the 200 here, so its Accept goes on past it.
+            if (fix_original_bugs() && *held >= kResCap) return false;
             gang.cash -= price;
             ++*held;
             return true;
         case 33:   // 0x684660: cash -= price, a new car / van appended to his +0x220
             if (price < 0 || gang.cash < price) return false;
+            if (fix_original_bugs() && res_person_vehicles(index1, item) >= kResCap) return false;
             if (mint_gang_car(g, item, index1) == SIZE_MAX) return false;
             gang.cash -= price;
             return true;
@@ -17676,6 +17706,7 @@ void World::export_goods_leg(std::size_t g, Cell& tile, int k) {
         else
             to_docks = dd + static_cast<int>(rng_->next_u32() & 1u) <= ds;   // rand(0x13A + k)
     }
+    if (!has_station && !has_docks) return;   // the CHOICE above: nowhere to go, so nothing leaves
     if (stock) *stock = static_cast<std::uint16_t>(*stock - 100 * crates);   // 0x52CC80
     const int ex = to_docks ? dc : sc, ey = to_docks ? dr : sr;
     const Cell* dest = (ex >= 0 && ey >= 0) ? grid_->at(static_cast<std::uint16_t>(ex),

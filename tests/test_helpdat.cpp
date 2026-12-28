@@ -74,7 +74,7 @@ GOC_TEST(helpdat_caption_ids_reconcile) {
         {78u, "Shutdown"},             // strip 2
         {79u, "Sell Business"},        // strip 3
         {419u, "Sack Hood"},           // 408: sack the stationed manager
-        {184u, "Raid"},                // 409
+        {420u, "Return to Base"},      // 409
         {421u, "Hood Pay"},            // 410: the manager-wage page
     };
     for (const auto& [id, want] : pins) {

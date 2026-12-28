@@ -169,3 +169,24 @@ GOC_TEST(xtx_constants_load) {
     // Out-of-range index falls back.
     EXPECT_EQ(c->at(500, 77), 77);
 }
+
+// REPORT-01 (GitHub #10): 0x7015C8's tail loop never steps, so only the FIRST left-over byte is ever
+// complemented, once per byte left over: odd = complemented, even = plain, the rest plain.
+GOC_TEST(xtx_tail_complements_only_the_first_byte) {
+    for (std::size_t left = 0; left < 4; ++left) {
+        Bytes in;
+        for (std::size_t i = 0; i < 8 + left; ++i) in.push_back(static_cast<std::uint8_t>(0x20 + i));
+        const Bytes out = goc::data::xtx_transform(in);
+        for (std::size_t i = 8; i < in.size(); ++i) {
+            const bool flipped = i == 8 && (left & 1) != 0;
+            EXPECT_EQ(static_cast<int>(out[i]), static_cast<int>(static_cast<std::uint8_t>(flipped ? ~in[i] : in[i])));
+        }
+        EXPECT(goc::data::xtx_transform(out) == in);
+    }
+    const auto raw = read_file(fs::path(GOC_GAME_ROOT) / "Data" / "LastWeekReport.xtx");
+    if (!raw) { std::printf("  [skip] no install\n"); return; }
+    const Bytes dec = goc::data::xtx_decode(*raw);
+    const std::string text(dec.begin(), dec.end());
+    EXPECT(text.find("I lost some hoods.") != std::string::npos);
+    EXPECT(text.size() >= 2 && text.substr(text.size() - 2) == "s.");
+}

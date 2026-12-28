@@ -620,6 +620,37 @@ bool World::commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrd
         const auto kind_tier = [&](std::size_t n) {
             return order_pick_tier(recs[n].order.kind);
         };
+        // OFFICE-01 (GitHub #6 / #10): 0x48FF60 sets every man it picks down on the start before
+        // his orders are handed - vt+4 = 0x5D1E50, setPos (@0x491024 and the loop @0x49113F: a
+        // preferred man and his seats on their own group's start +0x50; @0x4912D9 / @0x49136D:
+        // a whole-week leader and his crew; @0x4914C2: the man of every row, on v195). So the
+        // week starts from the Office the timing was worked out from, not from the HQ.
+        const auto set_down = [&](std::uint32_t m1, const TeamStart& at) {
+            if (m1 == 0 || m1 > all.size() || at.col < 0 || at.row < 0) return;
+            Entity& e = entities_.all_mutable()[m1 - 1];
+            if (!e.alive || e.custody || e.arrested || e.aboard) return;
+            const auto sx = static_cast<std::int8_t>(at.sub_x), sy = static_cast<std::int8_t>(at.sub_y);
+            if (e.fine_col == at.col && e.fine_row == at.row && e.sub_x == sx && e.sub_y == sy) return;
+            movement_.cancel_goto(m1 - 1);
+            e.fine_col = static_cast<std::uint16_t>(at.col);
+            e.fine_row = static_cast<std::uint16_t>(at.row);
+            e.sub_x = sx;
+            e.sub_y = sy;
+            movement_.halt_walk(e, m1 - 1, *rng_);
+            orders_.reset_leg(m1 - 1);
+        };
+        // The start of a preferred man's group: 0x499820 over his own records (@0x406F23 on the
+        // group's list). With no Office it is the HQ for every list. Named reduction: the extra
+        // search draws nothing (the booking's sorts keep their place in the shared stream).
+        const auto group_start = [&](std::uint32_t man1) {
+            if (team.offices.empty()) return list.start;
+            std::vector<const Order*> mine;
+            for (const std::size_t n : list_walk)
+                if (recs[n].unit_index1 == man1) mine.push_back(&recs[n].order);
+            OrderTimeEnv quiet = env;
+            quiet.rng = nullptr;
+            return team_start(team, mine, quiet);
+        };
         const std::size_t n_ord = recs.size();
         std::vector<std::uint32_t> runner(n_ord, 0);   // 0 = dropped
         std::vector<std::vector<std::uint32_t>> seats(n_ord);
@@ -658,6 +689,8 @@ bool World::commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrd
                     at = n;
             }
             if (at == n_ord) continue;
+            const TeamStart from = group_start(gr.first);
+            set_down(gr.first, from);
             std::vector<std::uint32_t> men{gr.first};
             for (int j = 2; j < gr.second; ++j) {
                 const std::uint32_t m1 = pool_pick(tier);
@@ -665,6 +698,7 @@ bool World::commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrd
                     aborted = true;
                     break;
                 }
+                set_down(m1, from);
                 men.push_back(m1);
             }
             seat_group(at, men);
@@ -702,12 +736,14 @@ bool World::commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrd
                 latch = true;
                 men.push_back(h1);
             }
+            set_down(men.front(), st);
             for (int j = 1; j < crew; ++j) {
                 const std::uint32_t m1 = pool_pick(tier);
                 if (m1 == 0) {
                     aborted = true;
                     break;
                 }
+                set_down(m1, st);
                 men.push_back(m1);
             }
             seat_group(n, men);
@@ -742,6 +778,8 @@ bool World::commit_team(std::size_t g, std::uint32_t h1, std::vector<CapturedOrd
             }
             row_man.push_back(m1);
         }
+        if (!aborted)
+            for (const std::uint32_t m1 : row_man) set_down(m1, st);
         // The preferred men's records and the whole-week leaders' records are handed by
         // 0x48FF60 itself (0x401834 @0x4910CE / @0x491137, @0x4912E6 / @0x4912FD; fL1013 with
         // +84 := 1, fL1040), in booking order, each with its seats.

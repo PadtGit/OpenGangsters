@@ -2411,3 +2411,68 @@ GOC_TEST(violence_projectile_producers_ord20) {
         w.debug_run_ticks(1);
     EXPECT_EQ(static_cast<int>(sites[2]->works_state), 2);
 }
+
+// ORDER-05 (1.6): the original's Smash Up asks nothing about the building (0x4D3290): the City Hall
+// type is lit on its map and is struck. Raid on a rival's warehouse walks there and takes nothing
+// (0x4D2250 case 3 acts on a type 3 / 9 cell only). Neither fails at the start any more.
+GOC_TEST(r16_smash_up_strikes_a_civic_building_and_a_raid_ends_at_a_warehouse) {
+    if (!install_present()) { std::printf("  (skipped: no install)\n"); return; }
+    auto ctx = scene1();
+    EXPECT(ctx != nullptr);
+    if (!ctx) return;
+    auto& w = ctx->w;
+    auto& all = const_cast<goc::core::EntityStore&>(w.entities()).all_mutable();
+    auto& mv = w.movement();
+    const std::size_t thug = find_gangster(w);
+    EXPECT(thug != SIZE_MAX);
+    if (thug == SIZE_MAX) return;
+    const auto run = [&](goc::core::OrderKind k, goc::core::Cell& t, std::uint8_t flags) {
+        for (int r = 4; r <= 8; ++r)
+            for (int dy = -r; dy <= r; ++dy)
+                for (int dx = -r; dx <= r; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                    if (!mv.walkable(t.fine_col + dx, t.fine_row + dy)) continue;
+                    all[thug].fine_col = static_cast<std::uint16_t>(t.fine_col + dx);
+                    all[thug].fine_row = static_cast<std::uint16_t>(t.fine_row + dy);
+                    r = 99, dy = 99, dx = 99;
+                }
+        w.fire().projectiles_mutable().clear();
+        goc::core::Order o;
+        o.kind = k;
+        o.flags = flags;
+        o.dest_col = t.fine_col;
+        o.dest_row = t.fine_row;
+        w.orders().clear(thug);
+        w.orders().assign(thug, o);
+        int n = 0;
+        for (; n < 3000 && w.orders().queue(thug)->has_current(); ++n) w.debug_run_ticks(1);
+        EXPECT(!w.orders().queue(thug)->has_current());
+        return n;
+    };
+    std::vector<goc::core::Cell*> civic;
+    goc::core::Cell* store = nullptr;
+    for (auto& c : const_cast<goc::core::CityGrid*>(w.grid())->cells_mutable()) {
+        if (c.master_col != 0xFFFF) continue;
+        if (c.type == 8 && civic.size() < 2) civic.push_back(&c);
+        if (c.type == 6 && !store) store = &c;
+    }
+    EXPECT_EQ(civic.size(), 2u);
+    EXPECT(store != nullptr);
+    if (civic.size() != 2 || !store) return;
+    for (int i = 0; i < 2; ++i) {   // the walk-in arm, and the one that throws from the street
+        const int events = w.fire().stats().events;
+        const int n = run(goc::core::OrderKind::SmashUpBusiness, *civic[static_cast<std::size_t>(i)],
+                          i == 0 ? goc::core::kOrderAreaSmall : 0);
+        for (int t = 0; t < 400 && w.fire().stats().events == events; ++t) w.debug_run_ticks(1);
+        std::printf("  smash %d: %d ticks, %d strike(s)\n", i, n, w.fire().stats().events - events);
+        EXPECT(n > 20);
+        EXPECT(w.fire().stats().events > events);
+    }
+    const auto stock = store->biz_stock_liquor;
+    const auto till = all[thug].till;
+    const int n = run(goc::core::OrderKind::Raid, *store, 0);
+    std::printf("  raid on a warehouse: %d ticks\n", n);
+    EXPECT(n > 20);
+    EXPECT_EQ(store->biz_stock_liquor, stock);
+    EXPECT_EQ(all[thug].till, till);
+}

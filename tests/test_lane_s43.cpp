@@ -544,6 +544,7 @@ GOC_TEST(s43_works_completion_sets_the_bit_on_the_gang_branch) {
         c->works_weeks = 1;
         c->works_state = 1;
     }
+    run->works_funded = true;   // REPAIR-01: a gang's place counts down only while it is paid for
     std::vector<goc::core::GangDef> gs = w->gangs();
     goc::core::weekly_works_pass(grid, gs, nullptr);
     EXPECT_EQ(static_cast<int>(run->works_weeks), 0);

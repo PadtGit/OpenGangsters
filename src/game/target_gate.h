@@ -290,6 +290,12 @@ inline bool pick_cell_ok(const core::CityGrid& grid, int fc, int fr,
 //     teaching line ("send someone to look it over");
 //   * anything else (bare ground / roads / alleys under a business
 //     verb) -> the standing "No valid target there." misclick surface.
+// Not for Extort, Raid and Export: their planes (+0xDC, +0x2FC, +0x35C) hold no knownness test,
+// so scouting a refused building would not help (stage_reads_knownness).
+inline bool stage_reads_knownness(core::OrderKind k) {
+    return k != core::OrderKind::ExtortBusiness && k != core::OrderKind::Raid &&
+           k != core::OrderKind::ExportGoods;
+}
 // Pure predicate: true when the deny is the INTEL arm. Callers only ask
 // after stage_cell_ok refused, but the check is self-contained.
 inline bool stage_deny_is_intel(const core::CityGrid& grid, int fc, int fr,

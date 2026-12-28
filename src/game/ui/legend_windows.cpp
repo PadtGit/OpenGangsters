@@ -160,7 +160,7 @@ void ScrollList::close() {
     first = std::max(0, std::min(sel, n - visible));
 }
 
-int legend_prefix_search(std::string text, const std::vector<std::string>& names) {
+int legend_prefix_search(std::string text, const std::vector<std::string>& names, bool any_case) {
     // 0x544350: the trailing spaces go, down to index 1.
     for (std::size_t i = text.empty() ? 0 : text.size() - 1; i > 0; --i) {
         if (text[i] != ' ') break;
@@ -168,10 +168,16 @@ int legend_prefix_search(std::string text, const std::vector<std::string>& names
     }
     if (text.empty() || names.empty()) return -1;
     const std::size_t len = text.size();
+    const auto cmp = [&](int i) {
+        const std::string& n = names[static_cast<std::size_t>(i)];
+        if (!any_case) return std::strncmp(text.c_str(), n.c_str(), len);
+        const std::string head = n.substr(0, len);
+        return name_less(text, head) ? -1 : name_less(head, text) ? 1 : 0;
+    };
     int lo = 0, hi = static_cast<int>(names.size()) - 1, mid = 0;
     for (;;) {
         mid = lo + ((hi - lo) >> 1);
-        const int c = std::strncmp(text.c_str(), names[static_cast<std::size_t>(mid)].c_str(), len);
+        const int c = cmp(mid);
         if (c < 0) hi = mid - 1;
         else if (c > 0) lo = mid + 1;
         else break;
@@ -181,8 +187,8 @@ int legend_prefix_search(std::string text, const std::vector<std::string>& names
     int res = mid;
     for (;;) {
         res = mid--;
-        if (mid <= 0) break;
-        if (std::strncmp(text.c_str(), names[static_cast<std::size_t>(mid)].c_str(), len) != 0) break;
+        if (mid < (any_case ? 0 : 1)) break;
+        if (cmp(mid) != 0) break;
     }
     return res;
 }
@@ -229,13 +235,13 @@ void KindWin::set_rows(const std::vector<int>& rec, const std::vector<std::strin
     list.w = wide + 4 + arrow_w;   // 0x6FEBD0: this[84] = widest + 4, this[83] = + the arrow
     list.select(0);              // 0x544000's last call, 0x6FF110(0)
     if (retain && !retain->empty()) {
-        const int idx = legend_prefix_search(*retain, names);   // 0x408193 = 0x544350
+        const int idx = legend_prefix_search(*retain, names, any_case);   // 0x408193 = 0x544350
         if (idx >= 0) list.select(idx);
     }
 }
 
 void KindWin::search() {
-    const int idx = legend_prefix_search(box, names);
+    const int idx = legend_prefix_search(box, names, any_case);
     if (idx >= 0) list.select(idx);
 }
 
@@ -292,6 +298,7 @@ void LegendWindows::rebuild(KindWin& w, const core::World& world, int screen_h, 
         aw = (*assets_.arrows_bank)[0].w;
         ah = (*assets_.arrows_bank)[1].h;
     }
+    w.any_case = world.fix_original_bugs();
     w.list.x = x0_;
     w.list.y = w.y0 + KindWin::kBoxH;
     w.set_rows(rec, nm, counts, keep.empty() ? nullptr : &keep, row_height(), aw, ah, screen_h,

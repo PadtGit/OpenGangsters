@@ -230,7 +230,7 @@ SetupSites build_setup_sites(const core::CityGrid& grid,
     const int H = static_cast<int>(grid.fine_height());
     for (SiteMask* m : {&s.ill, &s.s1, &s.s3, &s.s8, &s.s9, &s.held, &s.exp, &s.buy,
                         &s.adjust, &s.patrol, &s.ambush, &s.go_to, &s.explore, &s.run,
-                        &s.collect, &s.guard, &s.extort, &s.bribe, &s.smash, &s.assault,
+                        &s.collect, &s.guard, &s.extort, &s.raid, &s.bribe, &s.smash, &s.assault,
                         &s.intimidate, &s.kill, &s.kidnap, &s.deliver, &s.officials})
         m->reset(W, H);
     // 0x411F60: the default arm's plane, every bit (whatever the gang).
@@ -356,6 +356,11 @@ SetupSites build_setup_sites(const core::CityGrid& grid,
                     ((m->kind_code == 3 || m->kind_code == 5) && !m->vacant) || m->kind_code == 9;
                 if (!held && !protected_by(*m) && cat017 && m->type != 6)
                     s.extort.set(x, y);
+                // R16-RAID: +0x2FC Raid (0x5AE97E-0x5AEA8C, pseudocode): vt+0x40 in
+                // {0, 1, 7}, not held (vt+0x5C), not protected (vt+0x64). Extort's test without
+                // its type-6 line, so a rival's warehouse is a target. No knownness test.
+                const int rcat = cell_category(*m, human);
+                if (!held && !protected_by(*m) && (rcat < 2 || rcat == 7)) s.raid.set(x, y);
             }
             // +0x35C (0x5AF5E0-0x5AF727): a type-6 master of the human's
             // holding stock - any of 0x52CB30 / 0x52CCC0 / 0x52CE40 =
@@ -755,6 +760,10 @@ const SiteMask* target_page_plane(const SetupSites& s, int kind) {
         // (b) (lane simrest round 5): Deliver Money (page 7, 0x5B1D70 case 7:
         // 0x405407(+13172, +13176, panel+12360 = +0x29C)).
         case 0x08: return &s.deliver;
+        // R16-RAID: Raid (page 16, 0x5B1D70 case 0x10: 0x405407(+13220, +13224, panel+12456 =
+        // +0x2FC)) and Export (page 6, case 6: panel+12552 = +0x35C).
+        case 0x15: return &s.raid;
+        case 0x1F: return &s.exp;
         default: return nullptr;
     }
 }

@@ -54,7 +54,7 @@ struct StreetRig {
     goc::game::ui::BizPopupWindow popup{
         *book.ctx, *book.wq, book.cues,
         [](std::uint32_t) -> const goc::assets::Sprite* { return nullptr; },
-        book.st.roster, book.st.roster_sel};
+        book.st.roster};
     Framebuffer fb;
     Camera cam;
     goc::game::Selection sel;

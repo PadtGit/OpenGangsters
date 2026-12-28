@@ -555,7 +555,13 @@ GOC_TEST(s10_gang_kill_keeps_on_when_the_walk_gives_up) {
     // The recode's old approach-fail completion gave up after 600 stalled execs; he outlives
     // that many times over in every run.
     bool hunter_alive = true;
-    for (; t < 20000 && live && hunter_alive && w->week() == week0; ++t) {
+    // The man he wants is held on his cell: a hood of a team, he strolls off after some 2,100 ticks
+    // and is then found and shot.
+    for (; t < 8000 && live && hunter_alive && w->week() == week0; ++t) {
+        all[tgt].fine_col = 52;
+        all[tgt].fine_row = 77;
+        all[tgt].sub_x = all[tgt].sub_y = 48;
+        w->movement().cancel_goto(tgt);
         w->advance(w->scheduler().tick_seconds());
         hunter_alive = w->entities().all()[att].alive;
         if (!hunter_alive) break;

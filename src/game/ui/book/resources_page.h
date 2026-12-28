@@ -79,6 +79,7 @@ public:
 
 private:
     void run(int cmd, int item) const;   // emit cmd 27..34 + the refresh
+    bool accept_on() const;              // the price clip's Accept (+15105 != 2)
     // The quoted price's bank (rec 0x7A5A92), loaded on first use.
     const std::optional<assets::SpriteBank>& money_clip() const;
     const BookContext& bx_;

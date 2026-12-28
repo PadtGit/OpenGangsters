@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 namespace goc::game {
 
@@ -23,6 +24,12 @@ inline unsigned long long instance_dir_key(const char* buf, std::size_t cap,
         h *= 1099511628211ull;
     }
     return h;
+}
+
+// MP-04 (1.6): two copies of the game in one folder are two players of one match, and a match's file
+// names its owner's seat: each copy has a folder of its own. The first one's name is unchanged.
+inline std::string instance_folder(const std::string& name, int instance) {
+    return instance > 1 ? name + "-" + std::to_string(instance) : name;
 }
 
 }  // namespace goc::game

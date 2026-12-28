@@ -207,6 +207,9 @@ public:
     const core::Cell* biz_cell(int fc, int fr) const;
     // OURS: occupied by the player's gang (racket / runner / premises).
     bool biz_ours(const core::Cell* cc) const;
+    // STRIP-01: vt+0x5C (0x61FB40, the strip's gate @0x6B14D7): one of ours runs the place. A shop
+    // we only protect has no strip.
+    bool biz_run(const core::Cell* cc) const;
     // The +0x150 || +0x154 intel predicate: known to the player or ours.
     bool biz_known(const core::Cell* cc) const;
     // The cell's occupier-manager when he is OURS to pay (SIZE_MAX none).

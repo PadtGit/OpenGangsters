@@ -59,6 +59,7 @@
 #include "game/outcome_flow.h"
 #include "game/hof.h"
 #include "game/input_router.h"
+#include "game/instance_guard.h"
 #include "game/manual.h"
 #include "platform/shell_open.h"
 #include "game/menu_catalog.h"
@@ -491,7 +492,7 @@ int run(const AppConfig& cfg) {
             std::vector<std::uint8_t> raw(
                 (std::istreambuf_iterator<char>(f)),
                 std::istreambuf_iterator<char>());
-            if (raw.size() >= game::kHofRecordSize) return game::hof_parse(raw);
+            if (raw.size() >= game::kHofRecordSize) return game::hof_whole(game::hof_parse(raw));
         }
         // / 513: 0x634B20 @0x634CDA opens the literal aDataHallOfFame
         // (0x7B7B54, shared with 0x63C090) through 0x403067: a miss re-spells it
@@ -502,7 +503,8 @@ int run(const AppConfig& cfg) {
                 vfs.root(), data::retail_name(addr, "Data\\Hall Of Fame.dat"));
             if (!f.ok()) return std::nullopt;
             const std::vector<std::uint8_t> raw(f.text.begin(), f.text.end());
-            return game::hof_parse(raw);
+            if (raw.size() < game::kHofRecordSize) return std::nullopt;   // HOF-02: an empty file is none
+            return game::hof_whole(game::hof_parse(raw));
         };
         if (auto h = open_hof(0x7B7B54)) return *h;
         auto d = hof_defaults();
@@ -544,7 +546,7 @@ int run(const AppConfig& cfg) {
                               return net::make_web(s, update_check::user_agent(update_check::built_in_version()));
                           },
                           cfg.mp_lobby.empty() ? mp::kLobbyKey : "test",
-                          std::filesystem::path("saves") / "multiplayer"});
+                          std::filesystem::path("saves") / instance_folder("multiplayer", cfg.instance)});
     menu.attach_multiplayer(mp_front);
     bool mp_in_play = false;         // the running session is a match
     ui::ChatBox mp_chat;             // ..17: what a match shows over the book and the street
@@ -732,7 +734,7 @@ int run(const AppConfig& cfg) {
     ui::BizPopupWindow biz_popup{
         app_ctx, wq, ui_cues,
         [&](std::uint32_t seed) { return popup_face(seed); },
-        clip.roster, clip.roster_sel};
+        clip.roster};
     auto& biz = biz_popup.state;
     ui::BizCaptionWindow biz_captions{biz_popup};
     // The popup was opened from the open book's map, so it sits over
@@ -4040,6 +4042,7 @@ int run(const AppConfig& cfg) {
                 clip.biz_open_fc = clip.biz_open_fr = -1;
                 if (auto info = make_cell_info(*world.grid(), *wq.economics(), bfc, bfr,
                                                world.economy())) {
+                    biz_popup.save_wage_page(sel);   // BIZ-02
                     sel.active = true;
                     sel.fc = bfc;
                     sel.fr = bfr;

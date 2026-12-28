@@ -434,9 +434,11 @@ static CmdResult apply_payload(SimCommands& sc, const CommandRecord& r) {
             if (const CellCmd* old = as<CellCmd>(r)) return sc.set_trading({old->fc, old->fr, false});
             GOC_APPLY(CellToggleCmd, set_trading);
         }
+        case CmdId::SetRepair: GOC_APPLY(CellToggleCmd, set_repair);
         case CmdId::BookShutdown: GOC_APPLY(CellGangCmd, book_shutdown);
         case CmdId::BookSale: GOC_APPLY(CellGangCmd, book_sale);
         case CmdId::SackManager: GOC_APPLY(CellGangCmd, sack_manager);
+        case CmdId::ReturnManager: GOC_APPLY(CellGangCmd, return_manager);
         case CmdId::GiveWeapon: GOC_APPLY(ResourceCmd, give_weapon);
         case CmdId::TakeWeapon: GOC_APPLY(ResourceCmd, take_weapon);
         case CmdId::BuyWeapon: GOC_APPLY(ResourceCmd, buy_weapon);

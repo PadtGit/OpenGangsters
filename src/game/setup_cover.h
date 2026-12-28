@@ -89,6 +89,7 @@ struct SetupSites {
     SiteMask collect;  // +0xBC (page 4, Collect Protection; 0x5AB8A5-0x5ABAFB)
     SiteMask guard;    // +0x1AC (page 8, Guard Business; 0x5ACE7F-0x5ACF88)
     SiteMask extort;   // +0xDC (page 15, Extort; 0x5ABDCC-0x5ABF14)
+    SiteMask raid;     // +0x2FC (page 16, Raid; 0x5AE97E-0x5AEA8C)
     // S40: +0x2AC (page 13, Bribe; 0x5AD... arm ending 0x5ADE8D,
     // pseudocode). Not footprint-only: each hit sets the cell's own bit
     // (0x405420 on cell+4 / +5) and then, for types 1..10, its footprint (vt+0x70).
@@ -187,6 +188,7 @@ const SiteMask* ground_page_plane(const SetupSites& s, int kind);
 // The plane 0x5B1D70 hands to 0x5AB150 for a target page that reads
 // the +0x40 nibbles: Smash Up 0x1B / Torch 0x1C / Bomb 0x19 -> +0xEC, Assault 0x18 ->
 // +0x1BC, Intimidate 0x13 -> +0x1CC, Kill 0x1A -> +0x31C; nullptr for every other kind.
+// R16-RAID: also Raid 0x15 -> +0x2FC and Export 0x1F -> +0x35C, which read no nibble.
 const SiteMask* target_page_plane(const SetupSites& s, int kind);
 
 // (person click): the person list of a person page (Bribe 0x11, Intimidate

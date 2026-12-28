@@ -2006,7 +2006,7 @@ GOC_TEST(squads_r10_escort_banks_at_the_station_only_when_the_men_are_idle_74695
     bool flip = false;
     // Lane squads r15 re-pin (was 500 ticks): the squad first waits for its escort car (0x746950 case 1,
     // squads_r15_escort_squad_waits_for_its_car_746950_5737D0); the walk to the station is after it.
-    int t_at = -1;
+    int t_at = -1, at_col = -1, at_row = -1;
     bool walked = false;
     for (; t < 12000; ++t) {
         const Order* mo = cur(m);
@@ -2021,7 +2021,11 @@ GOC_TEST(squads_r10_escort_banks_at_the_station_only_when_the_men_are_idle_74695
         std::uint32_t st12 = 0;
         if (t > 0 && !w->orders().stop12_of(h, sc12, st12)) {   // the car came: the station walk
             if (w->movement().goto_active(h)) walked = true;
-            else if (walked && t_at < 0) t_at = t;   // and it is over
+            else if (walked && t_at < 0) {   // and it is over
+                t_at = t;
+                at_col = all[h].fine_col;
+                at_row = all[h].fine_row;
+            }
         }
         if (t_at >= 0 && t - t_at >= 100) break;   // at the station, the man still walks
     }
@@ -2031,8 +2035,10 @@ GOC_TEST(squads_r10_escort_banks_at_the_station_only_when_the_men_are_idle_74695
     EXPECT(t_at >= 0 && t - t_at >= 100);
     // 0x746950 case 3 compares both station coordinates
     // before the squad idle test. The station itself is a built cell.
-    EXPECT_EQ(static_cast<int>(all[h].fine_col), station_col);
-    EXPECT_EQ(static_cast<int>(all[h].fine_row), station_row);
+    // Read when his walk ends: while he waits for his man he may stroll a few steps (the recode's
+    // idle walk; retail's Stop(1, 0) keeps him standing).
+    EXPECT_EQ(at_col, station_col);
+    EXPECT_EQ(at_row, station_row);
     EXPECT(!all[g].custody);   // at the station, the man still walks: the squad waits
     EXPECT(all[g].arrested);
     w->orders().clear(m);
@@ -2752,6 +2758,7 @@ GOC_TEST(squads_r13_kidnap_men_stand_their_own_stop_80_4D45B0_L618) {
     bool walked_first = false;
     for (int t = 0; t < 6000; ++t) {
         Entity before[2] = {all[r.party[0] - 1], all[r.party[1] - 1]};
+        const Entity vic0 = all[r.vic];
         bool on0[2];
         int c0[2] = {0, 0};
         for (int k = 0; k < 2; ++k) {
@@ -2776,7 +2783,8 @@ GOC_TEST(squads_r13_kidnap_men_stand_their_own_stop_80_4D45B0_L618) {
             if (on0[k] && on && c != c0[k] && before[k].frame == 0 && m.fine_col == before[k].fine_col &&
                 m.fine_row == before[k].fine_row) {
                 ++loops;
-                const Entity& v = all[r.vic];
+                // Where the victim stood at that moment: the one with the higher index moves later.
+                const Entity& v = r.vic > r.party[k] - 1 ? vic0 : all[r.vic];
                 const int dx = (static_cast<int>(v.fine_col) - before[k].fine_col) * 96 + v.sub_x -
                                before[k].sub_x;
                 const int dy = (static_cast<int>(v.fine_row) - before[k].fine_row) * 96 + v.sub_y -

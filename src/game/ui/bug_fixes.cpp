@@ -143,6 +143,13 @@ constexpr BugFix kScreens[] = {
      "They always match."},
     {13, "On the gang page, the empty space for a man's picture can be dragged as if someone was in it.",
      "It does nothing."},
+    {66, "A man can hold 200 of each weapon or vehicle, but the shop's Accept button goes on selling to him.",
+     "It stops at 200."},
+    {67, "A manager's new pay is forgotten if you press the trading or repair button right after setting it.",
+     "It is kept."},
+    {68, "The search box of the map's business lists misses some names, and everything typed in small "
+         "letters.",
+     "It finds them."},
 };
 
 constexpr BugFix kSmall[] = {

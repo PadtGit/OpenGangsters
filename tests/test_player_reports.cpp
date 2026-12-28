@@ -217,3 +217,240 @@ GOC_TEST(reports_wrapped_lines_stay_on_their_paper) {
             EXPECT(m(t) <= (ps.hi ? 211 : 168) + 5);
     }
 }
+
+namespace {
+// The book through its real pointer input.
+struct Hand {
+    rev3::BookRig& r;
+    goc::present::Framebuffer fb;
+    goc::present::Camera cam;
+    goc::game::Selection sel;
+    ui::DragLatch latch;
+    explicit Hand(rev3::BookRig& rig, int w, int h) : r(rig) {
+        fb.w = w;
+        fb.h = h;
+        fb.px.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), goc::assets::Rgba{0, 0, 0, 255});
+    }
+    void at(float x, float y, bool down) {
+        goc::platform::InputFrame in;
+        in.mouse_x = x;
+        in.mouse_y = y;
+        in.lmb_down = down;
+        goc::game::FrameContext fc{fb, cam, 1, sel};
+        r.screen->input(fc, in, latch, r.drag);
+    }
+};
+}  // namespace
+
+// GitHub #6 (SHOP-01): a quick drag has left the small icon by its first held frame: the icon under the
+// PRESS is the one dragged. SHOP-02: what it costs is the price of a purchase, whatever the clip shows.
+GOC_TEST(reports_a_quick_shop_drag_buys_at_the_full_price) {
+    rev3::BookRig r("reports_shop");
+    if (!r.load()) { std::puts(kSkip); return; }
+    const std::size_t hg = goc::game::human_gang_slot(r.world);
+    const ui::PageSpace ps = ui::page_space(640, 480);
+    using W = goc::core::World;
+    for (const bool cars : {false, true}) {
+        if (cars) book::ResourcesPage::enter_vehicles(r.st, r.confirm, 0);
+        else book::ResourcesPage::enter_weapons(r.st, r.confirm);
+        r.st.res_view = cars ? book::kResVehiclePurchase : book::kResBlackMarket;
+        const std::uint32_t t1 = r.screen->resources.target_index1();
+        EXPECT(t1 != 0);
+        ui::WidgetList wl;
+        r.screen->resources.layout(ps, wl);
+        const auto* pk = rev3::find_widget(wl, book::kResPickId0);
+        EXPECT(pk != nullptr);
+        if (!pk) return;
+        const float px = static_cast<float>(pk->rect.x + pk->rect.w / 2);
+        const float py = static_cast<float>(pk->rect.y + pk->rect.h / 2);
+        const int kind = cars ? 0 : 1;   // pick 257: the sedan / Black Market kind 1
+        const int full = cars ? W::res_vehicle_price(kind, r.world.arms_percent())
+                              : W::res_weapon_price(kind, r.world.arms_percent());
+        const auto held = [&] {
+            return cars ? r.world.res_person_vehicles(t1, kind) : r.world.res_person_weapons(t1, kind);
+        };
+        const auto drag = [&](float x0, float y0, float x1, float y1) {
+            Hand h(r, 640, 480);
+            h.at(x0, y0, false);
+            h.at(x0, y0, true);
+            h.at(x1, y1, true);   // the first held frame is far away already
+            h.at(x1, y1, true);
+            h.at(x1, y1, false);
+        };
+        r.world.debug_set_gang_cash(hg, 100000);
+        const int h0 = held();
+        drag(px, py, 120.0f, 300.0f);
+        EXPECT_EQ(held(), h0 + 1);
+        EXPECT_EQ(r.world.gangs()[hg].cash, 100000 - full);
+        // A sale's quote (half) is on the clip: the next purchase still costs the whole price.
+        r.st.res_kind = kind;
+        r.st.res_price = full / 2;
+        r.st.res_buy = false;
+        r.st.res_sell = true;
+        drag(px, py, 120.0f, 300.0f);
+        EXPECT_EQ(held(), h0 + 2);
+        EXPECT_EQ(r.world.gangs()[hg].cash, 100000 - 2 * full);
+        // Too little money for the whole price, enough for the half: nothing is bought.
+        r.world.debug_set_gang_cash(hg, full - 1);
+        r.st.res_price = full / 2;
+        r.st.res_buy = false;
+        r.st.res_sell = true;
+        drag(px, py, 120.0f, 300.0f);
+        EXPECT_EQ(held(), h0 + 2);
+        EXPECT_EQ(r.world.gangs()[hg].cash, full - 1);
+        // SHOP-03: two hundred is all a man holds; the original's Accept goes on.
+        r.world.debug_set_gang_cash(hg, 100000000);
+        const int buy = cars ? 33 : 29;
+        r.world.set_fix_original_bugs(true);
+        for (int n = held(); n < W::kResCap; ++n)
+            EXPECT(r.world.res_apply(buy, t1, kind, full));
+        EXPECT_EQ(held(), static_cast<int>(W::kResCap));
+        const auto cash = r.world.gangs()[hg].cash;
+        EXPECT(!r.world.res_apply(buy, t1, kind, full));
+        drag(px, py, 120.0f, 300.0f);
+        EXPECT_EQ(held(), static_cast<int>(W::kResCap));
+        EXPECT_EQ(r.world.gangs()[hg].cash, cash);
+        r.st.res_kind = kind;
+        r.st.res_price = full;
+        r.st.res_buy = true;
+        r.st.res_sell = false;
+        ui::WidgetList w2;
+        r.screen->resources.layout(ps, w2);
+        EXPECT(rev3::find_widget(w2, book::kResAcceptId) == nullptr);
+        r.world.set_fix_original_bugs(false);
+        ui::WidgetList w3;
+        r.screen->resources.layout(ps, w3);
+        EXPECT(rev3::find_widget(w3, book::kResAcceptId) != nullptr);
+    }
+}
+
+// GitHub #1 (BOOK-01): with the Orders column open a press on a hood's row still brings his sheet up.
+GOC_TEST(reports_a_hoods_sheet_opens_with_the_orders_column_up) {
+    rev3::BookRig r("reports_sheet");
+    if (!r.load()) { std::puts(kSkip); return; }
+    const ui::PageSpace ps = ui::page_space(640, 480);
+    bool done = false;
+    for (std::size_t row = 0; row < r.st.roster.size() && !done; ++row) {
+        if (r.world.entities().all()[r.st.roster[row]].raw_tag != 28 &&
+            r.world.entities().all()[r.st.roster[row]].raw_tag != 31)
+            continue;
+        r.st.roster_sel = static_cast<int>(row);
+        r.st.left_mode = ui::BookLeft::Gang;
+        r.st.show_skills = false;
+        r.st.team_sel = SIZE_MAX;
+        for (const bool open : {false, true}) {
+            r.st.team_sel = SIZE_MAX;
+            r.st.book_open = open;
+            if (!rev3::press(r.screen->gang, ps, book::kTeamRowId0)) break;
+            EXPECT(r.st.team_sel != SIZE_MAX);
+            EXPECT(!r.st.book_open);   // 0x417AF0(1): the column is put away
+            done = open;
+        }
+    }
+    EXPECT(done);
+}
+
+// GitHub #6 / #10 (REPORT-02): everyone a finished order lists can be read: 226 / 227 page the name plate, the
+// card's own line stays empty, and the map lights the place of the one on show (0x4AEF30).
+GOC_TEST(reports_last_week_pages_every_listed_name) {
+    rev3::BookRig r("reports_names");
+    if (!r.load()) { std::puts(kSkip); return; }
+    const std::size_t lt = r.roster_row_with_tag(28);
+    if (lt == SIZE_MAX) { std::puts("  (no lieutenant - skip)"); return; }
+    const std::size_t mine = r.st.roster[lt];
+    r.st.roster_sel = static_cast<int>(lt);
+    r.st.left_mode = ui::BookLeft::Gang;
+    r.st.right_mode = ui::BookRight::Map;
+    r.st.book_open = false;
+    std::vector<std::uint32_t> who;
+    const auto& all = r.world.entities().all();
+    for (std::size_t i = 0; i < all.size() && who.size() < 3; ++i)
+        if (all[i].kind == goc::core::EntityKind::Person && all[i].alive && all[i].gang != r.human() &&
+            all[i].home_col != 0xFFFF && all[i].home_col < r.world.grid()->fine_width() &&
+            all[i].home_row < r.world.grid()->fine_height() &&
+            (who.empty() || all[i].home_col != all[who.back() - 1].home_col))
+            who.push_back(static_cast<std::uint32_t>(i + 1));
+    EXPECT_EQ(who.size(), 3u);
+    if (who.size() != 3) return;
+    auto& ol = r.world.orders();
+    ol.log_order_result(mine, r.ent(mine), goc::core::OrderKind::Recruit, 40, 41, goc::core::kResultFailed, who);
+    ol.log_order_result(mine, r.ent(mine), goc::core::OrderKind::BombBusiness, 50, 51, goc::core::kResultFailed);
+    r.st.report_tab = 1;
+    r.st.report_idx = static_cast<int>(ol.result_log().size()) - 2;
+    const ui::PageSpace ps = ui::page_space(640, 480);
+    const auto has = [&](int id) {
+        ui::WidgetList wl;
+        r.screen->gang.layout(ps, wl);
+        return rev3::find_widget(wl, id) != nullptr;
+    };
+    const int fw = static_cast<int>(r.world.grid()->fine_width());
+    const auto lit = [&](std::uint32_t p1) {
+        const auto& e = all[p1 - 1];
+        const std::size_t at = static_cast<std::size_t>(e.home_row) * static_cast<std::size_t>(fw) + e.home_col;
+        return at < r.st.rep_hl.size() && r.st.rep_hl[at] != 0;
+    };
+    EXPECT(!has(book::kRepToldPrevId) && has(book::kRepToldNextId));
+    EXPECT(lit(who[0]));
+    EXPECT(rev3::press(r.screen->gang, ps, book::kRepToldNextId));
+    EXPECT(has(book::kRepToldPrevId) && has(book::kRepToldNextId));
+    EXPECT(lit(who[1]));
+    EXPECT(rev3::press(r.screen->gang, ps, book::kRepToldNextId));
+    EXPECT(has(book::kRepToldPrevId) && !has(book::kRepToldNextId));
+    EXPECT(lit(who[2]));
+    EXPECT_EQ(r.st.report_name, 2);
+    // Another record starts at its first name; one without names has no plate.
+    r.st.report_idx += 1;
+    EXPECT(!has(book::kRepToldPrevId) && !has(book::kRepToldNextId));
+    const std::size_t at = 51u * static_cast<std::size_t>(fw) + 50u;
+    EXPECT(at < r.st.rep_hl.size() && r.st.rep_hl[at] != 0);
+}
+
+// GitHub #6 / #10 (BOOK-02): This Week's Orders light their target on the map too (0x4AD920 -> 0x6C8710).
+GOC_TEST(reports_this_week_lights_the_order_on_the_map) {
+    rev3::BookRig r("reports_week");
+    if (!r.load()) { std::puts(kSkip); return; }
+    const std::size_t lt = r.roster_row_with_tag(28);
+    if (lt == SIZE_MAX) { std::puts("  (no lieutenant - skip)"); return; }
+    const std::size_t mine = r.st.roster[lt];
+    r.st.roster_sel = static_cast<int>(lt);
+    r.st.left_mode = ui::BookLeft::Gang;
+    r.st.right_mode = ui::BookRight::Map;
+    r.st.book_open = false;
+    r.world.set_planning_enabled(true);
+    r.world.enter_planning();
+    const auto g = static_cast<std::size_t>(r.human());
+    goc::core::Order point;
+    point.kind = goc::core::OrderKind::BombBusiness;
+    point.dest_col = 50;
+    point.dest_row = 51;
+    goc::core::Order area;
+    area.kind = goc::core::OrderKind::Explore;
+    area.area.resize(static_cast<std::uint16_t>(r.world.grid()->width()),
+                     static_cast<std::uint16_t>(r.world.grid()->height()));
+    area.area.set(12, 12);
+    EXPECT(r.cmd.issue_order({static_cast<std::uint32_t>(g), static_cast<std::uint32_t>(mine), point}).ok);
+    EXPECT(r.cmd.issue_order({static_cast<std::uint32_t>(g), static_cast<std::uint32_t>(mine), area}).ok);
+    EXPECT(r.world.week_plan(g).entries.size() >= 2);
+    if (r.world.week_plan(g).entries.size() < 2) return;
+    const ui::PageSpace ps = ui::page_space(640, 480);
+    const std::size_t fw = r.world.grid()->fine_width();
+    const auto lit = [&](std::size_t c, std::size_t row) {
+        ui::WidgetList wl;
+        r.screen->gang.layout(ps, wl);
+        const std::size_t at = row * fw + c;
+        return at < r.st.rep_hl.size() && r.st.rep_hl[at] != 0;
+    };
+    r.st.report_tab = 0;
+    bool saw_point = false, saw_area = false;
+    for (int i = 0; i < static_cast<int>(r.world.week_plan(g).entries.size()); ++i) {
+        r.st.report_idx = i;
+        const bool p = lit(50, 51), a = lit(60, 60) && lit(64, 64);
+        EXPECT(p != a);   // one order at a time
+        saw_point = saw_point || p;
+        saw_area = saw_area || a;
+    }
+    EXPECT(saw_point && saw_area);
+    r.st.report_tab = -1;
+    EXPECT(!lit(50, 51));
+    EXPECT(r.st.rep_hl.empty());
+}

@@ -90,6 +90,12 @@ std::vector<HofRecord> hof_parse(const std::vector<std::uint8_t>& raw) {
     return out;
 }
 
+std::vector<HofRecord> hof_whole(std::vector<HofRecord> rows) {
+    static const HofRecord empty = hof_parse(std::vector<std::uint8_t>(kHofRecordSize, 0)).front();
+    rows.resize(kHofRecords, empty);
+    return rows;
+}
+
 std::vector<std::uint8_t> hof_serialize(const std::vector<HofRecord>& rows) {
     std::vector<std::uint8_t> raw(kHofRecords * kHofRecordSize, 0);
     for (std::size_t i = 0; i < kHofRecords && i < rows.size(); ++i) {

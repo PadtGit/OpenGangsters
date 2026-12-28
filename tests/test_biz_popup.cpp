@@ -55,7 +55,6 @@ struct PopRig {
     std::unique_ptr<goc::game::WorldQueries> wq;
     CueLog cues;
     std::vector<std::size_t> roster;
-    int roster_sel = 0;
     goc::present::Framebuffer fb;
     goc::present::Camera cam;
     Selection sel;
@@ -83,7 +82,7 @@ struct PopRig {
                                   return static_cast<const goc::assets::Sprite*>(
                                       nullptr);
                               },
-                              roster, roster_sel);
+                              roster);
     }
 };
 
@@ -228,6 +227,9 @@ GOC_TEST(biz_popup_strip_on_a_human_racket) {
     }
     FrameContext fc{r.fb, r.cam, 1, r.sel};
     pop.draw(fc);
+    // STRIP-01 (1.6 re-pin; vt+0x5C = 0x61FB40): a shop we only protect has no strip; one we run has.
+    EXPECT(!pop.layout_for(r.sel, r.wq->biz_cell(fc0, fr0)).strip);
+    mut->runner_gang = static_cast<std::int8_t>(human);
     const goc::game::ui::BizLayout L =
         pop.layout_for(r.sel, r.wq->biz_cell(fc0, fr0));
     EXPECT(L.strip && L.photo && L.content_y == goc::game::ui::kBizStripH);
@@ -245,6 +247,24 @@ GOC_TEST(biz_popup_strip_on_a_human_racket) {
     EXPECT_EQ(pop.hit(fc, cx0 + 12.0f, cy0 + 10.0f), 8);   // state 0: still live
     EXPECT(pop.click(fc, cx0 + 12.0f, cy0 + 10.0f));        // Commence
     EXPECT((r.wq->biz_cell(fc0, fr0)->order_flags & 0x100) != 0);
+    // REPAIR-01 (BIZ-03): slot 'e' = Repair Business (0x6B10A0's +0x121): dead with nothing to mend, else
+    // it switches the payment on and off (0x6864F0). It was a Collect order.
+    mut->works_state = 0;
+    EXPECT_EQ(pop.widget_at(r.sel, cx0 + 36.0f, cy0 + 10.0f, 1), 0);   // a dead button has no caption
+    EXPECT_EQ(pop.hit(fc, cx0 + 36.0f, cy0 + 10.0f), 9);
+    EXPECT(pop.click(fc, cx0 + 36.0f, cy0 + 10.0f));
+    EXPECT(r.cues.rows.back().first == UiCue::Invalid);
+    EXPECT(!mut->works_funded);
+    mut->works_state = 2;
+    mut->works_weeks = 3;
+    mut->works_pool = 600;
+    EXPECT_EQ(pop.widget_at(r.sel, cx0 + 36.0f, cy0 + 10.0f, 1), 101);
+    EXPECT_EQ(pop.hit(fc, cx0 + 36.0f, cy0 + 10.0f), 8);
+    EXPECT(pop.click(fc, cx0 + 36.0f, cy0 + 10.0f));
+    EXPECT(r.cues.rows.back().first == UiCue::Click);
+    EXPECT(mut->works_funded);
+    EXPECT(pop.click(fc, cx0 + 36.0f, cy0 + 10.0f));
+    EXPECT(!mut->works_funded);
 }
 
 // The Scene1 Tenement Block's coloured wage used to spill into the
@@ -325,4 +345,34 @@ GOC_TEST(biz_popup_manager_pay_wraps_above_rate_controls) {
     EXPECT_EQ(pop.state.wage, rate + 1);
     pop.close_window(r.sel);
     EXPECT_EQ(people[i].paid_wage(), rate + 1);
+
+    // BIZ-02: the edit is saved when the window goes to another place (0x6B0700) and by the Sack
+    // question (0x6B3DE0 case 408). The trading button's own re-populate drops it in the original
+    // (0x6B10A0), and keeps it with "Fix original bugs".
+    const auto edit = [&](int want) {
+        r.sel.active = true;
+        pop.state.mode = 1;
+        EXPECT(pop.click(fc, cx + 135, rate_y));
+        EXPECT_EQ(pop.state.mode, 4);
+        EXPECT(pop.click(fc, cx + 82, cy + layout.cluster_y + 26));
+        EXPECT_EQ(pop.state.wage, want);
+    };
+    edit(rate + 2);
+    pop.save_wage_page(r.sel);
+    EXPECT_EQ(people[i].paid_wage(), rate + 2);
+    edit(rate + 3);
+    EXPECT(pop.click(fc, cx + 80, rate_y));   // 408, Sack: the question
+    EXPECT_EQ(pop.state.mode, 5);
+    EXPECT_EQ(people[i].paid_wage(), rate + 3);
+    r.world.set_fix_original_bugs(false);
+    edit(rate + 4);
+    EXPECT(pop.click(fc, cx + 12, cy + 10));   // Commence / Cease Trading
+    EXPECT_EQ(pop.state.mode, 1);
+    pop.close_window(r.sel);
+    EXPECT_EQ(people[i].paid_wage(), rate + 3);
+    r.world.set_fix_original_bugs(true);
+    edit(rate + 4);
+    EXPECT(pop.click(fc, cx + 12, cy + 10));
+    pop.close_window(r.sel);
+    EXPECT_EQ(people[i].paid_wage(), rate + 4);
 }

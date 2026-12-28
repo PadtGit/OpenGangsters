@@ -1893,6 +1893,10 @@ private:
                       MovementSystem& movement, EntityStore& entities);
     bool execute_guard(Slot& s, Entity& e, const Order& o, MovementSystem& movement,
                        IRng& rng);
+    // GUARD-01: 0x4CBD00 for a post in a building. 0 = the order runs on, 1 = it failed and ends,
+    // -1 = no door to use (execute_guard's stand by the post).
+    int guard_building_4CBD00(Slot& s, Entity& e, Order& o, MovementSystem& movement,
+                              EntityStore& entities, IRng& rng);
     // A police station post's squad order. The former
     // (World::police_form_details, 0x574DF0) gives the head a kind-0x1E order
     // at the door point and names him in target_index1 (head + 1); his men

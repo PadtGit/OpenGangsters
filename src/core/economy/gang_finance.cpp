@@ -26,11 +26,12 @@ inline bool is_gang_member(const Entity& e, std::size_t g) {
 // ---------------------------------------------------------------- works pass
 
 void weekly_works_pass(CityGrid& grid, std::vector<GangDef>& gangs,
-                       std::vector<long>* gang_net) {
-    for (Cell& c : grid.cells_mutable()) works_tick_cell(c, gangs, gang_net);
+                       std::vector<long>* gang_net, const EntityStore* ents) {
+    for (Cell& c : grid.cells_mutable()) works_tick_cell(c, gangs, gang_net, ents);
 }
 
-void works_tick_cell(Cell& c, std::vector<GangDef>& gangs, std::vector<long>* gang_net) {
+void works_tick_cell(Cell& c, std::vector<GangDef>& gangs, std::vector<long>* gang_net,
+                     const EntityStore* ents) {
     if (c.works_weeks == 0) return;
     if (c.type == 6) return;     // warehouses run their own weekly slot
                                  // (0x52D330 — weekly_warehouse_pass)
@@ -68,6 +69,15 @@ void works_tick_cell(Cell& c, std::vector<GangDef>& gangs, std::vector<long>* ga
             c.works_pool -= pay;
         }
     }
+    // REPAIR-01: the gang branch counts down INSIDE its funded test (0x6272B0, 0x6ED000
+    // 0x55F270: vt+0xC4(count - 1) stands in `if (0x529440)`): works nobody pays
+    // for stand still. 0x524820 switches the payment on for a computer gang's place (not after a
+    // bomb); the player does it with Repair Business (0x6864F0). A Lot, a type-10 cell and a class
+    // 31's place run the plain weekly 0x527640, which counts down unpaid.
+    const bool lieutenant =
+        ents && c.runner_entity > 0 && c.runner_entity <= ents->size() &&
+        ents->all()[c.runner_entity - 1].raw_tag == 31;
+    if (owner && !lieutenant && c.type != 1 && c.type != 10 && !c.works_funded) return;
     if (--c.works_weeks == 0) {
         c.works_bit14 = false;   // 0x527640 L81 / 0x6272B0 L138 / 0x6ED000 L119 / 0x55F270 L89
         // 0x6272B0's gang branch sets the operational bit at count 0

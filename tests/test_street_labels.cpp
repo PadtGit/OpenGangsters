@@ -322,7 +322,7 @@ GOC_TEST(u1_press_on_a_drawn_person_labels_him) {
     goc::game::ui::BizPopupWindow popup(
         *r.book.ctx, *r.book.wq, r.book.cues,
         [](std::uint32_t) -> const goc::assets::Sprite* { return nullptr; },
-        r.book.st.roster, r.book.st.roster_sel);
+        r.book.st.roster);
     auto fc = r.frame();
     goc::platform::InputFrame in;
     float sx = 0.0f, sy = 0.0f;
@@ -566,7 +566,7 @@ GOC_TEST(u1_drag_box_labels_the_people_inside) {
     goc::game::ui::BizPopupWindow popup(
         *r.book.ctx, *r.book.wq, r.book.cues,
         [](std::uint32_t) -> const goc::assets::Sprite* { return nullptr; },
-        r.book.st.roster, r.book.st.roster_sel);
+        r.book.st.roster);
     const goc::game::ActionFrame none;
     const double dt = 1.0 / 60.0;
     const auto drag = [&](float fx, float fy, float tx, float ty, bool ctrl,
@@ -660,7 +660,7 @@ GOC_TEST(u1_press_and_box_skip_men_indoors_and_aboard) {
     goc::game::ui::BizPopupWindow popup(
         *r.book.ctx, *r.book.wq, r.book.cues,
         [](std::uint32_t) -> const goc::assets::Sprite* { return nullptr; },
-        r.book.st.roster, r.book.st.roster_sel);
+        r.book.st.roster);
     const goc::game::ActionFrame none;
     const auto drag = [&](float fx, float fy, float tx, float ty) {
         goc::platform::InputFrame in;

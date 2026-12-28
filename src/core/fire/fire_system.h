@@ -416,15 +416,6 @@ public:
     // recorded footprints + burn-end fire-flag/mask cleanup.
     void weekly_post_works(const FireContext& ctx, IRng& rng);
 
-    // ---- queries -------------------------------------------------------------
-    // block+0x76 analog: actively-burning cells in the block.
-    static int block_burning_cells(const CityGrid& grid, std::uint32_t bcol,
-                                   std::uint32_t brow);
-    // 0x666EA0 Map_AnyBurningBlockNear: any burning block in the +-4 block
-    // box around a fine tile (police-response input — sim-AI consumer).
-    static bool any_burning_block_near(const CityGrid& grid, int fine_col,
-                                       int fine_row);
-
     // dword_902860 == 7, the host's language is German (0x729EF0: the
     // primary language id of GetSystemDefaultLangID(), read once at start). 0x5DC080's
     // set-on-fire then dies at once through the Die. Default false (every test, every golden).

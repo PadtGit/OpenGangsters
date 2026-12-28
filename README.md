@@ -10,7 +10,7 @@
 
 [![Multiplayer: 2 to 4 players](https://img.shields.io/badge/multiplayer-2--4%20players-8A2BE2)](#multiplayer)
 [![Up to 8 gangs](https://img.shields.io/badge/gangs-up%20to%208-B22222)](#new-custom-game)
-[![54 bugs of the original fixed](https://img.shields.io/badge/original%20bugs%20fixed-54-orange)](docs/bug_fixes.md)
+[![57 bugs of the original fixed](https://img.shields.io/badge/original%20bugs%20fixed-57-orange)](docs/bug_fixes.md)
 [![The original game: 1998](https://img.shields.io/badge/original%20game-1998-6B4F2A)](#credits-and-licences)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](#building-from-source)
 [![SDL 3](https://img.shields.io/badge/SDL-3-1D3557)](https://www.libsdl.org)
@@ -76,7 +76,7 @@ your own network or host one, macOS may ask whether OpenGangsters may find devic
   up to eight gangs in cities of up to 51 x 51 blocks. See [New Custom Game](#new-custom-game).
 - **Multiplayer.** Two to four players in one city, with computer gangs in the empty seats. See
   [Multiplayer](#multiplayer).
-- **Fix original bugs.** A switch for new games that corrects [54 bugs of the 1998 game](docs/bug_fixes.md). It is off
+- **Fix original bugs.** A switch for new games that corrects [57 bugs of the 1998 game](docs/bug_fixes.md). It is off
   unless you turn it on.
 - **Runs natively on 64-bit Windows.** No compatibility modes, no virtual machine, no 256-colour desktop tricks.
 - **Modern display sizes.** Windowed or borderless fullscreen, from 640x480 up to 3840x2160.
@@ -97,7 +97,7 @@ On the main menu. Every setting starts at the original's value, so you change on
 [guide](docs/custom_game_guide.md) lists them all.
 
 - A new city, or one of the original's own maps.
-- 62 settings, and how many there are of every kind of business.
+- 65 settings, and how many there are of every kind of business.
 - Two to eight gangs, and cities from the original's 40 x 32 blocks up to 51 x 51.
 - Presets such as Sandbox, Gang War and Hard Times. You can save your own and send them to a friend.
 - [Mods](docs/mods_guide.md): folders with edited copies of the original's data files. The original's folder is not

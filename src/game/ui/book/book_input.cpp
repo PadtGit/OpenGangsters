@@ -636,8 +636,10 @@ void BookScreen::input(FrameContext& frame, platform::InputFrame& in,
             // 0x5EAB70).
             if (!drag.active() &&
                 clip.right_mode == BookRight::Resources) {
+                // SHOP-01 (GitHub #6): the icon under the PRESS, as the other sources take it
+                // (0x417D00): a quick drag is off the small icons by its first frame.
                 const int rc = resources.drag_source(
-                    dps, dmx, dmy);
+                    dps, pmx, pmy);
                 if (rc != 0) {
                     drag.code = rc;
                     drag.ghost_frame = 0;

@@ -21,10 +21,9 @@ using assets::Rgba;
 
 BizPopupWindow::BizPopupWindow(const AppContext& app, const WorldQueries& wq,
                                UiCues& cues, PortraitFn portrait,
-                               const std::vector<std::size_t>& roster,
-                               const int& roster_sel)
+                               const std::vector<std::size_t>& roster)
     : app_(app), wq_(wq), cues_(cues), portrait_(std::move(portrait)),
-      roster_(roster), roster_sel_(roster_sel) {
+      roster_(roster) {
     row_h_ = app_.assets.ui_font ? app_.assets.ui_font->line_height(1) : 16;
 }
 
@@ -41,6 +40,13 @@ int trading_slot_state(const core::Cell* cell) {
     if (!cell) return 2;
     if (cell->works_state != 0) return 2;
     return (cell->order_flags & 0x100) != 0 ? 1 : 0;
+}
+
+// REPAIR-01: 0x6B10A0's +0x121 byte, widget 101 Repair Business: 2 with no works on, else 1 while
+// they are paid for (0x529440).
+int repair_slot_state(const core::Cell* cell) {
+    if (!cell || cell->works_state == 0) return 2;
+    return cell->works_funded ? 1 : 0;
 }
 
 }  // namespace
@@ -70,9 +76,13 @@ const BizSnap& BizPopupWindow::populate_snap(const core::Cell* cell) const {
     return snap_;
 }
 
+void BizPopupWindow::save_wage_page(const Selection& s) {
+    if (s.active && state.mode == 4) commit_wage(s);
+}
+
 void BizPopupWindow::close_window(Selection& sel) {
     if (!sel.active) return;
-    if (state.mode == 4) commit_wage(sel);
+    save_wage_page(sel);
     state.mode = 1;
     state.confirm_text.clear();
     sel.active = false;
@@ -85,7 +95,7 @@ bool BizPopupWindow::confirm_page(const BizLayout& L) const {
 // The rows the body prints: the business / premises text, or on a confirm page the question.
 std::vector<BizLine> BizPopupWindow::body_rows_for(const Selection& s,
                                                    const core::Cell* cell) const {
-    const bool strip = s.info.is_business && cell != nullptr && wq_.biz_ours(cell);
+    const bool strip = s.info.is_business && cell != nullptr && wq_.biz_run(cell);
     if (strip && (state.mode == 2 || state.mode == 3 || state.mode == 5)) {
         std::vector<BizLine> q;
         for (const std::string& l : wrap_text(font_ptr(app_.assets), state.confirm_text, kBizW - 8))
@@ -146,7 +156,8 @@ BizLayout BizPopupWindow::layout_for(const Selection& s,
     // belongs to OWNERSHIP (+0x150, the strip gate @006B14D7) — not
     // knownness. Not ours -> retail mode 6 + slot style 0: a plain view
     // with no strip/triplet.
-    L.strip = s.info.is_business && cell != nullptr && wq_.biz_ours(cell);
+    // STRIP-01: vt+0x5C is an occupier of ours; a shop we only protect gets the plain view.
+    L.strip = s.info.is_business && cell != nullptr && wq_.biz_run(cell);
     // Photo for the building family (populate's full path sets the photo
     // flag; the 8/10/12 one-liners and the recode's road/lot cards never
     // had one).
@@ -214,21 +225,19 @@ void BizPopupWindow::draw(FrameContext& fc) {
                                                    : "City ground";
     draw_chrome_window(out, A, S, x, y, kBizW, ch, title);
     const int cx0 = x + 4 * S, cy0 = y + 21 * S;
-    const int human = human_gang_idx(app_.world);
-    const bool racket_ours = cell && human >= 0 && cell->racket_gang == human;
     const BizActionGates ga =
         L.strip ? wq_.biz_action_gates(s.fc, s.fr) : BizActionGates{};
     const Rgba ink{10, 10, 10, 255};
     if (L.strip) {
         // ---- icon strip style 7 (§2 step 9 / §8.7): WindowIcons fr 6
-        // (four 24px slots: Commence / Cease Trading 'd', collect 'e', shut 'f',
+        // (four 24px slots: Commence / Cease Trading 'd', repair 'e', shut 'f',
         // sell 'g') + fr 8 filler tiles to the client width. Per-slot state
         // overlays (§8.3): 1 latched -> fr 64-67, 2 disabled -> fr 68-71
         // plates. Shut/sell went LIVE under the shared disposal
         // gate; their confirm mode latches the face.
         const int slot_states[4] = {
             trading_slot_state(cell),     // 100 Commence / Cease Trading (0x6B10A0)
-            racket_ours ? 0 : 2,          // 101 collect the racket
+            repair_slot_state(cell),      // 101 Repair Business (0x6B10A0)
             !ga.shut_ok        ? 2
             : state.mode == 2  ? 1
                                : 0,       // 102 shut down
@@ -257,7 +266,7 @@ void BizPopupWindow::draw(FrameContext& fc) {
             }
         } else {
             // Asset-less fallback: plain labelled chips, same slots.
-            static const char* kFall[4] = {"P", "C", "SH", "$"};
+            static const char* kFall[4] = {"P", "R", "SH", "$"};
             for (int i = 0; i < 4; ++i) {
                 const int bx2 = cx0 + 24 * i * S;
                 fill_rect(out, bx2, cy0, 24 * S, kBizStripH * S,
@@ -291,6 +300,7 @@ void BizPopupWindow::draw(FrameContext& fc) {
     // IDENTITY-KNOWN to the human (person +0x84 bits), not just
     // the cell bit; a known building run by an unscouted rival keeps the
     // fr9 placeholder (the retail 0x6B4BC0 "selectable" branch).
+    const int human = human_gang_idx(app_.world);
     const core::Entity* occupier = nullptr;
     if (L.photo && intel && cell && cell->runner_entity != 0) {
         const auto& all_e = app_.world.entities().all();
@@ -365,18 +375,14 @@ void BizPopupWindow::draw(FrameContext& fc) {
         }
     }
     if (L.strip) {
-        // ---- 26x25 triplet (408 sack / 409 raid / 410 rate) at the §8.3
+        // ---- 26x25 triplet (408 sack / 409 Return to Base / 410 rate) at the §8.3
         // rects; frame groups 0-2 / 3-5 / 6-8 = normal/pressed/disabled
         // (§8.8).
-        const bool raid_live =
-            human >= 0 &&
-            ((cell->runner_gang >= 0 && cell->runner_gang != human) ||
-             (cell->racket_gang >= 0 && cell->racket_gang != human));
         const bool wage_live = ga.manager != SIZE_MAX;
         const int frames[3] = {!ga.sack_ok       ? 2
                                : state.mode == 5 ? 1
                                                  : 0,      // 408 sack
-                               raid_live ? 3 : 5,          // raid
+                               ga.sack_ok ? 3 : 5,         // 409 (BIZ-01)
                                !wage_live        ? 8
                                : state.mode == 4 ? 7
                                                  : 6};     // wage page
@@ -536,13 +542,11 @@ int BizPopupWindow::widget_at(const Selection& s, float mx, float my,
         // the style-7 24px slot run over a solid bar — positional
         // addressing IS the retail hit model for it.)
         const int slot = static_cast<int>(mx - cx0) / (24 * S);
-        const int human = human_gang_idx(app_.world);
-        const bool ours = cell && human >= 0 && cell->racket_gang == human;
         // Shutdown / Sell through the gates the draw, the cursor
         // and the click use (they were hard-wired disabled here, so their
         // captions 78 / 79 never armed).
         const BizActionGates ga = wq_.biz_action_gates(s.fc, s.fr);
-        const int states[4] = {ours ? 1 : 0, ours ? 0 : 2, ga.shut_ok ? 0 : 2,
+        const int states[4] = {trading_slot_state(cell), repair_slot_state(cell), ga.shut_ok ? 0 : 2,
                                ga.sell_ok ? 0 : 2};
         return states[slot] == 2 ? 0 : 100 + slot;
     }
@@ -573,11 +577,11 @@ void BizPopupWindow::draw_caption(FrameContext& fc) const {
     // sits at rows 76-79 (Commence-Trading/Repair/Shutdown/Sell, widget-24).
     // Each recode button carries the authored caption for the ACTION it
     // performs: Commence / Cease Trading 76 (widget 100 is retail's
-    // toggle) / Collect Protection 386 / Shutdown 78 / Sell Business 79; the triplet
-    // = Sack Hood 419 / Raid 184 / Hood Pay 421 (test-pinned vs the file in
-    // tests/test_helpdat.cpp).
-    static const std::size_t kStripTips[4] = {76, 386, 78, 79};
-    static const std::size_t kTripletTips[3] = {419, 184, 421};
+    // toggle) / Repair Business 77 / Shutdown 78 / Sell Business 79; the triplet
+    // = Sack Hood 419 / Return to Base 420 / Hood Pay 421 (0x6B0CF0; test-pinned vs the
+    // file in tests/test_helpdat.cpp).
+    static const std::size_t kStripTips[4] = {76, 77, 78, 79};
+    static const std::size_t kTripletTips[3] = {419, 420, 421};
     const std::size_t tip =
         hover.id >= 408
             ? kTripletTips[static_cast<std::size_t>(hover.id - 408)]
@@ -621,33 +625,13 @@ void BizPopupWindow::draw_caption(FrameContext& fc) const {
     hud_text(out, cf, ax + 6, ay + 4, 2, tink, cap);
 }
 
-void BizPopupWindow::issue(int kind, const Selection& s, const char* verb) {
-    const std::size_t u = wq_.popup_unit(roster_, roster_sel_);
-    const core::Cell* cc = wq_.biz_cell(s.fc, s.fr);
-    if (u == SIZE_MAX || !cc) {
-        cues_.play(UiCue::Invalid);
-        return;
-    }
-    core::Order o;
-    o.kind = static_cast<core::OrderKind>(kind);
-    o.dest_col = cc->fine_col;
-    o.dest_row = cc->fine_row;
-    // The one planning-vs-live routing: during the planning halt
-    // the panel's order books into the week plan like the order book and
-    // the armed click (the begin-week muster releases it).
-    app_.cmd.issue_order({static_cast<std::uint32_t>(human_gang_slot(app_.world)),
-                          static_cast<std::uint32_t>(u), o});
-    (void)verb;   // No "<verb> ordered." line
-    cues_.play(UiCue::Click);
-}
-
 void BizPopupWindow::commit_wage(const Selection& s) {
+    // BIZ-02: `if (+0x1C4)` (0x6B0700 L25, 0x6B3DE0 L289 / L359 / L497): an untouched page saves
+    // nothing, so a pay the city file wrote is not turned into a change either.
+    if (!state.wage_changed) return;
+    state.wage_changed = false;
     const std::size_t mi = wq_.biz_manager(s.fc, s.fr);
     if (mi == SIZE_MAX) return;
-    // A mobile-list manager can have a zero live word and a nonzero
-    // authored wage. Do not turn an untouched display into a pay change.
-    const auto& manager = app_.world.entities().all()[mi];
-    if (manager.wage == 0 && manager.paid_wage() == state.wage) return;
     const CmdResult r = app_.cmd.set_manager_wage(
         {static_cast<std::uint32_t>(mi), state.wage});
     (void)r;   // No "Wage set" line
@@ -732,8 +716,10 @@ void BizPopupWindow::spin_repeat(const platform::InputFrame& in, double dt,
         state.spin_hold = 0.0;
     } else {
         state.spin_hold += dt;
-        if (state.spin_hold >= 0.3)
+        if (state.spin_hold >= 0.3) {
             state.wage = std::clamp(state.wage + state.spin_dir, 1, 999);
+            state.wage_changed = true;
+        }
     }
 }
 
@@ -776,8 +762,6 @@ int BizPopupWindow::hit(const FrameContext& fc, float mx3, float my3) const {
         const int cx0 = static_cast<int>(state.x) + 4 * S;
         const int cy0 = static_cast<int>(state.y) + 21 * S;
         const int cyc = cy0 + L.content_y * S;
-        const int human = human_gang_idx(app_.world);
-        const bool ours = cell && human >= 0 && cell->racket_gang == human;
         if (my3 >= cy0 && my3 < cy0 + kBizStripH * S) {
             // Icon strip: 4 slots ('d'..'g' = 100-103), filler tiles beyond
             // = dead zone. Shut/sell follow the shared disposal
@@ -785,7 +769,7 @@ int BizPopupWindow::hit(const FrameContext& fc, float mx3, float my3) const {
             if (mx3 >= cx0 && mx3 < cx0 + 96 * S) {
                 const int slot = static_cast<int>(mx3 - cx0) / (24 * S);
                 const BizActionGates ga3 = wq_.biz_action_gates(sel.fc, sel.fr);
-                const int states[4] = {trading_slot_state(cell), ours ? 0 : 2,
+                const int states[4] = {trading_slot_state(cell), repair_slot_state(cell),
                                        ga3.shut_ok ? 0 : 2,
                                        ga3.sell_ok ? 0 : 2};
                 want = states[slot] == 2 ? 9 : 8;
@@ -794,18 +778,12 @@ int BizPopupWindow::hit(const FrameContext& fc, float mx3, float my3) const {
             }
         } else if (my3 >= cyc + kBizBtnY * S &&
                    my3 < cyc + (kBizBtnY + 25) * S) {
-            // 26x25 triplet (408 sack / 409 raid / 410 rate): sack (LIVE),
-            // raid and the wage page gate like their clicks.
-            // the cursor rides the PIXEL mask like the click (0x6A1420
-            // discipline).
-            const int hg = human_gang_idx(app_.world);
-            const bool raid_live =
-                hg >= 0 && cell &&
-                ((cell->runner_gang >= 0 && cell->runner_gang != hg) ||
-                 (cell->racket_gang >= 0 && cell->racket_gang != hg));
+            // 26x25 triplet (408 sack / 409 Return to Base / 410 rate): each gates
+            // like its click. The cursor rides the PIXEL mask like the
+            // click (0x6A1420 discipline).
+            const bool ours3 = wq_.biz_action_gates(sel.fc, sel.fr).sack_ok;
             const bool live3[3] = {
-                wq_.biz_action_gates(sel.fc, sel.fr).sack_ok, raid_live,
-                wq_.biz_manager(sel.fc, sel.fr) != SIZE_MAX};
+                ours3, ours3, wq_.biz_manager(sel.fc, sel.fr) != SIZE_MAX};
             for (int i = 0; i < 3; ++i)
                 if (btn_mask_hit(i, mx3, my3, cx0, cyc, S))
                     want = live3[i] ? 8 : 9;
@@ -893,7 +871,6 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
         // the drawn boxes). Disabled slots are dead zones like the
         // original's hit code 11.
         const int human = human_gang_idx(app_.world);
-        const bool racket_ours = cell && human >= 0 && cell->racket_gang == human;
         const int cx0 = static_cast<int>(state.x) + 4 * S;
         const int cy0 = static_cast<int>(state.y) + 21 * S;
         const int cyc = cy0 + L.content_y * S;
@@ -921,6 +898,9 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
             // dead slot (0x6B0CF0) and does nothing.
             const int st = trading_slot_state(cell);
             if (st != 2) {
+                // BIZ-02: the toggle's own re-populate (0x6B10A0: +0x140 := 1, +0x1C8 := his pay)
+                // drops a pay being edited in the original.
+                if (app_.world.fix_original_bugs()) save_wage_page(sel);
                 app_.cmd.set_trading({cell->fine_col, cell->fine_row, st == 0});
                 state.mode = 1;
                 cues_.play(UiCue::Click);
@@ -928,15 +908,14 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
                 cues_.play(UiCue::Invalid);
             }
         } else if (slot == 1) {
-            // 'e' widget 101: collect the racket; disabled when the racket
-            // is not ours. the disabled click DENIES audibly
-            // with an in-panel reason — retail's model is the authored
-            // greyed face + the deny cursor + a dead click (0x6B0CF0 id 11),
-            // which the audit proved unlearnable; the deny line is the
-            // recode teaching surface the deny-split precedent
-            // established.
-            if (racket_ours) {
-                issue(0x07, sel, "Collection");
+            // REPAIR-01 (BIZ-03): 'e' widget 101, the hammer: Repair Business (0x6B3DE0 case 'e'
+            // -> 0x4084B3(x, y, on)). Was a Collect order, which is given on the planner.
+            const int st = repair_slot_state(cell);
+            if (st != 2) {
+                if (app_.world.fix_original_bugs()) save_wage_page(sel);
+                app_.cmd.set_repair({cell->fine_col, cell->fine_row, st == 0});
+                state.mode = 1;
+                cues_.play(UiCue::Click);
             } else {
                 cues_.play(UiCue::Invalid);
             }
@@ -947,6 +926,7 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
             const BizActionGates ga = wq_.biz_action_gates(sel.fc, sel.fr);
             const bool ok2 = slot == 2 ? ga.shut_ok : ga.sell_ok;
             if (ok2) {
+                save_wage_page(sel);   // 0x6B3DE0 case 'f'; 'g' leaves it to the window's end
                 if (slot == 2) {
                     state.mode = 2;
                     state.confirm_text =
@@ -971,6 +951,7 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
             // arms explain.
             const BizActionGates ga = wq_.biz_action_gates(sel.fc, sel.fr);
             if (ga.sack_ok) {
+                save_wage_page(sel);   // 0x6B3DE0 case 408
                 state.mode = 5;
                 state.confirm_text = "Do you really want to sack " +
                                      wq_.member_label(ga.manager, roster_) +
@@ -980,14 +961,14 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
                 cues_.play(UiCue::Invalid);
             }
         } else if (btn(kBizBtnX[1])) {
-            // 409: raid (one-shot on rival businesses); disabled clicks
-            // deny with the reason.
-            const bool raid_live =
-                human >= 0 &&
-                ((cell->runner_gang >= 0 && cell->runner_gang != human) ||
-                 (cell->racket_gang >= 0 && cell->racket_gang != human));
-            if (raid_live) {
-                issue(0x15, sel, "Raid");
+            // BIZ-01 (GitHub #10): 409 = Return to Base (0x6B3DE0 -> 0x686960). Was a Raid
+            // order, which is given on the planner.
+            const BizActionGates ga = wq_.biz_action_gates(sel.fc, sel.fr);
+            if (ga.sack_ok && human >= 0) {
+                app_.cmd.return_manager({static_cast<std::uint32_t>(sel.fc),
+                                         static_cast<std::uint32_t>(sel.fr), human});
+                if (state.mode == 4) state.mode = 1;   // the wage page goes with him
+                cues_.play(UiCue::Click);
             } else {
                 cues_.play(UiCue::Invalid);
             }
@@ -1007,6 +988,7 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
                 // 0x6B10A0 L223 seeds the spinner from the manager's
                 // pay. The 1..999 limits apply when editing the amount.
                 state.wage = app_.world.entities().all()[mi].paid_wage();
+                state.wage_changed = false;
                 cues_.play(UiCue::Click);
             }
         } else if (state.mode == 4 && L.cluster_y > 0) {
@@ -1020,11 +1002,13 @@ bool BizPopupWindow::click(FrameContext& fc, float click_x, float click_y) {
             };
             if (sp(cx0 + 8 * S)) {
                 state.wage = std::max(1, state.wage - 1);
+                state.wage_changed = true;
                 state.spin_dir = -1;
                 state.spin_hold = 0.0;
                 cues_.play(UiCue::Click);
             } else if (sp(cx0 + 74 * S)) {
                 state.wage = std::min(999, state.wage + 1);
+                state.wage_changed = true;
                 state.spin_dir = 1;
                 state.spin_hold = 0.0;
                 cues_.play(UiCue::Click);

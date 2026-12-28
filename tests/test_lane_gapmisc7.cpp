@@ -412,3 +412,19 @@ GOC_TEST(gapmisc7_picker_held_key_repeats_and_short_list) {
     EXPECT_EQ(s.scroll, 0);
     EXPECT_EQ(s.sel, 2);
 }
+
+// BOOK-03 (1.6, Fix original bugs): sorted without case, the search must compare without case too: every
+// name is found by its own spelling, by its lower case, and by its first letter.
+GOC_TEST(gapmisc7_any_case_search_finds_every_name) {
+    const std::vector<std::string> n = {"Abattoir", "Accountants", "Bar", "Upholsterers", "US Post", "Vets"};
+    EXPECT_EQ(legend_prefix_search("Upholsterers", n), -1);   // the original's own miss
+    for (std::size_t i = 0; i < n.size(); ++i) {
+        std::string low = n[i];
+        for (char& ch : low) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+        EXPECT_EQ(legend_prefix_search(n[i], n, true), static_cast<int>(i));
+        EXPECT_EQ(legend_prefix_search(low, n, true), static_cast<int>(i));
+    }
+    EXPECT_EQ(legend_prefix_search("a", n, true), 0);
+    EXPECT_EQ(legend_prefix_search("u", n, true), 3);
+    EXPECT_EQ(legend_prefix_search("Zed", n, true), -1);
+}

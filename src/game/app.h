@@ -74,6 +74,7 @@ struct AppConfig {
     // banner that also carried it went  retail shows no
     // such notice; nothing in the app reads the flag now.)
     bool second_instance = false;
+    int instance = 1;                      // MP-04: the how-manieth copy that runs from this folder (Windows)
     // --dump-help N — print Help.dat topic N and exit (the reader
     // surface for the 0x589F90 topic fetch; -1 = off).
     int dump_help_topic = -1;

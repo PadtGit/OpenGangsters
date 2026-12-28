@@ -558,7 +558,7 @@ GOC_TEST(w51l41_432_drag_box_takes_a_man_with_one_layer_inside) {
     goc::game::ui::BizPopupWindow popup(
         *r.book.ctx, *r.book.wq, r.book.cues,
         [](std::uint32_t) -> const goc::assets::Sprite* { return nullptr; },
-        r.book.st.roster, r.book.st.roster_sel);
+        r.book.st.roster);
     const goc::game::ActionFrame none;
     goc::platform::InputFrame in;
     const float fx = static_cast<float>(h.x - 1), fy = static_cast<float>(h.y - 1);

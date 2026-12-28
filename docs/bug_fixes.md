@@ -1,6 +1,6 @@
 # What "Fix original bugs" changes
 
-The original game has bugs that OpenGangsters copies faithfully. The **Fix original bugs** switch corrects 54 of them. It is off by default.
+The original game has bugs that OpenGangsters copies faithfully. The **Fix original bugs** switch corrects 57 of them. It is off by default.
 
 - Turn it on before you start a game: **New Game**, **Game Options**, **Advanced Options**, or on the **New Custom Game** screen.
 - It counts for new games. A saved game keeps the setting it was started with.
@@ -99,6 +99,9 @@ The original game has bugs that OpenGangsters copies faithfully. The **Fix origi
 | In short Set Up lists, the Down key moves the highlight past the last entry. | It stops at the last entry. |
 | On the Personnel page, the lit tab and the cards sometimes don't match. This is rare. | They always match. |
 | On the gang page, the empty space for a man's picture can be dragged as if someone was in it. | It does nothing. |
+| A man can hold 200 of each weapon or vehicle, but the shop's Accept button goes on selling to him. | It stops at 200. |
+| A manager's new pay is forgotten if you press the trading or repair button right after setting it. | It is kept. |
+| The search box of the map's business lists misses some names, and everything typed in small letters. | It finds them. |
 
 ## Small Things You Will Hardly Notice
 

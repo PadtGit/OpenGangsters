@@ -554,3 +554,10 @@ GOC_TEST(rev3_f12_instance_key_never_reads_past_the_buffer) {
     }
     EXPECT_EQ(instance_dir_key(a, sizeof(a), sizeof(a) - 1), h);
 }
+
+// MP-04 (1.6): the second copy of the game in one folder keeps its saved matches apart from the first's.
+GOC_TEST(rev3_each_copy_of_the_game_has_its_own_match_folder) {
+    EXPECT_EQ(goc::game::instance_folder("multiplayer", 1), "multiplayer");
+    EXPECT_EQ(goc::game::instance_folder("multiplayer", 2), "multiplayer-2");
+    EXPECT_EQ(goc::game::instance_folder("multiplayer", 8), "multiplayer-8");
+}

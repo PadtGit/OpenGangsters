@@ -24,10 +24,11 @@ std::string trim(const std::string& s) {
 }
 }  // namespace
 
-Settings::Settings(std::filesystem::path path) : path_(std::move(path)) {
-    std::ifstream f(path_);
-    if (!f) return;
-    loaded_ = true;
+Settings::Settings(std::filesystem::path path) : path_(std::move(path)) { loaded_ = load(path_, kv_); }
+
+bool Settings::load(const std::filesystem::path& path, Values& out) {
+    std::ifstream f(path);
+    if (!f) return false;
     std::string line;
     while (std::getline(f, line)) {
         if (line.empty() || line[0] == '#' || line[0] == ';') continue;
@@ -35,23 +36,31 @@ Settings::Settings(std::filesystem::path path) : path_(std::move(path)) {
         if (eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq));
         if (key.empty()) continue;
-        put(key, trim(line.substr(eq + 1)));
+        put(out, key, trim(line.substr(eq + 1)));
     }
+    return true;
 }
 
-const std::string* Settings::find(const std::string& key) const {
-    for (const auto& [k, v] : kv_)
+const std::string* Settings::find(const Values& in, const std::string& key) {
+    for (const auto& [k, v] : in)
         if (k == key) return &v;
     return nullptr;
 }
 
-void Settings::put(const std::string& key, std::string value) {
-    for (auto& [k, v] : kv_)
+void Settings::put(Values& in, const std::string& key, std::string value) {
+    for (auto& [k, v] : in)
         if (k == key) {
             v = std::move(value);
             return;
         }
-    kv_.emplace_back(key, std::move(value));
+    in.emplace_back(key, std::move(value));
+}
+
+std::string Settings::stored(const std::string& key, const std::string& def) const {
+    Values now;
+    load(path_, now);
+    const std::string* v = find(now, key);
+    return v ? *v : def;
 }
 
 int Settings::get_int(const std::string& key, int def) const {
@@ -71,24 +80,41 @@ std::string Settings::get_str(const std::string& key,
 
 void Settings::set_int(const std::string& key, int v) {
     put(key, std::to_string(v));
-    save();
+    unsaved_.insert(key);
+    if (save()) unsaved_.clear();
 }
 
 void Settings::set_str(const std::string& key, const std::string& v) {
     put(key, v);
-    save();
+    unsaved_.insert(key);
+    if (save()) unsaved_.clear();
 }
 
 bool Settings::save() const {
     std::error_code ec;
     if (path_.has_parent_path())
         std::filesystem::create_directories(path_.parent_path(), ec);
-    std::ofstream f(path_, std::ios::trunc);
-    if (!f) return false;
-    f << "# OpenGangsters settings (original registry value names,\n";
-    f << "# HKLM\\SOFTWARE\\Hothouse\\Gangsters)\n";
-    for (const auto& [k, v] : kv_) f << k << "=" << v << "\n";
-    return static_cast<bool>(f);
+    Values out = kv_, now;
+    load(path_, now);
+    for (const auto& [k, v] : now)
+        if (!unsaved_.contains(k)) put(out, k, v);
+    const auto write = [&](const std::filesystem::path& to) {
+        std::ofstream f(to, std::ios::trunc);
+        if (!f) return false;
+        f << "# OpenGangsters settings (original registry value names,\n";
+        f << "# HKLM\\SOFTWARE\\Hothouse\\Gangsters)\n";
+        for (const auto& [k, v] : out) f << k << "=" << v << "\n";
+        f.close();
+        return static_cast<bool>(f);
+    };
+    std::filesystem::path beside = path_;
+    beside += ".tmp";
+    if (write(beside)) {
+        std::filesystem::rename(beside, path_, ec);
+        if (!ec) return true;
+    }
+    std::filesystem::remove(beside, ec);
+    return write(path_);   // a folder that takes no new file, or a file that is open elsewhere
 }
 
 int Settings::import_registry() {

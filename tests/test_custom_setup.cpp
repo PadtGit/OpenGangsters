@@ -744,7 +744,7 @@ GOC_TEST(cg16_bug_list_opens_from_both_places) {
     if (!r.ok) { std::puts("  (skipped: no install)"); return; }
     const auto check_button = [&] {
         const auto* button = r.item(kIdBugFixes);
-        EXPECT(button && button->enabled && button->label == "View 54 Fixes");
+        EXPECT(button && button->enabled && button->label == "View 57 Fixes");
     };
     r.menu->state.opt_fix_bugs = false;
     EXPECT(r.open(kIdNewCustomGame));

@@ -281,6 +281,7 @@ private:
     void confirm_fire(std::size_t ent, bool kill) const;
     // The hood whose sheet is up (SIZE_MAX none).
     std::size_t hood_sheet() const;
+    bool booked_card_up() const;   // BOOK-01
     // (lane PAY1): the hood sheet's Promote is state 2 (0x5FF5E0, the
     // roster count +312 at 8; the recode's count is ui::lieutenant_count, the gate the
     // drag promote and the Hoods page's 157 use).
@@ -295,6 +296,8 @@ private:
     // (the planes, the browse to the new record, the card closes).
     void card_refused(const core::Order& o, const CmdResult& r) const;
     void card_booked(std::size_t hg, const core::Order& o, bool planned) const;
+    // The card's selection (+11768): its area, a Set Up's footprint, or the one building picked.
+    std::vector<std::uint8_t> card_selection(const core::Order& o) const;
     void gate_booked_card(std::size_t hg, std::size_t entry, const core::Order& o) const;
     void unbook_card(std::size_t hg, std::size_t entry, const core::Order& o) const;
 

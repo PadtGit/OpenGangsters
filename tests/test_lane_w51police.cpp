@@ -509,7 +509,7 @@ GOC_TEST(w51_133_window_bit_20_bumps_the_whole_record_list_and_unlisted_kinds_ha
     const int max_pa = econ->rows()[a->biz_kind].max_police_patrol;
     Cell* ma = const_cast<Cell*>(a);
     ma->order_flags |= 0x20;
-    ma->fire_flags = 1;   // a burning block beside A (0x666EA0)
+    g->or_event_flags(*ma, 1);   // an event of this week in A's block (+0x76, 0x666EA0)
     w->debug_run_police_upkeep();
     const World::PoliceDetailRecord* after = nullptr;
     for (const auto& r : w->police_details())
