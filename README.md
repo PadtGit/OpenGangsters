@@ -9,7 +9,7 @@
 [![Multiplayer: 2 to 4 players](https://img.shields.io/badge/multiplayer-2--4%20players-8A2BE2)](#multiplayer)
 [![Up to 8 gangs](https://img.shields.io/badge/gangs-up%20to%208-B22222)](#new-custom-game)
 [![57 bugs of the original fixed](https://img.shields.io/badge/original%20bugs%20fixed-57-orange)](docs/bug_fixes.md)
-[![The original game: 1998](https://img.shields.io/badge/original%20game-1998-6B4F2A)](#credits-and-licences)
+[![The original game: Gangsters: Organised Crime](https://img.shields.io/badge/original%20game-Gangsters%3A%20Organised%20Crime-6B4F2A)](#credits-and-licences)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](#building-from-source)
 [![SDL 3](https://img.shields.io/badge/SDL-3-1D3557)](https://www.libsdl.org)
 
