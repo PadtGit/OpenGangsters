@@ -18,14 +18,20 @@ The number is the tile's index in the original bank. A PNG that is missing or no
 
 ## What it covers today
 
-* The city view's ground and building atlas (`locations.tyl`) when the zoom is above 1.0. At zoom 1 the original
-  art is used, because a 2x tile can only add detail when the picture is magnified.
-* The front-end menu: page backdrops (`Graphics/Menu/<name>.png`, same name as the BMP), the menu buttons and
-  flags (`Menu Buttons.spr@menu-bmp-palette/frame_NNNN.png`, `Flags.spr@menu-bmp-palette/...`) and `Sprites.spr`
-  frames drawn through the stretch blit. With a pack active the menu renders at the window's own size instead of
-  800x600, so the 2x art is used.
-* `maptiles.tyl` is loaded too, ready for the views that will use it.
+Art is linked at start-up and each PNG is read the first time it is drawn enlarged, so a big pack costs no
+start-up time or memory until used.
 
-Not yet: the in-game book and HUD, people and vehicles.
+* City view: the ground/building atlas (`locations.tyl`), street furniture and vehicles
+  (`VehicleAndStreetFurnitureSprites.dat/frame_NNNNN.png`, number = sprite descriptor index), people
+  (`PeopleSprites.dat/...`, same rule) and fire decals (`Damage.dat/...`). Used when the zoom is above 1.0;
+  at zoom 1 the original art is used, because a 2x image only adds detail when magnified. Gang-coloured
+  markers keep the original art, since they are recoloured at run time.
+* Every `.spr` bank under `Graphics/` (menu, book, HUD, window chrome): `<name>.spr/frame_NNNN.png`, used when the
+  UI draws the sprite larger than its original size. Menu banks that the game decodes with a page BMP's
+  palette use `<name>.spr@menu-bmp-palette/`.
+* Menu page backdrops: `Graphics/Menu/<name>.png` (same name as the BMP).
+* With a pack active, the menu and the book render at the window's own size instead of 800x600 / 1024x768.
+
+Not yet: text (the pixel font draws as before) and the HUD at its smallest scale.
 
 The pack is made from your own copy of the game. It is not part of this repo and must not be committed or shared.
