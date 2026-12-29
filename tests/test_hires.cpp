@@ -10,6 +10,7 @@
 
 #include "assets/hires/hires.h"
 #include "assets/tyl/tyl.h"
+#include "game/ui/scaled_blit.h"
 #include "present/views/iso_view.h"
 #include "test_framework.h"
 
@@ -103,6 +104,38 @@ GOC_TEST(hires_attach_and_blit) {
     fb.px.assign(64, Rgba{0, 0, 0, 255});
     fb.blit_scaled(bank[1], 0, 0, 2.0f);   // no twin: original (red)
     EXPECT(fb.px[0].r == 255 && fb.px[0].b == 0);
+
+    // Stretch blit (menu): a bigger destination samples the twin.
+    fb.px.assign(64, Rgba{0, 0, 0, 255});
+    goc::game::ui::draw_tile_scaled(fb, bank[0], 0, 0, 4, 4);
+    EXPECT(fb.px[0].b == 255 && fb.px[0].r == 0);
+    fb.px.assign(64, Rgba{0, 0, 0, 255});
+    goc::game::ui::draw_tile_scaled(fb, bank[0], 0, 0, 2, 2);   // not enlarged: original
+    EXPECT(fb.px[0].r == 255);
+
+    // Sprite banks: frame_NNNN.png, empty frames skipped.
+    write_png(root / "Graphics" / "s.spr" / "frame_0000.png", 4, 4, std::vector<Rgba>(16, blue));
+    goc::assets::SpriteBank sb;
+    goc::assets::Sprite sp;
+    sp.w = sp.h = 2;
+    sp.pixels.assign(4, red);
+    sb.append(sp);
+    goc::assets::Sprite empty;
+    sb.append(empty);
+    EXPECT_EQ(goc::assets::hires::attach(sb, "Graphics/s.spr"), 1u);
+    EXPECT_EQ(sb[0].hi_scale, 2);
+    EXPECT_EQ(sb[1].hi_scale, 0);
+    fb.px.assign(64, Rgba{0, 0, 0, 255});
+    goc::game::ui::draw_sprite_scaled(fb, sb[0], 0, 0, 4, 4);
+    EXPECT(fb.px[0].b == 255);
+
+    // Page BMP: <name>.png beside the pack's Graphics/Menu folder.
+    write_png(root / "Graphics" / "Menu" / "P.png", 4, 4, std::vector<Rgba>(16, blue));
+    goc::assets::Bmp8 bm;
+    bm.image.w = bm.image.h = 2;
+    bm.image.pixels.assign(4, red);
+    EXPECT(goc::assets::hires::attach(bm, "Graphics/Menu/P.bmp"));
+    EXPECT_EQ(bm.image.hi_scale, 2);
 
     goc::assets::hires::configure("");
     fs::remove_all(root);

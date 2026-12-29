@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "assets/bmp/bmp.h"
+#include "assets/spr/spr.h"
 #include "assets/tyl/tyl.h"
 
 namespace goc::assets::hires {
@@ -31,5 +33,15 @@ bool load_png(const std::string& path, int& w, int& h, std::vector<Rgba>& out);
 // missing or not exactly kScale x its size is left as is. Returns the number
 // of tiles that got a twin.
 std::size_t attach(TileBank& bank, const std::string& bank_rel);
+
+// The same for a sprite bank: <pack>/<bank_rel>/frame_NNNN.png. Menu banks
+// that the game decodes with a page BMP's palette use the
+// "<name>.spr@menu-bmp-palette" folder; if `bank_rel_alt` is non-empty it is
+// tried first for each frame.
+std::size_t attach(SpriteBank& bank, const std::string& bank_rel,
+                   const std::string& bank_rel_alt = {});
+
+// A full-page BMP: <pack>/<rel without .bmp>.png (e.g. Graphics/Menu/Main Menu.png).
+bool attach(Bmp8& bmp, const std::string& bmp_rel);
 
 }  // namespace goc::assets::hires

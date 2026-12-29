@@ -71,4 +71,45 @@ std::size_t attach(TileBank& bank, const std::string& bank_rel) {
     return n;
 }
 
+std::size_t attach(SpriteBank& bank, const std::string& bank_rel,
+                   const std::string& bank_rel_alt) {
+    if (g_root.empty()) return 0;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(g_root) / fs::path(bank_rel);
+    const fs::path alt = bank_rel_alt.empty() ? fs::path() : fs::path(g_root) / fs::path(bank_rel_alt);
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) && (alt.empty() || !fs::is_directory(alt, ec))) return 0;
+    std::size_t n = 0;
+    auto& frames = bank.mutable_frames();
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        Sprite& sp = frames[i];
+        if (sp.w <= 0 || sp.h <= 0) continue;
+        char name[32];
+        std::snprintf(name, sizeof(name), "frame_%04zu.png", i);
+        int w = 0, h = 0;
+        std::vector<Rgba> px;
+        const bool ok = (!alt.empty() && load_png((alt / name).string(), w, h, px)) ||
+                        load_png((dir / name).string(), w, h, px);
+        if (!ok || w != sp.w * kScale || h != sp.h * kScale) continue;
+        sp.hi = std::move(px);
+        sp.hi_scale = kScale;
+        ++n;
+    }
+    std::fprintf(stderr, "[hires] %s: %zu of %zu frames\n", bank_rel.c_str(), n, frames.size());
+    return n;
+}
+
+bool attach(Bmp8& bmp, const std::string& bmp_rel) {
+    if (g_root.empty()) return false;
+    std::string rel = bmp_rel;
+    if (rel.size() > 4) rel.replace(rel.size() - 4, 4, ".png");
+    int w = 0, h = 0;
+    std::vector<Rgba> px;
+    if (!load_png((std::filesystem::path(g_root) / rel).string(), w, h, px)) return false;
+    if (w != bmp.image.w * kScale || h != bmp.image.h * kScale) return false;
+    bmp.image.hi = std::move(px);
+    bmp.image.hi_scale = kScale;
+    return true;
+}
+
 }  // namespace goc::assets::hires

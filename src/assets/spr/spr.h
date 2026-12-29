@@ -20,6 +20,9 @@ struct Sprite {
     int hotspot_x = 0;
     int hotspot_y = 0;
     std::vector<Rgba> pixels;  // row-major w*h
+    // Optional hi-res twin (assets/hires): hi_scale x the size; empty / 0 if none.
+    std::vector<Rgba> hi;
+    int hi_scale = 0;
 };
 
 class SpriteBank {
@@ -31,6 +34,7 @@ public:
     std::size_t size() const { return frames_.size(); }
     const Sprite& operator[](std::size_t i) const { return frames_[i]; }
     const std::vector<Sprite>& frames() const { return frames_; }
+    std::vector<Sprite>& mutable_frames() { return frames_; }
     void append(Sprite s) { frames_.push_back(std::move(s)); }
 
 private:
