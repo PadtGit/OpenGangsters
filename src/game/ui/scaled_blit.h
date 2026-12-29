@@ -5,6 +5,7 @@
 
 #include <cstddef>
 
+#include "assets/hires/hires.h"
 #include "assets/spr/spr.h"
 #include "assets/tyl/tyl.h"
 #include "present/views/iso_view.h"
@@ -39,7 +40,7 @@ inline void draw_tile_scaled(present::Framebuffer& fb,
                              const goc::assets::Tile& t, int dx, int dy,
                              int dw, int dh) {
     if (t.w <= 0 || t.h <= 0) return;
-    if (t.hi_scale > 0 && (dw > t.w || dh > t.h))
+    if ((dw > t.w || dh > t.h) && goc::assets::hires::ensure(t))
         detail::stretch(fb, t.hi.data(), t.w * t.hi_scale, t.h * t.hi_scale, dx, dy, dw, dh);
     else
         detail::stretch(fb, t.pixels.data(), t.w, t.h, dx, dy, dw, dh);
@@ -48,7 +49,7 @@ inline void draw_tile_scaled(present::Framebuffer& fb,
 inline void draw_sprite_scaled(present::Framebuffer& fb,
                                const goc::assets::Sprite& s, int dx, int dy,
                                int dw, int dh) {
-    if (s.hi_scale > 0 && (dw > s.w || dh > s.h))
+    if ((dw > s.w || dh > s.h) && goc::assets::hires::ensure(s))
         detail::stretch(fb, s.hi.data(), s.w * s.hi_scale, s.h * s.hi_scale, dx, dy, dw, dh);
     else
         detail::stretch(fb, s.pixels.data(), s.w, s.h, dx, dy, dw, dh);

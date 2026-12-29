@@ -89,6 +89,8 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         furniture = assets::FurnitureBank::parse(*b, *pal);
     if (!furniture)
         std::fprintf(stderr, "[app] furniture bank missing/unparsed - props skipped\n");
+    if (furniture)
+        assets::hires::attach(*furniture, "Graphics/VehicleAndStreetFurnitureSprites.dat");
 
     // Person sprites (optional; police/civilians as paper-doll sprites).
     // 0x5C2780's pick (PeopleSprites2.dat on a German host).
@@ -97,6 +99,11 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         people = assets::PeopleBank::parse(*b, *pal);
     if (!people)
         std::fprintf(stderr, "[app] people bank missing/unparsed - marker fallback\n");
+    if (people) {
+        // Retail names it "graphics<backslash>PeopleSprites.dat": the pack folder is the file name.
+        const std::string full = people_file.name;
+        assets::hires::attach(*people, "Graphics/" + full.substr(full.find_last_of('\\') + 1));
+    }
 
     // The person shadow blob (shadow.spr), opened through the 0x701470 fallback.
     // 6id.spr is not loaded (retail only checksums it, 0x5946E0).
@@ -110,6 +117,7 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     if (!damage)
         std::fprintf(stderr,
                      "[app] Damage.dat missing/unparsed - fire decals off\n");
+    if (damage) assets::hires::attach(*damage, "Graphics/Damage.dat");
 
     // Combat tables (Hit/Damage) for the kill executors + the Crime table
     // for the justice pipeline + the Constants service (population targets,

@@ -87,10 +87,12 @@ GOC_TEST(hires_attach_and_blit) {
     goc::assets::hires::configure("");
     EXPECT_EQ(goc::assets::hires::attach(bank, "Graphics/Map Graphics/t.tyl"), 0u);  // off
     goc::assets::hires::configure(root.string());
-    EXPECT_EQ(goc::assets::hires::attach(bank, "Graphics/Map Graphics/t.tyl"), 1u);
+    EXPECT_EQ(goc::assets::hires::attach(bank, "Graphics/Map Graphics/t.tyl"), 3u);   // linked, read lazily
+    EXPECT_EQ(bank[0].hi_scale, 0);
+    EXPECT(goc::assets::hires::ensure(bank[0]));
     EXPECT_EQ(bank[0].hi_scale, 2);
-    EXPECT_EQ(bank[1].hi_scale, 0);
-    EXPECT_EQ(bank[2].hi_scale, 0);
+    EXPECT(!goc::assets::hires::ensure(bank[1]));   // wrong size: unusable
+    EXPECT(!goc::assets::hires::ensure(bank[2]));   // no PNG
 
     goc::present::Framebuffer fb;
     fb.w = fb.h = 8;
@@ -122,9 +124,10 @@ GOC_TEST(hires_attach_and_blit) {
     sb.append(sp);
     goc::assets::Sprite empty;
     sb.append(empty);
-    EXPECT_EQ(goc::assets::hires::attach(sb, "Graphics/s.spr"), 1u);
+    EXPECT_EQ(goc::assets::hires::attach(sb, "Graphics/s.spr"), 1u);   // empty frame skipped
+    EXPECT(goc::assets::hires::ensure(sb[0]));
     EXPECT_EQ(sb[0].hi_scale, 2);
-    EXPECT_EQ(sb[1].hi_scale, 0);
+    EXPECT(!goc::assets::hires::ensure(sb[1]));
     fb.px.assign(64, Rgba{0, 0, 0, 255});
     goc::game::ui::draw_sprite_scaled(fb, sb[0], 0, 0, 4, 4);
     EXPECT(fb.px[0].b == 255);

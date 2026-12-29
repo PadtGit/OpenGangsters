@@ -52,6 +52,9 @@ public:
     static std::optional<DamageBank> load(const std::string& path, const Palette& pal);
 
     const std::vector<DamageStateRec>& states() const { return states_; }
+    std::vector<DamageFrame>* mutable_frames() {
+        return framesets_.empty() ? nullptr : &framesets_[0];
+    }
     const std::vector<std::vector<DamageFrame>>& framesets() const {
         return framesets_;
     }

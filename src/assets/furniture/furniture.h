@@ -74,6 +74,7 @@ public:
     std::size_t sprite_count() const { return sprites_.size(); }
     const FurnitureType& type(std::size_t i) const { return types_[i]; }
     const FurnitureSprite& sprite(std::size_t i) const { return sprites_[i]; }
+    FurnitureSprite& mutable_sprite(std::size_t i) { return sprites_[i]; }
     bool valid_type(int idx) const {
         return idx >= 0 && static_cast<std::size_t>(idx) < types_.size();
     }

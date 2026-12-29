@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "assets/hires/hi_ref.h"
 #include "assets/pal/palette.h"
 
 namespace goc::assets {
@@ -21,8 +22,10 @@ struct Sprite {
     int hotspot_y = 0;
     std::vector<Rgba> pixels;  // row-major w*h
     // Optional hi-res twin (assets/hires): hi_scale x the size; empty / 0 if none.
-    std::vector<Rgba> hi;
-    int hi_scale = 0;
+    // Filled lazily by hires::ensure().
+    mutable std::vector<Rgba> hi;
+    mutable int hi_scale = 0;
+    mutable HiRef hi_ref;
 };
 
 class SpriteBank {

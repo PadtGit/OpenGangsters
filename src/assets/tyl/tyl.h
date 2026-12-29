@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "assets/hires/hi_ref.h"
 #include "assets/pal/palette.h"
 
 namespace goc::assets {
@@ -23,8 +24,10 @@ struct Tile {
     std::uint16_t field2 = 0;  // locations.tyl only
     // Optional hi-res twin (assets/hires): hi_scale x the size, row-major,
     // empty / 0 when the art pack has none for this tile.
-    std::vector<Rgba> hi;
-    int hi_scale = 0;
+    // Filled lazily by hires::ensure().
+    mutable std::vector<Rgba> hi;
+    mutable int hi_scale = 0;
+    mutable HiRef hi_ref;
 };
 
 class TileBank {

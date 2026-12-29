@@ -1,5 +1,7 @@
 #include "present/views/iso_view.h"
 
+#include "assets/hires/hires.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -298,7 +300,7 @@ void Framebuffer::blit_scaled(const Tile& t, float sx, float sy, float z) {
     const int y1 = static_cast<int>(std::floor(sy + t.h * z)) + ov;
     if (x1 <= 0 || y1 <= 0 || x0 >= w || y0 >= h) return;
     const float inv = 1.0f / z;
-    if (t.hi_scale > 0 && z > 1.0f) {
+    if (z > 1.0f && goc::assets::hires::ensure(t)) {
         // 2x art pack twin: same destination span, sampled from the hi-res
         // pixels. Partial alpha (the upscaler's soft edges) blends over dst.
         const int hs = t.hi_scale, hw = t.w * hs, hh = t.h * hs;
@@ -1501,6 +1503,9 @@ void IsoView::draw_gang_marker(Framebuffer& fb, const Camera& cam, std::size_t f
         const auto [it, fresh] = gang_markers_.try_emplace(static_cast<std::uint32_t>(row) << 16 | a[i]);
         if (fresh) {
             it->second = furniture_->sprite(a[i]).tile;
+            it->second.hi.clear();   // recoloured below: the 2x twin would not match
+            it->second.hi_scale = 0;
+            it->second.hi_ref = {};
             it->second.pixels = in_gang_colour(it->second.pixels, furniture_->sprite(b[i]).tile.pixels, row);
         }
         draw_prop_sprite(fb, cam, a[i], ax, ay, &it->second);
