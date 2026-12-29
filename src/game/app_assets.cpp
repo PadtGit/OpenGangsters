@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "assets/hires/hires.h"
 #include "assets/tooltips_dat.h"
 #include "data/xtx/data_file.h"
 #include "data/xtx/token_file.h"
@@ -71,6 +72,9 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     pal = assets::Palette::parse_jasc(*palBytes);
     tiles = pal ? std::optional<assets::TileBank>(assets::TileBank::decode_locations(*tylBytes, *pal))
                 : std::nullopt;
+    // Optional 2x art pack (OG_HIRES_DIR): hi-res twins for the city atlas.
+    assets::hires::configure_from_env();
+    if (tiles) assets::hires::attach(*tiles, "Graphics/Map Graphics/locations.tyl");
     templates = assets::LocationsDat::parse(*datBytes);
     // The exact registry (0x727660's leading bank, rec20 / rec24, LUTs) from
     // the same bytes; the game runs on it, not on the grid-derived stand-in.
@@ -395,6 +399,7 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     // skips); lowborders.tyl = a 4-byte count (8) + 8 x 32x32 (map+0x764).
     if (auto p = vfs.resolve("Graphics/Map Graphics/maptiles.tyl"))
         plan_tiles = assets::TileBank::load_fixed(p->string(), 32, 32, *pal);
+    if (plan_tiles) assets::hires::attach(*plan_tiles, "Graphics/Map Graphics/maptiles.tyl");
     if (auto p = vfs.resolve("Graphics/Map Graphics/EcoOverlay.tyl"))
         eco_tiles = assets::TileBank::load_fixed(p->string(), 32, 32, *pal);
     if (auto raw = vfs.read("Graphics/Map Graphics/lowborders.tyl"))

@@ -298,6 +298,31 @@ void Framebuffer::blit_scaled(const Tile& t, float sx, float sy, float z) {
     const int y1 = static_cast<int>(std::floor(sy + t.h * z)) + ov;
     if (x1 <= 0 || y1 <= 0 || x0 >= w || y0 >= h) return;
     const float inv = 1.0f / z;
+    if (t.hi_scale > 0 && z > 1.0f) {
+        // 2x art pack twin: same destination span, sampled from the hi-res
+        // pixels. Partial alpha (the upscaler's soft edges) blends over dst.
+        const int hs = t.hi_scale, hw = t.w * hs, hh = t.h * hs;
+        const float hinv = inv * static_cast<float>(hs);
+        for (int ty = std::max(y0, 0); ty < std::min(y1, h); ++ty) {
+            int syi = static_cast<int>((static_cast<float>(ty) + 0.5f - sy) * hinv);
+            syi = std::clamp(syi, 0, hh - 1);
+            const Rgba* srow = t.hi.data() + static_cast<std::size_t>(syi) * hw;
+            Rgba* drow = px.data() + static_cast<std::size_t>(ty) * w;
+            for (int tx = std::max(x0, 0); tx < std::min(x1, w); ++tx) {
+                int sxi = static_cast<int>((static_cast<float>(tx) + 0.5f - sx) * hinv);
+                sxi = std::clamp(sxi, 0, hw - 1);
+                const Rgba& s = srow[sxi];
+                if (s.a == 0) continue;
+                if (s.a == 255) { drow[tx] = s; continue; }
+                Rgba& d = drow[tx];
+                const int a = s.a, ia = 255 - s.a;
+                d.r = static_cast<std::uint8_t>((s.r * a + d.r * ia + 127) / 255);
+                d.g = static_cast<std::uint8_t>((s.g * a + d.g * ia + 127) / 255);
+                d.b = static_cast<std::uint8_t>((s.b * a + d.b * ia + 127) / 255);
+            }
+        }
+        return;
+    }
     for (int ty = std::max(y0, 0); ty < std::min(y1, h); ++ty) {
         // Sample at the dest pixel centre for stable nearest-neighbour picks.
         int syi = static_cast<int>((static_cast<float>(ty) + 0.5f - sy) * inv);

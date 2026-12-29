@@ -36,6 +36,7 @@ target_include_directories(goc_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 add_library(goc_assets STATIC
     assets/pal/palette.cpp
     assets/tyl/tyl.cpp
+    assets/hires/hires.cpp
     assets/spr/spr.cpp
     assets/locations_dat.cpp
     assets/furniture/furniture.cpp
@@ -48,6 +49,7 @@ add_library(goc_assets STATIC
 # heads.cpp uses core/rng/rng.h (header-only Msvc1998Rng) — include path only,
 # no link dependency; the layering stays assets-below-core.
 target_include_directories(goc_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(goc_assets SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party")
 
 # ---- goc_core : simulation core (+ the data->core scenario bridge) --------
 add_library(goc_core STATIC
