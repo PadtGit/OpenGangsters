@@ -272,6 +272,7 @@ add_executable(goc_tests
     test_isoview_order.cpp
     test_isoview_fixes.cpp
     test_fb_blit_simd.cpp
+    test_hires.cpp
     test_isoview_flip.cpp
     test_transitionfade.cpp
     test_music.cpp

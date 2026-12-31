@@ -1,5 +1,7 @@
 #include "assets/spr/spr.h"
 
+#include "assets/hires/hires.h"
+
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -89,7 +91,9 @@ std::optional<SpriteBank> SpriteBank::load(const std::string& path, const Palett
     if (!f) return std::nullopt;
     std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(f)),
                                    std::istreambuf_iterator<char>());
-    return decode(data, pal);
+    auto bank = decode(data, pal);
+    if (bank) hires::attach_auto(*bank, path);
+    return bank;
 }
 
 }  // namespace goc::assets

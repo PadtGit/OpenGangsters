@@ -63,6 +63,7 @@ public:
     }
     const PeopleAnim& anim(std::size_t id) const { return anims_[id]; }
     const PeopleSprite& sprite(std::size_t i) const { return sprites_[i]; }
+    PeopleSprite& mutable_sprite(std::size_t i) { return sprites_[i]; }
 
     // layerBase[layer][slot] = first descriptor index of that (layer, slot) run;
     // returns -1 when out of range.

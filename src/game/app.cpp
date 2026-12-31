@@ -26,6 +26,7 @@
 
 #include "assets/bmp/bmp.h"
 #include "assets/damage/damage_dat.h"
+#include "assets/hires/hires.h"
 #include "assets/furniture/furniture.h"
 #include "assets/heads/heads.h"
 #include "assets/locations_dat.h"
@@ -3403,9 +3404,14 @@ int run(const AppConfig& cfg) {
         // present scales that, so a 1080p screen shows the same framebuffer as
         // 1024x768 instead of redrawing every sprite at a fractional scale.
         const int real_w = window.width(), real_h = window.height();
-        const std::pair<int, int> logical = ui::book_logical_size(
+        std::pair<int, int> logical = ui::book_logical_size(
             real_w, real_h, state == AppState::Menu,
             state == AppState::Playing && clip.open);
+        // 2x art pack: the menu and the book render at the window's own size, so
+        // their hi-res art is not squeezed through 800x600 / 1024x768 first.
+        if (assets::hires::enabled() &&
+            (state == AppState::Menu || (state == AppState::Playing && clip.open)))
+            logical = {0, 0};
         window.set_logical_size(logical.first, logical.second);
         const int vw = logical.first > 0 ? logical.first : real_w;
         const int vh = logical.first > 0 ? logical.second : real_h;

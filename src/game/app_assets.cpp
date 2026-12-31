@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "assets/hires/hires.h"
 #include "assets/tooltips_dat.h"
 #include "data/xtx/data_file.h"
 #include "data/xtx/token_file.h"
@@ -71,6 +72,9 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     pal = assets::Palette::parse_jasc(*palBytes);
     tiles = pal ? std::optional<assets::TileBank>(assets::TileBank::decode_locations(*tylBytes, *pal))
                 : std::nullopt;
+    // Optional 2x art pack (OG_HIRES_DIR): hi-res twins for the city atlas.
+    assets::hires::configure_from_env();
+    if (tiles) assets::hires::attach(*tiles, "Graphics/Map Graphics/locations.tyl");
     templates = assets::LocationsDat::parse(*datBytes);
     // The exact registry (0x727660's leading bank, rec20 / rec24, LUTs) from
     // the same bytes; the game runs on it, not on the grid-derived stand-in.
@@ -85,6 +89,8 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         furniture = assets::FurnitureBank::parse(*b, *pal);
     if (!furniture)
         std::fprintf(stderr, "[app] furniture bank missing/unparsed - props skipped\n");
+    if (furniture)
+        assets::hires::attach(*furniture, "Graphics/VehicleAndStreetFurnitureSprites.dat");
 
     // Person sprites (optional; police/civilians as paper-doll sprites).
     // 0x5C2780's pick (PeopleSprites2.dat on a German host).
@@ -93,6 +99,11 @@ bool AppAssets::load(const platform::Vfs& vfs) {
         people = assets::PeopleBank::parse(*b, *pal);
     if (!people)
         std::fprintf(stderr, "[app] people bank missing/unparsed - marker fallback\n");
+    if (people) {
+        // Retail names it "graphics<backslash>PeopleSprites.dat": the pack folder is the file name.
+        const std::string full = people_file.name;
+        assets::hires::attach(*people, "Graphics/" + full.substr(full.find_last_of('\\') + 1));
+    }
 
     // The person shadow blob (shadow.spr), opened through the 0x701470 fallback.
     // 6id.spr is not loaded (retail only checksums it, 0x5946E0).
@@ -106,6 +117,7 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     if (!damage)
         std::fprintf(stderr,
                      "[app] Damage.dat missing/unparsed - fire decals off\n");
+    if (damage) assets::hires::attach(*damage, "Graphics/Damage.dat");
 
     // Combat tables (Hit/Damage) for the kill executors + the Crime table
     // for the justice pipeline + the Constants service (population targets,
@@ -276,6 +288,23 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     // Tutorials page 11 backdrop (builder 0x639D00).
     if (auto p = vfs.resolve("Graphics/Menu/Tutorial.bmp"))
         page_tut_bmp = assets::load_bmp8(p->string());
+    if (assets::hires::enabled()) {
+        auto up = [](std::optional<assets::Bmp8>& b, const char* rel) {
+            if (b) assets::hires::attach(*b, rel);
+        };
+        up(menu_bmp, "Graphics/Menu/Main Menu.bmp");
+        up(page_scen_bmp, "Graphics/Menu/Scenarios.bmp");
+        up(page_load_bmp, "Graphics/Menu/Load Game.bmp");
+        up(page_hof_bmp, "Graphics/Menu/Hall Of Fame1.bmp");
+        up(page_hof2_bmp, "Graphics/Menu/Hall Of Fame2.bmp");
+        up(page_new_bmp, "Graphics/Menu/New Game Menu.bmp");
+        up(page_details_bmp, "Graphics/Menu/Change Details.bmp");
+        up(page_options_bmp, "Graphics/Menu/Game Options.bmp");
+        up(page_short_bmp, "Graphics/Menu/Short Game.bmp");
+        up(page_adv_bmp, "Graphics/Menu/Advanced Options.bmp");
+        up(page_mp_bmp, "Graphics/Menu/multiplayer.bmp");
+        up(page_tut_bmp, "Graphics/Menu/Tutorial.bmp");
+    }
     if (menu_bmp) {
         // All 13 page BMPs ship near-identical ramps; the Main Menu palette
         // decodes the shared button faces.
@@ -284,6 +313,12 @@ bool AppAssets::load(const platform::Vfs& vfs) {
             menu_buttons = assets::SpriteBank::load(p->string(), mpal);
         if (auto p = vfs.resolve("Graphics/Menu/Flags.spr"))
             menu_flags = assets::SpriteBank::load(p->string(), mpal);
+        if (menu_buttons)
+            assets::hires::attach(*menu_buttons, "Graphics/Menu/Menu Buttons.spr@menu-bmp-palette",
+                                  "Graphics/Menu/Menu Buttons.spr@menu-bmp-palette");
+        if (menu_flags)
+            assets::hires::attach(*menu_flags, "Graphics/Menu/Flags.spr@menu-bmp-palette",
+                                  "Graphics/Menu/Flags.spr@menu-bmp-palette");
     }
     if (!ui_font)
         std::fprintf(stderr, "[app] TextFont.spr missing - pixel font fallback\n");
@@ -292,6 +327,7 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     // fr 8, pocket-watch busy fr 25-36).
     if (auto p = vfs.resolve("Graphics/Sprites.spr"))
         ui_chrome = assets::SpriteBank::load(p->string(), *pal);
+    if (ui_chrome) assets::hires::attach(*ui_chrome, "Graphics/Sprites.spr");
 
     // Portrait catalog (Heads.dat + Faces\*.spr).
     // Two authoring palettes: head banks (skin ramps) follow the menu page BMP
@@ -395,6 +431,7 @@ bool AppAssets::load(const platform::Vfs& vfs) {
     // skips); lowborders.tyl = a 4-byte count (8) + 8 x 32x32 (map+0x764).
     if (auto p = vfs.resolve("Graphics/Map Graphics/maptiles.tyl"))
         plan_tiles = assets::TileBank::load_fixed(p->string(), 32, 32, *pal);
+    if (plan_tiles) assets::hires::attach(*plan_tiles, "Graphics/Map Graphics/maptiles.tyl");
     if (auto p = vfs.resolve("Graphics/Map Graphics/EcoOverlay.tyl"))
         eco_tiles = assets::TileBank::load_fixed(p->string(), 32, 32, *pal);
     if (auto raw = vfs.read("Graphics/Map Graphics/lowborders.tyl"))
