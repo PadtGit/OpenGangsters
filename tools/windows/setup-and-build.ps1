@@ -20,7 +20,18 @@ param(
     [string]$Branch   = 'claude/project-thread-a2l3n4'
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'      # Windows PowerShell 5.1: progress bars make downloads very slow
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 function Step($m) { Write-Host "`n=== $m" -ForegroundColor Cyan }
+# Run a native program. Windows PowerShell 5.1 turns any stderr output (git and cmake write progress there)
+# into a terminating error under 'Stop', so relax that for the call and check the exit code instead.
+function Invoke-Native([string]$Exe, [string[]]$ArgList) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @ArgList 2>&1 | ForEach-Object { "$_" | Write-Host } }
+    finally { $ErrorActionPreference = $old }
+    if ($LASTEXITCODE -ne 0) { throw "$Exe exited with code $LASTEXITCODE" }
+}
 
 # ---- 0. sanity -------------------------------------------------------------
 Step 'Checking folders'
@@ -39,7 +50,7 @@ function Find-VS {
 Step 'Visual Studio C++ build tools'
 $vs = Find-VS
 if (-not $vs) {
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { throw 'Not elevated. Re-run this script from an administrator PowerShell to install the build tools.' }
     $boot = Join-Path $env:TEMP 'vs_BuildTools.exe'
     Write-Host 'Downloading the Visual Studio Build Tools installer from Microsoft...'
@@ -67,22 +78,20 @@ Write-Host "Using CMake at $cmake"
 Step "Getting the source ($Branch)"
 $src = Join-Path $WorkRoot 'src'
 if (-not (Test-Path (Join-Path $src '.git'))) {
-    git clone --branch $Branch --single-branch $Repo $src
+    Invoke-Native 'git' @('clone','--branch',$Branch,'--single-branch',$Repo,$src)
 } else {
-    git -C $src fetch origin $Branch
-    git -C $src checkout $Branch
-    git -C $src merge --ff-only "origin/$Branch"
+    Invoke-Native 'git' @('-C',$src,'fetch','origin',$Branch)
+    Invoke-Native 'git' @('-C',$src,'checkout',$Branch)
+    Invoke-Native 'git' @('-C',$src,'merge','--ff-only',"origin/$Branch")
 }
-git -C $src log --oneline -1
+Invoke-Native 'git' @('-C',$src,'log','--oneline','-1')
 
 # ---- 3. build --------------------------------------------------------------
 Step 'Configuring (downloads SDL3 the first time)'
 $out = Join-Path $WorkRoot 'out'
-& $cmake -S $src -B $out -G 'Visual Studio 17 2022' -A x64 -DGOC_MULTIPLAYER=OFF -DGOC_BUILD_TESTS=OFF
-if ($LASTEXITCODE) { throw 'CMake configure failed' }
+Invoke-Native $cmake @('-S',$src,'-B',$out,'-G','Visual Studio 17 2022','-A','x64','-DGOC_MULTIPLAYER=OFF','-DGOC_BUILD_TESTS=OFF')
 Step 'Building OpenGangsters (RelWithDebInfo)'
-& $cmake --build $out --config RelWithDebInfo --target OpenGangsters --parallel
-if ($LASTEXITCODE) { throw 'Build failed' }
+Invoke-Native $cmake @('--build',$out,'--config','RelWithDebInfo','--target','OpenGangsters','--parallel')
 
 # ---- 4. run folder + launchers --------------------------------------------
 Step 'Creating the run folder and launchers'
