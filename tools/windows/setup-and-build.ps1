@@ -14,6 +14,7 @@
 param(
     [string]$GameRoot = 'D:\Game_AI\Gangsters',                          # original game (read only)
     [string]$PackRoot = 'D:\Game_AI\Gangsters\_upscale_pilot\full',       # upscaled 2x art
+    [string]$MixRoot  = 'D:\Game_AI\Gangsters\_upscale_pilot\full_mix',   # optional 2nd pack (A buttons/icons + B terrain)
     [string]$WorkRoot = 'D:\Game_AI\Gangsters\_og_build',                 # source, build output, launchers
     [string]$Repo     = 'https://github.com/PadtGit/OpenGangsters.git',
     [string]$Branch   = 'claude/project-thread-a2l3n4'
@@ -109,7 +110,23 @@ set OG_HIRES_DIR=
 pause
 "@ | Set-Content (Join-Path $WorkRoot 'run-original.cmd') -Encoding ASCII
 
+# Optional second pack: the launcher is written even if the folder does not exist yet.
+@"
+@echo off
+rem 2x art ON, mix pack (A for buttons/icons, B for terrain/buildings).
+if not exist "$MixRoot" (
+  echo The mix pack folder $MixRoot does not exist yet.
+  pause
+  exit /b 1
+)
+cd /d "$run"
+set OG_HIRES_DIR=$MixRoot
+"$exe" --game-root "$GameRoot"
+pause
+"@ | Set-Content (Join-Path $WorkRoot 'run-2x-mix.cmd') -Encoding ASCII
+
 Step 'Done'
+Write-Host "Launch 2x mix pack : $WorkRoot\run-2x-mix.cmd (needs $MixRoot)"
 Write-Host "Launch with 2x art : $WorkRoot\run-2x.cmd"
 Write-Host "Launch original art: $WorkRoot\run-original.cmd"
 Write-Host 'Your installed OpenGangsters and the original game files were not touched.'

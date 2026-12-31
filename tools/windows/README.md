@@ -21,11 +21,13 @@ Steps it runs (each is skipped when already done, so re-run it after a reboot or
    configure downloads SDL3 from GitHub.
 5. Copies the build to `_og_build\run` and writes `run-2x.cmd` and `run-original.cmd`.
 
-Parameters if paths differ: `-GameRoot`, `-PackRoot`, `-WorkRoot`, `-Branch`.
+Parameters if paths differ: `-GameRoot`, `-PackRoot`, `-MixRoot`, `-WorkRoot`, `-Branch`.
 
 ## 2. Test
 - `run-2x.cmd` sets `OG_HIRES_DIR` to the upscaled folder. The console prints lines such as
   `[hires] Graphics/Map Graphics/locations.tyl: 3103 tiles linked`. No such lines means the pack path is wrong.
+- `run-2x-mix.cmd` is the same with the mix pack (A look for buttons and icons, B for terrain and buildings) from
+  `D:\Game_AI\Gangsters\_upscale_pilot\full_mix`. It is written even if that folder doesn't exist yet and just says so.
 - `run-original.cmd` is the same build without the pack, for comparison.
 - Check the main menu (backdrop, buttons), then start a game and **zoom in** on the city (2x tiles, people and cars
   only show when zoomed in), then open the management book.
