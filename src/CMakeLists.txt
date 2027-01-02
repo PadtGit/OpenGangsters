@@ -48,6 +48,12 @@ add_library(goc_assets STATIC
     assets/tooltips_dat.cpp)
 # heads.cpp uses core/rng/rng.h (header-only Msvc1998Rng) — include path only,
 # no link dependency; the layering stays assets-below-core.
+# Stamp the git commit into one small source only, so a new commit does not rebuild everything.
+execute_process(COMMAND git -C "${PROJECT_SOURCE_DIR}" rev-parse --short HEAD
+                OUTPUT_VARIABLE GOC_GIT_HASH OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(GOC_GIT_HASH)
+    set_source_files_properties(assets/hires/hires.cpp PROPERTIES COMPILE_DEFINITIONS "GOC_BUILD_COMMIT=\"${GOC_GIT_HASH}\"")
+endif()
 target_include_directories(goc_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(goc_assets SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party")
 

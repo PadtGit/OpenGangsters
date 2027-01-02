@@ -47,6 +47,9 @@ void add_gang_frames(assets::SpriteBank& bank, std::initializer_list<int> groups
         for (int row = kGangs; row < kMaxGangs; ++row) {
             assets::Sprite s = bank[static_cast<std::size_t>(first)];
             s.pixels = in_gang_colour(s.pixels, bank[static_cast<std::size_t>(first) + 2].pixels, row);
+            s.hi.clear();   // recoloured: the 2x pack's red twin would draw in the wrong colour
+            s.hi_scale = 0;
+            s.hi_ref = {};
             bank.append(std::move(s));
         }
 }

@@ -80,6 +80,11 @@ std::size_t attach_range(Range& items, const std::string& bank_rel, const std::s
 
 void configure(const std::string& pack_root) { g_root = pack_root; }
 
+#ifndef GOC_BUILD_COMMIT
+#define GOC_BUILD_COMMIT "unknown"
+#endif
+const char* build_commit() { return GOC_BUILD_COMMIT; }
+
 void configure_from_env() {
 #ifdef _WIN32
     char buf[1024];
@@ -88,6 +93,8 @@ void configure_from_env() {
 #else
     if (const char* v = std::getenv("OG_HIRES_DIR")) configure(v);
 #endif
+    std::fprintf(stderr, "[hires] build %s, 2x pack: %s\n", build_commit(),
+                 g_root.empty() ? "off" : g_root.c_str());
 }
 
 bool enabled() { return !g_root.empty(); }

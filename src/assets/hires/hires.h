@@ -30,6 +30,8 @@ void configure(const std::string& pack_root);
 // configure() from the OG_HIRES_DIR environment variable (no-op if unset).
 void configure_from_env();
 bool enabled();
+// Git commit this binary was configured from ("unknown" outside a git checkout).
+const char* build_commit();
 
 // Decode one PNG to RGBA; false on any failure (missing file, bad PNG).
 bool load_png(const std::string& path, int& w, int& h, std::vector<Rgba>& out);
