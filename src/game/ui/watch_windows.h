@@ -161,6 +161,17 @@ struct TagList {
     int cw = 96, ch = 96;               // client (design px)
     std::vector<std::string> rows;      // the listbox text
     std::vector<std::uint32_t> row_ent; // ent_index1 per row (0 = none)
+    // RECODE (not retail): the list can outgrow the screen, so it is kept on screen, scrolls
+    // (wheel, scroll bar) and its height can be dragged at the bottom edge.
+    int content_ch = 96;                // the auto-size height (0x68DD00) for all rows
+    int content_cw = 96;                // the widest row + 3 (or the two tabs)
+    int scroll = 0;                     // first visible row
+    bool sb = false;                    // a scroll bar is shown (more rows than fit)
+    bool dragging = false;              // title drag
+    bool resizing = false;              // bottom edge drag
+    bool sb_drag = false;               // scroll thumb drag
+    int grab = 0;                       // thumb grab offset (design px)
+    int last_x = 0, last_y = 0;         // design px
 };
 
 class WatchWindows final : public Screen {
@@ -332,6 +343,8 @@ public:
     TagList tags;
     // 106: raise / open the tagged-characters list (false = no members).
     bool open_tag_list(int S);
+    // The recode's wheel: over the tag list it scrolls the rows and eats the zoom.
+    void wheel(platform::InputFrame& in, const FrameContext& fc);
     // Rebuild the list rows + size from the world (0x68C450 / 0x68D330).
     void populate_tags();
     // Per-frame drag/resize follow (the 0x736110/0x736230 model: x-drag
@@ -359,6 +372,7 @@ public:
     int help_id_at(const FrameContext& fc, float x, float y) const override;   // GAPBOOK
     // dword_7B3B7C: a move / resize holds the input lock (no raise, press or tooltip elsewhere).
     bool locked() const {
+        if (tags.open && (tags.dragging || tags.resizing || tags.sb_drag)) return true;
         for (const WatchWin& w : wins)
             if (w.dragging || w.resize_code != 0) return true;
         return false;
@@ -381,6 +395,9 @@ private:
                        const core::Entity& at, const core::Entity& watched,
                        int cx0, int my0, int clip_b);
     void draw_tags(FrameContext& fc);
+    void fit_tags(int sw, int sh, int S);
+    int tags_hit(int S, float mx, float my) const;   // 0 miss, 400, 402, 9 client, 410 bar, 8 bottom edge
+    int tag_footer_h() const;
     void move_step(WatchWin& w, int mx, int my, int sw, int sh, int S);
     void resize_step(WatchWin& w, int mx, int my, int sw, int sh, int S);
     bool click_tags(FrameContext& fc, float x, float y);
