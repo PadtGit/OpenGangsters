@@ -53,7 +53,21 @@ bool ensure_impl(const T& t) {
     const bool ok =
         (r.alt && load_png((fs::path(*r.alt) / name).string(), w, h, px)) ||
         (r.dir && load_png((fs::path(*r.dir) / name).string(), w, h, px));
-    if (!ok || w != t.w * kScale || h != t.h * kScale) return false;
+    if (!ok || w != t.w * kScale || h != t.h * kScale) {
+        // Say why, once per item and at most 40 times, so a grainy patch on
+        // screen can be traced to a missing or wrong-sized PNG.
+        static int logged = 0;
+        if (logged < 40) {
+            ++logged;
+            const std::string& d = r.dir ? *r.dir : (r.alt ? *r.alt : std::string());
+            if (!ok)
+                std::fprintf(stderr, "[hires] no PNG: %s/%s\n", d.c_str(), name.c_str());
+            else
+                std::fprintf(stderr, "[hires] wrong size: %s/%s is %dx%d, want %dx%d\n", d.c_str(),
+                             name.c_str(), w, h, t.w * kScale, t.h * kScale);
+        }
+        return false;
+    }
     t.hi = std::move(px);
     t.hi_scale = kScale;
     r.state = 1;
