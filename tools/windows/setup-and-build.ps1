@@ -80,6 +80,8 @@ $src = Join-Path $WorkRoot 'src'
 if (-not (Test-Path (Join-Path $src '.git'))) {
     Invoke-Native 'git' @('clone','--branch',$Branch,'--single-branch',$Repo,$src)
 } else {
+    # the first clone was --single-branch: let origin track this branch too, or checkout cannot find it
+    Invoke-Native 'git' @('-C',$src,'remote','set-branches','--add','origin',$Branch)
     Invoke-Native 'git' @('-C',$src,'fetch','origin',$Branch)
     Invoke-Native 'git' @('-C',$src,'checkout',$Branch)
     Invoke-Native 'git' @('-C',$src,'merge','--ff-only',"origin/$Branch")
