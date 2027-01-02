@@ -1,5 +1,7 @@
 #include "assets/bmp/bmp.h"
 
+#include "assets/hires/hires.h"
+
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -66,6 +68,7 @@ std::optional<Bmp8> load_bmp8(const std::string& path) {
         for (std::int32_t x = 0; x < w; ++x)
             out.image.pixels[static_cast<std::size_t>(y) * w + x] = out.palette[row[x]];
     }
+    hires::attach_auto(out, path);
     return out;
 }
 

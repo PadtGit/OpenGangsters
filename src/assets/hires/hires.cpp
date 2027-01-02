@@ -166,8 +166,9 @@ std::size_t attach(DamageBank& bank, const std::string& bank_rel) {
     return n;
 }
 
-void attach_auto(SpriteBank& bank, const std::string& file_path) {
-    if (g_root.empty()) return;
+namespace {
+// "<...>/Graphics/x/y.spr" -> "Graphics/x/y.spr"; empty when there is no Graphics component.
+std::string graphics_rel(const std::string& file_path) {
     const fs::path p(file_path);
     std::vector<std::string> parts;
     for (const auto& c : p) parts.push_back(c.string());
@@ -178,9 +179,22 @@ void attach_auto(SpriteBank& bank, const std::string& file_path) {
         if (low != "graphics") continue;
         fs::path rel;
         for (std::size_t j = i; j < parts.size(); ++j) rel /= parts[j];
-        attach(bank, rel.generic_string());
-        return;
+        return rel.generic_string();
     }
+    return {};
+}
+}  // namespace
+
+void attach_auto(SpriteBank& bank, const std::string& file_path) {
+    if (g_root.empty()) return;
+    const std::string rel = graphics_rel(file_path);
+    if (!rel.empty()) attach(bank, rel);
+}
+
+void attach_auto(Bmp8& bmp, const std::string& file_path) {
+    if (g_root.empty() || bmp.image.hi_scale > 0) return;
+    const std::string rel = graphics_rel(file_path);
+    if (!rel.empty()) attach(bmp, rel);
 }
 
 bool attach(Bmp8& bmp, const std::string& bmp_rel) {

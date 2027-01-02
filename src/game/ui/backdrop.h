@@ -12,6 +12,7 @@
 #include <string>
 
 #include "assets/bmp/bmp.h"
+#include "assets/hires/hires.h"
 #include "core/sim/world.h"
 #include "game/ui/book_layout.h"
 #include "present/views/iso_view.h"
@@ -55,14 +56,18 @@ inline void draw_backdrop(present::Framebuffer& fb,
     int s = std::min(fb.w / t.w, fb.h / t.h);
     if (s < 1) s = 1;
     const int ox = (fb.w - t.w * s) / 2, oy = (fb.h - t.h * s) / 2;
+    const bool hi = s > 1 && assets::hires::ensure(t);   // 2x art pack twin when enlarged
+    const int hs = hi ? t.hi_scale : 1;
+    const assets::Rgba* src = hi ? t.hi.data() : t.pixels.data();
+    const int sw = t.w * hs;
     for (int y = 0; y < fb.h; ++y) {
-        const int by = (y - oy) / s;
-        if (y < oy || by >= t.h) continue;
+        const int by = (y - oy) * hs / s;
+        if (y < oy || by >= t.h * hs) continue;
         for (int x = 0; x < fb.w; ++x) {
-            const int bx = (x - ox) / s;
-            if (x < ox || bx >= t.w) continue;
+            const int bx = (x - ox) * hs / s;
+            if (x < ox || bx >= sw) continue;
             fb.px[static_cast<std::size_t>(y) * fb.w + x] =
-                t.pixels[static_cast<std::size_t>(by) * t.w + bx];
+                src[static_cast<std::size_t>(by) * sw + bx];
         }
     }
 }

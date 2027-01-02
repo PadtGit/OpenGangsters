@@ -27,6 +27,16 @@ void draw_sprite_clipped(present::Framebuffer& out,
         for (int c = 0; c < vis; ++c)
             t.pixels.push_back(
                 spr.pixels[static_cast<std::size_t>(r) * spr.w + c]);
+    // Keep the 2x twin through the crop, or the last (clipped) tile of a title bar
+    // falls back to the 1x art and shows as a dithered patch beside the 2x ones.
+    if (S > 1 && assets::hires::ensure(spr)) {
+        const int hs = spr.hi_scale, hw = spr.w * hs;
+        t.hi.reserve(static_cast<std::size_t>(vis) * hs * spr.h * hs);
+        for (int r = 0; r < spr.h * hs; ++r)
+            for (int c = 0; c < vis * hs; ++c)
+                t.hi.push_back(spr.hi[static_cast<std::size_t>(r) * hw + c]);
+        t.hi_scale = hs;
+    }
     draw_tile_scaled(out, t, px, py, vis * S, spr.h * S);
 }
 

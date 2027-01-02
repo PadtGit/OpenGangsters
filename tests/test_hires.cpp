@@ -10,6 +10,7 @@
 
 #include "assets/hires/hires.h"
 #include "assets/tyl/tyl.h"
+#include "game/ui/chrome.h"
 #include "game/ui/scaled_blit.h"
 #include "present/views/iso_view.h"
 #include "test_framework.h"
@@ -131,6 +132,13 @@ GOC_TEST(hires_attach_and_blit) {
     fb.px.assign(64, Rgba{0, 0, 0, 255});
     goc::game::ui::draw_sprite_scaled(fb, sb[0], 0, 0, 4, 4);
     EXPECT(fb.px[0].b == 255);
+
+    // A clipped title-bar tile keeps its twin (was a 1x dithered patch beside 2x tiles).
+    fb.px.assign(64, Rgba{0, 0, 0, 255});
+    goc::game::ui::draw_sprite_clipped(fb, sb[0], 0, 0, 2, 2);   // clip_right = 2 px -> 1 source column
+    EXPECT(fb.px[0].b == 255 && fb.px[0].r == 0);
+    EXPECT(fb.px[1].b == 255);
+    EXPECT(fb.px[2].b == 0);                                      // beyond the clip: untouched
 
     // Page BMP: <name>.png beside the pack's Graphics/Menu folder.
     write_png(root / "Graphics" / "Menu" / "P.png", 4, 4, std::vector<Rgba>(16, blue));

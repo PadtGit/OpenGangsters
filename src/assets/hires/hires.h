@@ -46,6 +46,7 @@ std::size_t attach(DamageBank& bank, const std::string& bank_rel);
 // SpriteBank::load's hook: derive the bank folder from a file path that has a
 // "Graphics" component, then attach(). No-op when off.
 void attach_auto(SpriteBank& bank, const std::string& file_path);
+void attach_auto(Bmp8& bmp, const std::string& file_path);   // load_bmp8's hook
 
 // A full-page BMP: <pack>/<rel without .bmp>.png (eager, one file).
 bool attach(Bmp8& bmp, const std::string& bmp_rel);
