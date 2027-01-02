@@ -4012,6 +4012,7 @@ int run(const AppConfig& cfg) {
             if (!clip.open)
                 street.arm_keys(act, pick, cmd, ui_cues);
             city_plan.mouse_rev = rooftop.mouse_rev = menu_state.opt_mouse_rev;
+            if (!clip.open) watch_windows.wheel(in, frame);   // the tag list's scroll eats the wheel
             if (!clip.open)
                 ui::StreetScreen::camera_input(frame, in, zoom,
                                                menu_state.opt_mouse_rev);
