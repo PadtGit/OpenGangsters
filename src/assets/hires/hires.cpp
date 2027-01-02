@@ -167,7 +167,7 @@ std::size_t attach(DamageBank& bank, const std::string& bank_rel) {
 }
 
 namespace {
-// "<...>/Graphics/x/y.spr" -> "Graphics/x/y.spr"; empty when there is no Graphics component.
+// "<...>/Graphics/x/y.spr" -> "Graphics/x/y.spr" (also Tutorials/...); empty when neither root is in the path.
 std::string graphics_rel(const std::string& file_path) {
     const fs::path p(file_path);
     std::vector<std::string> parts;
@@ -176,7 +176,7 @@ std::string graphics_rel(const std::string& file_path) {
         std::string low = parts[i];
         std::transform(low.begin(), low.end(), low.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        if (low != "graphics") continue;
+        if (low != "graphics" && low != "tutorials") continue;   // the game folder's art roots
         fs::path rel;
         for (std::size_t j = i; j < parts.size(); ++j) rel /= parts[j];
         return rel.generic_string();
