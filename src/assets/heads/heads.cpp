@@ -1,5 +1,7 @@
 #include "assets/heads/heads.h"
 
+#include "assets/hires/hires.h"
+
 #include <array>
 
 #include "assets/heads/photo_remap.h"
@@ -183,6 +185,8 @@ const SpriteBank* HeadsCatalog::bank(const std::string& name, bool outfit) const
         // in-game interface banks are authored against game.pal, not the menu
         // BMP ramps (lucky.spr fr0 is a full pre-composed portrait — natural
         // skin under game.pal, garbage under the menu ramps).
+        if (b && !outfit)
+            hires::attach_menu_variant(*b, face_file(faces_dir_, name));   // head art decoded on the menu palette
         if (!b && !fallback_faces_dir_.empty())
             b = SpriteBank::load(face_file(fallback_faces_dir_, name), outfit_pal_);
         it = bank_cache_.emplace(name, std::move(b)).first;
@@ -249,6 +253,37 @@ void HeadsCatalog::blit_part(Sprite& dst, const std::string& file,
             const Rgba c = s.pixels[static_cast<std::size_t>(y) * s.w + x];
             if (c.a == 0) continue;
             dst.pixels[static_cast<std::size_t>(dy) * dst.w + dx] = c;
+        }
+    }
+    // 2x art pack: compose the portrait's 2x twin with the same layers at 2x
+    // positions (a layer without a twin is enlarged nearest-neighbour), so the
+    // book's enlarged portrait is not a 1x picture stretched.
+    if (!hires::enabled()) return;
+    constexpr int K = hires::kScale;
+    const int hw = dst.w * K, hh = dst.h * K;
+    if (dst.hi.empty()) {
+        dst.hi.assign(static_cast<std::size_t>(hw) * hh, Rgba{0, 0, 0, 0});
+        dst.hi_scale = K;
+        // Layers already drawn at 1x (none at the moment: the backdrop is first) would be
+        // lost here; blit_part is always called in painting order from an empty sprite.
+    }
+    const bool have = hires::ensure(s);
+    for (int y = 0; y < s.h * K; ++y) {
+        const int dy = s.hotspot_y * K + y;
+        if (dy < 0 || dy >= hh) continue;
+        for (int x = 0; x < s.w * K; ++x) {
+            const int dx = s.hotspot_x * K + x;
+            if (dx < 0 || dx >= hw) continue;
+            const Rgba c = have ? s.hi[static_cast<std::size_t>(y) * s.w * K + x]
+                                : s.pixels[static_cast<std::size_t>(y / K) * s.w + x / K];
+            if (c.a == 0) continue;
+            Rgba& d = dst.hi[static_cast<std::size_t>(dy) * hw + dx];
+            if (c.a == 255 || d.a == 0) { d = c; continue; }
+            const int a = c.a, ia = 255 - c.a;
+            d.r = static_cast<std::uint8_t>((c.r * a + d.r * ia + 127) / 255);
+            d.g = static_cast<std::uint8_t>((c.g * a + d.g * ia + 127) / 255);
+            d.b = static_cast<std::uint8_t>((c.b * a + d.b * ia + 127) / 255);
+            d.a = 255;
         }
     }
 }

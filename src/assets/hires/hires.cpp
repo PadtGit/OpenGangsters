@@ -198,6 +198,12 @@ void attach_auto(SpriteBank& bank, const std::string& file_path) {
     if (!rel.empty()) attach(bank, rel);
 }
 
+void attach_menu_variant(SpriteBank& bank, const std::string& file_path) {
+    if (g_root.empty()) return;
+    const std::string rel = graphics_rel(file_path);
+    if (!rel.empty()) attach(bank, rel + "@menu-bmp-palette", rel + "@menu-bmp-palette");
+}
+
 void attach_auto(Bmp8& bmp, const std::string& file_path) {
     if (g_root.empty() || bmp.image.hi_scale > 0) return;
     const std::string rel = graphics_rel(file_path);
