@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "assets/hires/hires.h"
 #include "core/sim/world.h"
 #include "game/sim_commands.h"
 #include "game/target_gate.h"
@@ -586,13 +587,17 @@ void draw_diplomacy_tabs(const BookContext& bx, const BookPaint& p, float mx, fl
         return;
     }
     const PageSpace& ps = p.ps;
+    // With a 2x pack the strip is composed at twice the native size, so the
+    // tab sprites draw from their 2x twins instead of being stretched later.
+    const int K = assets::hires::enabled() ? 2 : 1;
     PageSpace native;
     native.hi = ps.hi;
+    native.s = static_cast<float>(K);
     native.ox = -native.BX(kBGangTabs);
     native.oy = -native.BY(kBGangTabs);
     present::Framebuffer strip;
-    strip.w = ps.hi ? 46 : 34;
-    strip.h = ps.hi ? 534 + 65 : 416 + 52;
+    strip.w = (ps.hi ? 46 : 34) * K;
+    strip.h = (ps.hi ? 534 + 65 : 416 + 52) * K;
     strip.px.assign(static_cast<std::size_t>(strip.w * strip.h), Rgba{0, 0, 0, 0});
     draw_tab_strips(bx, BookPaint{strip, native, p.assets});
     assets::Tile art;
@@ -600,7 +605,7 @@ void draw_diplomacy_tabs(const BookContext& bx, const BookPaint& p, float mx, fl
     art.h = strip.h;
     art.pixels = std::move(strip.px);
     const auto first = compact_tab(ps, 0), last = compact_tab(ps, 8);
-    draw_tile_scaled(p.out, art, ps.BX(kBGangTabs), first.y, static_cast<int>(art.w * ps.s),
+    draw_tile_scaled(p.out, art, ps.BX(kBGangTabs), first.y, static_cast<int>(art.w / K * ps.s),
                      last.y + last.h - first.y);
     for (int i = 0; i < kGangs; ++i) {
         const int row = gang_tab_row(bx, i);
